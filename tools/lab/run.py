@@ -407,12 +407,12 @@ def open_terminal(key):
             sh([DRV, bid, "10", "{RET}"]); time.sleep(0.6)
         sh([DRV, bid, "10", "{CMDN}"]); time.sleep(2.5)
         shot("rex-after-onboarding")
-    if key == "orca":      # hồ sơ đã xong phần chào (ime-lab.yml đặt sẵn orca-data.json): mở một tab terminal
-        time.sleep(12)
+    if key == "orca":      # hồ sơ đã xong phần chào (ime-lab.yml đặt sẵn orca-data.json), chưa có dự án nào: mở terminal nổi
+        time.sleep(12)     # (⌘⌥A — shell ở thư mục nhà, không cần dự án hay tài khoản)
         shot("orca-opened")
         dismiss_dialogs()
-        sh([DRV, bid, "10", "{CMDT}"]); time.sleep(6)
-        shot("orca-after-new-tab")
+        sh([DRV, bid, "10", "{CMDOPTA}"]); time.sleep(6)
+        shot("orca-floating-terminal")
     if key == "vscodeterm":
         time.sleep(12)
         shot("vscodeterm-opened")
@@ -1354,6 +1354,11 @@ def run_suite(key, bid, style, delay, method, repeat):
 
 def main():
     (OUT / "logs").mkdir(parents=True, exist_ok=True)
+    # Lượt đo: ở mỗi phím vào ô web, bản Debug ghi trang trả lời gì về các ký tự quanh con trỏ (`labRectProbe`).
+    if os.environ.get("RECT_PROBE") == "1":
+        sh(["defaults", "write", "com.gtv.inputmethod.GTV", "labRectProbe", "-bool", "true"])
+    else:
+        sh(["defaults", "delete", "com.gtv.inputmethod.GTV", "labRectProbe"])
     (L / "fd" / "suoddms-quickstart-6.0.23.tar").mkdir(parents=True, exist_ok=True)
     shutil.copy(HERE / "capture.py", L / "c.py")
     subprocess.run(["pbcopy"], input=PASTE, text=True, check=False)

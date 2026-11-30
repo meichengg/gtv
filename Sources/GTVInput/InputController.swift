@@ -587,6 +587,25 @@ final class GTVInputController: IMKInputController {
         #endif
         session.webGuessFree = web && toolkit.gecko
         adapter.canSettle = web && !toolkit.gecko
+        #if DEBUG
+        // Lượt đo của IME Lab: trang (không phải bộ đệm của Chromium) trả lời gì về ký tự quanh con trỏ — hỏi TRƯỚC khi xử lý
+        // phím này, tức sau khi trang đã xử lý mọi phím trước.
+        if web, UserDefaults.standard.bool(forKey: "labRectProbe") {
+            let sel = client.selectedRange()
+            if sel.location != NSNotFound {
+                var parts: [String] = []
+                for i in max(0, sel.location - 2)...(sel.location + 1) {
+                    var r = NSRect.zero
+                    let t = ProcessInfo.processInfo.systemUptime
+                    _ = client.attributes(forCharacterIndex: i, lineHeightRectangle: &r)
+                    let us = Int((ProcessInfo.processInfo.systemUptime - t) * 1_000_000)
+                    parts.append("\(i)→(\(Int(r.origin.x)),\(Int(r.origin.y)),\(r.size.width),\(r.size.height)) \(us)µs")
+                }
+                let before = sel.location > 0 ? client.attributedSubstring(from: NSRange(location: max(0, sel.location - 3), length: min(3, sel.location)))?.string : ""
+                DebugLog.write("đo ô: sel=\(sel) chữ trước con trỏ=\((before ?? "nil").debugDescription) ô: \(parts.joined(separator: " | "))")
+            }
+        }
+        #endif
         let handled = session.handle(key, adapter, options: settings.options, forceMarked: forceMarked,
                                      qtApp: toolkit.qt, terminal: terminal, repeatDelay: repeatDelay,
                                      earlyCommit: earlyCommit, gap: gap, legacy: Self.legacyBytes(event, flags),

@@ -46,6 +46,8 @@ let special: [String: (CGKeyCode, CGEventFlags, String?)] = [
     "CMDBS": (51, .maskCommand, "\u{7f}"),
     // ⌃`: bật / tắt terminal tích hợp của VS Code.
     "CTRLBT": (50, .maskControl, "`"),
+    // ⌘⌥A: bật / đưa focus vào terminal nổi của Orca.
+    "CMDOPTA": (0, [.maskCommand, .maskAlternate], nil),
 ]
 
 // Biến môi trường để dò cách phím giả đi qua bộ gõ: DRIVER_SOURCE=hid|combined|private,
