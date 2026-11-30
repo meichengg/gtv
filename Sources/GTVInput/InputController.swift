@@ -594,7 +594,7 @@ final class GTVInputController: IMKInputController {
             let sel = client.selectedRange()
             if sel.location != NSNotFound {
                 var parts: [String] = []
-                for i in max(0, sel.location - 2)...(sel.location + 1) {
+                for i in Array(max(0, sel.location - 2)...(sel.location + 1)) + [1_000_000, max(1, sel.location)] {
                     var r = NSRect.zero
                     let t = ProcessInfo.processInfo.systemUptime
                     _ = client.attributes(forCharacterIndex: i, lineHeightRectangle: &r)

@@ -411,7 +411,9 @@ def open_terminal(key):
         time.sleep(12)     # (⌘⌥A — shell ở thư mục nhà, không cần dự án hay tài khoản)
         shot("orca-opened")
         dismiss_dialogs()
-        sh([DRV, bid, "10", "{CMDOPTA}"]); time.sleep(6)
+        sh([DRV, bid, "10", "{CMDOPTA}"]); time.sleep(5)
+        shot("orca-floating-panel")
+        sh([DRV, bid, "10", "{CMDT}"]); time.sleep(8)       # bảng nổi còn trống: "New Terminal ⌘T"
         shot("orca-floating-terminal")
     if key == "vscodeterm":
         time.sleep(12)
