@@ -109,10 +109,11 @@ final class ForwardingTerminalWatchTests: XCTestCase {
         XCTAssertEqual(long.isTerminal(caret: 1938, text: nil), false)
     }
 
-    /// Chuỗi bộ gõ đưa (ký tự mồi + ký tự xoá + chữ mới) cũng là một lần nhận: ô giữ nguyên hay bỏ ký tự điều khiển đều khớp,
-    /// không bị coi là "ô giữ chữ". Bộ đệm báo chậm (còn lần nhận trước) cũng vậy.
+    /// Chuỗi bộ gõ đưa (ký tự mồi + ký tự xoá + chữ mới) cũng là một lần nhận: bộ đệm có đúng chuỗi đó, hay chuỗi đó sau một
+    /// ký tự nó còn giữ từ trước (IME Lab 46404865242: "9" + chuỗi 6 đơn vị = con trỏ 7) — không bị coi là "ô giữ chữ". Bộ
+    /// đệm báo chậm (còn lần nhận trước) cũng vậy.
     func testTerminalAfterEngineEdit() {
-        for shown in [(4, "9\u{7f}\u{7f}đ"), (2, "9đ")] {
+        for shown in [(4, "9\u{7f}\u{7f}đ"), (5, "d9\u{7f}\u{7f}đ")] {
             var w = ForwardingTerminalWatch()
             raw(&w, "l"); w.keyBegan(caret: 1, text: "l", now: now)
             raw(&w, "d"); w.keyBegan(caret: 1, text: "d", now: now)
@@ -125,6 +126,74 @@ final class ForwardingTerminalWatchTests: XCTestCase {
             XCTAssertEqual(w.isTerminal(caret: shown.0, text: shown.1), true)
             XCTAssertFalse(w.plainSeen)
         }
+    }
+
+    /// Ô thường lỡ nhận một chuỗi kiểu terminal (bằng chứng cũ của ô khác) giữ luôn cả ký tự xoá: sau chuỗi đầu bộ đệm còn
+    /// giải thích được ("d" + chuỗi), tới ký tự kế tiếp thì không — ô giữ chữ, không gửi thêm ký tự xoá nào nữa. (Ghi chú
+    /// của Orca ở IME Lab 46404865242 báo "d9␡␡đa8␡␡ă3␡␡ẳng ": ký tự xoá nằm trong chữ không có nghĩa là terminal.)
+    func testPlainFieldThatReceivedTerminalEditIsRecognised() {
+        var w = ForwardingTerminalWatch()
+        raw(&w, "l"); w.keyBegan(caret: 1, text: "l", now: now)
+        raw(&w, "s"); w.keyBegan(caret: 1, text: "s", now: now)
+        XCTAssertTrue(w.terminalSeen)
+        raw(&w, "d"); w.keyBegan(caret: 1, text: "d", now: now)
+        w.keyEnded(chunk: "9\u{7f}\u{7f}đ", raw: false)
+        w.keyBegan(caret: 5, text: "d9\u{7f}\u{7f}đ", now: now)
+        XCTAssertFalse(w.plainSeen)
+        raw(&w, "a")
+        w.keyBegan(caret: 6, text: "d9\u{7f}\u{7f}đa", now: now)
+        XCTAssertTrue(w.plainSeen)
+        XCTAssertFalse(w.terminalSeen)
+        XCTAssertEqual(w.isTerminal(caret: 6, text: "d9\u{7f}\u{7f}đa"), false)
+        let kept = "d9\u{7f}\u{7f}đa8\u{7f}\u{7f}ă3\u{7f}\u{7f}ẳng "
+        XCTAssertEqual(ForwardingTerminalWatch().isTerminal(caret: kept.utf16.count, text: kept), false)
+    }
+
+    /// "Terminal" — câu trả lời cho phép gửi ký tự xoá — chỉ có ở lần sửa đầu của một từ, sau khi trang (hỏi về chính ký tự
+    /// vừa gõ của từ) không nói ký tự ấy nằm trong ô. Ở đầu từ thì không bao giờ: bằng chứng có thể là của ô khác.
+    func testTerminalAnswerOnlyAtFirstEditAfterAskingThePage() {
+        var w = ForwardingTerminalWatch()
+        raw(&w, "l"); w.keyBegan(caret: 1, text: "l", now: now)
+        raw(&w, "s"); w.keyBegan(caret: 1, text: "s", now: now)
+        XCTAssertTrue(w.terminalSeen)
+        var asked = 0
+        XCTAssertNil(w.answer(caret: 1, text: "s", typedBefore: true, atWordStart: true) { asked += 1; return false })
+        XCTAssertNil(w.answer(caret: 1, text: "s", typedBefore: false, atWordStart: false) { asked += 1; return false })
+        XCTAssertEqual(asked, 1, "không có ký tự nào vừa gõ thì không có gì để hỏi trang")
+        raw(&w, "d"); w.keyBegan(caret: 1, text: "d", now: now)
+        XCTAssertEqual(w.answer(caret: 1, text: "d", typedBefore: true, atWordStart: false) { false }, true)
+        // Cùng bộ đệm, cùng bằng chứng — nhưng trang nói ký tự vừa gõ đang nằm trong ô: ô thường (focus đã sang ô khác).
+        XCTAssertEqual(w.answer(caret: 1, text: "d", typedBefore: true, atWordStart: false) { true }, false)
+        XCTAssertTrue(w.plainSeen)
+        XCTAssertFalse(w.terminalSeen)
+        XCTAssertEqual(w.answer(caret: 1, text: "d", typedBefore: true, atWordStart: false) { false }, false)
+    }
+
+    /// Phím tắt ⌘ (mở ghi chú mới, sang khung khác…) hay click bộ gõ không thấy: focus có thể đã đổi mà bộ đệm vẫn là của
+    /// terminal — bằng chứng hết hiệu lực; gõ tiếp ở terminal thì hai ký tự đi thẳng là có lại.
+    func testShortcutVoidsTheProof() {
+        var w = ForwardingTerminalWatch()
+        raw(&w, "l"); w.keyBegan(caret: 1, text: "l", now: now)
+        raw(&w, "s"); w.keyBegan(caret: 1, text: "s", now: now)
+        XCTAssertTrue(w.terminalSeen)
+        w.keyEnded(chunk: nil, raw: false)
+        w.focusMayHaveMoved()
+        w.keyBegan(caret: 1, text: "s", now: now)
+        XCTAssertNil(w.isTerminal(caret: 1, text: "s"))
+        raw(&w, "d"); w.keyBegan(caret: 1, text: "d", now: now)
+        XCTAssertNil(w.answer(caret: 1, text: "d", typedBefore: true, atWordStart: false) { false })
+        raw(&w, "9"); w.keyBegan(caret: 1, text: "9", now: now)
+        XCTAssertEqual(w.answer(caret: 1, text: "9", typedBefore: true, atWordStart: false) { false }, true)
+    }
+
+    /// Bộ đệm có một ký tự mà không phải ký tự nào vừa gõ (ô khác, đang có sẵn một ký tự): không khớp — chưa nói được.
+    func testForeignSingleCharacterIsNotTerminal() {
+        var w = ForwardingTerminalWatch()
+        raw(&w, "l"); w.keyBegan(caret: 1, text: "l", now: now)
+        raw(&w, "s"); w.keyBegan(caret: 1, text: "s", now: now)
+        XCTAssertTrue(w.terminalSeen)
+        XCTAssertNil(w.isTerminal(caret: 1, text: "•"))
+        XCTAssertNil(w.isTerminal(caret: 1, text: nil))
     }
 
     /// Focus về terminal mà bộ gõ không được gắn lại (ô trước là ô thường): có bằng chứng mới thì lại là terminal.

@@ -535,35 +535,47 @@ ORCA_NOTE_TESTS = [
 
 
 def orca_plain_field():
-    """Ô web thường của Orca: ghi chú Markdown mới trong bảng nổi (⌘⇧M — trình soạn TipTap, cùng loại với ô chat). Mỗi bài
-    một ghi chú mới, rỗng; gõ, lưu (⌘S), đọc lại file. Ô thường trong ứng dụng có terminal xterm.js không bao giờ được nhận ký
-    tự xoá của kiểu gõ terminal."""
+    """Ô web thường của Orca: ghi chú Markdown mới trong bảng nổi (⌘⇧M — trình soạn TipTap, cùng loại với ô chat). Mỗi bài:
+    mở một terminal mới (⌘T), gõ vài ký tự thường ở đó — bộ gõ có bằng chứng "ô không giữ chữ" — rồi mở ghi chú mới, rỗng,
+    và gõ ngay: đúng tình huống người dùng báo (đang ở terminal, sang ô chat rỗng mà bộ gõ không được gắn lại). Đọc lại bằng
+    ⌘A ⌘C (⌘S ở ghi chú chưa lưu mở hộp "Save as": lab 46404865242). Ô thường trong ứng dụng có terminal xterm.js không bao
+    giờ được nhận ký tự xoá của kiểu gõ terminal."""
     bid = TERMINALS["orca"][0]
-    notes = pathlib.Path.home() / "Library/Application Support/orca/floating-workspace"
+    utf8 = {**os.environ, "LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8"}
     rows = []
     for name, keys, expect in ORCA_NOTE_TESTS:
         r = {"terminal": "orcanote", "style": "-", "test": name, "expect": expect}
         try:
             dismiss_dialogs()
-            before = {p: p.stat().st_mtime for p in notes.glob("*.md")} if notes.exists() else {}
             configure("vni", "auto")
             ensure_mode(bid, "vi")
+            drv(bid, "{CMDT}", 30)
+            time.sleep(4)
+            drv(bid, "echo ab", 80)
+            time.sleep(0.8)
             drv(bid, "{CMDSHIFTM}", 30)
             time.sleep(5)
             mark = log_mark()
             drv(bid, keys, 60)
             time.sleep(1.2)
             r["shot"] = shot(f"orca-{name}")
-            drv(bid, "{CMDS}", 30)
-            time.sleep(2.5)
-            changed = [p for p in notes.glob("*.md") if before.get(p) != p.stat().st_mtime] if notes.exists() else []
-            got = max(changed, key=lambda p: p.stat().st_mtime).read_text(encoding="utf-8").strip() if changed else None
-            lines = [l for l in log_since(mark).splitlines() if " phím " in l]
+            typed = log_since(mark)
+            subprocess.run(["pbcopy"], input=b"", check=False)
+            drv(bid, "{CMDA}{WAIT300}{CMDC}", 30)
+            time.sleep(0.8)
+            got = subprocess.run(["pbpaste"], capture_output=True, env=utf8, check=False).stdout.decode("utf-8", "replace")
+            subprocess.run(["pbcopy"], input=PASTE, text=True, check=False)
+            got = got.strip("\n")
+            lines = [l for l in typed.splitlines() if " phím " in l]
             r.update({"final": got, "pass": got == expect, "ime_keys": len(lines),
-                      "terminal_keys": sum("terminal trong ô web" in l for l in lines)})
-            if got is not None and "\x7f" in got:
+                      "terminal_keys": sum("terminal trong ô web" in l for l in lines),
+                      # Từ tạm đi nguyên văn vì ô chưa nói được nó là gì (rồi được sửa): chữ thô thoáng hiện trên trang.
+                      "raw_first": typed.count("phím đi nguyên văn"),
+                      "page_says_text": typed.count("trang có chữ quanh con trỏ"),
+                      "stale_proof": "không giữ: true" in typed})
+            if "\x7f" in got:
                 r["info"] = "có ký tự xoá trong ô"
-            (OUT / "logs" / f"orca-{name}.log").write_text(log_since(mark))
+            (OUT / "logs" / f"orca-{name}.log").write_text(typed)
         except Exception as e:  # noqa: BLE001
             r["error"] = str(e)
             shot(f"orca-{name}-error")
@@ -1425,7 +1437,10 @@ def main():
     # XTERM_ALL=1: coi mọi ô web như ô của ứng dụng có xterm.js — các bài ở ô web thường phải ra y như cũ.
     # XTERM_FORWARDS=1: coi mọi ô web như ô của ứng dụng có lớp nhận chữ riêng (Orca) — ô thường không được nhận ký tự xoá.
     for flag, on in (("labNoXterm", os.environ.get("XTERM") == "off"), ("labXtermAll", os.environ.get("XTERM_ALL") == "1"),
-                     ("labXtermForwards", os.environ.get("XTERM_FORWARDS") == "1")):
+                     ("labXtermForwards", os.environ.get("XTERM_FORWARDS") == "1"),
+                     # XTERM_KEEP_PROOF=1: phím tắt ⌘ / click không bỏ bằng chứng "ô không giữ chữ" — đo riêng lớp "hỏi trang
+                     # trước lần sửa đầu của từ" khi bằng chứng cũ của terminal còn nguyên lúc focus đã sang ô thường.
+                     ("labKeepProof", os.environ.get("XTERM_KEEP_PROOF") == "1")):
         sh(["defaults", "write", "com.gtv.inputmethod.GTV", flag, "-bool", "true"] if on
            else ["defaults", "delete", "com.gtv.inputmethod.GTV", flag])
     (L / "fd" / "suoddms-quickstart-6.0.23.tar").mkdir(parents=True, exist_ok=True)

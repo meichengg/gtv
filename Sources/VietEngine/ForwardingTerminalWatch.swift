@@ -1,24 +1,24 @@
-/// Terminal có lớp nhận chữ riêng trong một ô web (Orca): theo dõi, trong một lần gắn, bộ đệm của Chromium cho thấy ô GIỮ
-/// chữ hay KHÔNG giữ.
+/// Terminal có lớp nhận chữ riêng trong một ô web (Orca): theo dõi bộ đệm của Chromium cho thấy ô GIỮ chữ hay KHÔNG giữ.
 ///
-/// Ô terminal: mỗi lần nhận chữ xong là ô bị xoá trắng, nên bộ đệm chỉ cho thấy đúng lần nhận gần nhất (`chunks`: ký tự vừa
-/// gõ, hay chuỗi bộ gõ vừa đưa) — không bao giờ dài thêm. Ô thường: gõ tới ký tự thứ hai là bộ đệm cho thấy cả hai.
+/// Ô terminal: mỗi lần nhận chữ xong là ô bị xoá trắng, nên bộ đệm chỉ cho thấy lần nhận gần nhất (ký tự vừa gõ, hay chuỗi
+/// bộ gõ vừa đưa) — không bao giờ dài thêm. Ô thường: gõ tới ký tự thứ hai là bộ đệm cho thấy cả hai.
 ///
 /// Chỉ khi có BẰNG CHỨNG mới nói là terminal (`terminalSeen`): hai ký tự thường đi thẳng liền nhau, và sau một rào đồng bộ
 /// (trang đã xử lý cả hai) bộ đệm vẫn chỉ cho thấy ký tự sau. Không có rào thì chưa đủ — trang chậm thì bộ đệm của một ô
 /// thường đang rỗng cũng chỉ có ký tự Chromium tự đoán cho phím vừa gõ, trông y hệt. Chưa có bằng chứng thì trả lời "chưa nói
-/// được": bộ gõ không gửi ký tự xoá vào một ô mà nó chưa chắc là terminal (bản 1.14.2 coi ô rỗng là terminal — ô chat của
-/// Orca đang rỗng, từ đầu tiên "d9…" ra "d9 đa3 ả8 ẳn": người dùng báo 2026-11-30).
+/// được": bộ gõ không gửi ký tự xoá vào một ô mà nó chưa chắc là terminal. (1.14.2 coi ô chưa từng giữ chữ là terminal — ô
+/// chat của Orca đang rỗng, từ đầu tiên "d9…" ra "d9 đa3 ả8 ẳn": người dùng báo 2026-11-30.)
 ///
-/// Bộ đệm rỗng (con trỏ 0) giữa chừng nghĩa là ô đã đổi hay vừa bị xoá trắng — terminal đang gõ không bao giờ như vậy: bằng
-/// chứng cũ hết hiệu lực. Bộ đệm báo chậm ở terminal chỉ làm nó cho thấy lần nhận CŨ hơn, không bao giờ nhiều chữ hơn.
+/// Bằng chứng hết hiệu lực khi focus có thể đã sang ô khác: bộ đệm rỗng, có phím tắt ⌘ hay click (`focusMayHaveMoved`) — và
+/// nó chỉ còn được dùng khi bộ đệm vẫn đúng là thứ vừa đi vào ô (`consistent`): Chromium KHÔNG cập nhật bộ đệm khi focus
+/// sang một ô rỗng (IME Lab 46404865242: ghi chú mới của Orca vẫn báo "con trỏ 1" của terminal trước đó).
 public struct ForwardingTerminalWatch {
-    /// Bộ đệm từng cho thấy nhiều chữ hơn mọi lần nhận: ô giữ chữ — ô thường.
+    /// Bộ đệm từng cho thấy chữ người dùng nằm lại trong ô: ô thường.
     public private(set) var plainSeen = false
     /// Đã có bằng chứng ô không giữ chữ — terminal.
     public private(set) var terminalSeen = false
-    /// Các lần nhận gần nhất.
-    private var chunks: [String] = []
+    /// Các lần nhận gần nhất: `raw` — đúng một ký tự thường của phím (đi thẳng, hay bộ gõ đưa nguyên văn).
+    private var chunks: [(text: String, raw: Bool)] = []
     /// Số phím vừa xong liền nhau mà mỗi phím đưa vào ô đúng một ký tự thường của chính nó.
     private var rawRun = 0
     /// Số phím đã xử lý xong, và rào đồng bộ gần nhất: sau phím thứ mấy, lúc nào.
@@ -36,16 +36,40 @@ public struct ForwardingTerminalWatch {
     public mutating func pageHasText() {
         plainSeen = true
         terminalSeen = false
+        rawRun = 0
     }
 
-    /// Bộ đệm đúng bằng một lần nhận gần đây. Chuỗi bộ gõ đưa có ký tự xoá (DEL): ô có thể giữ nguyên hay bỏ các ký tự điều
-    /// khiển — khớp cả hai dạng.
-    private func matches(_ caret: Int, _ text: String?) -> Bool {
-        chunks.contains { chunk in
-            if chunk.utf16.count == caret, chunk == text { return true }
-            let bare = String(String.UnicodeScalarView(chunk.unicodeScalars.filter { $0.value >= 0x20 && $0.value != 0x7f }))
-            return bare.utf16.count == caret && bare == text
+    /// Focus có thể đã sang ô khác mà bộ gõ không được gắn lại (phím tắt ⌘, click): cần bằng chứng mới.
+    public mutating func focusMayHaveMoved() {
+        terminalSeen = false
+        rawRun = 0
+    }
+
+    /// Bộ đệm giải thích được bằng một chuỗi bộ gõ vừa đưa cho terminal: đúng chuỗi đó, hay chuỗi đó sau MỘT ký tự bộ đệm còn
+    /// giữ từ trước (Chromium tự nối chuỗi vừa nhận vào thứ nó đang nhớ — IME Lab 46404865242: "9" + chuỗi 6 đơn vị = 7).
+    /// Chỉ xét hai chuỗi gần nhất: ô thường lỡ nhận một chuỗi như vậy thì tới ký tự kế tiếp là bộ đệm không còn khớp nữa.
+    private func residue(_ text: String) -> Bool {
+        for chunk in chunks.suffix(2) where !chunk.raw {
+            if text == chunk.text { return true }
+            if text.hasSuffix(chunk.text), text.utf16.count == chunk.text.utf16.count + 1 { return true }
         }
+        return false
+    }
+
+    /// Bộ đệm cho thấy chữ nằm lại trong ô: từ hai đơn vị trở lên mà không phải phần còn lại của một chuỗi bộ gõ vừa đưa.
+    /// (Ký tự xoá nằm trong chữ KHÔNG nói được gì: ô thường lỡ nhận chuỗi kiểu terminal thì giữ luôn cả ký tự xoá — ghi chú
+    /// của Orca ở IME Lab 46404865242 báo "d9␡␡đa8␡␡ă…".)
+    private func looksKept(_ caret: Int, _ text: String?) -> Bool {
+        guard caret >= 2 else { return false }
+        guard let text else { return true }             // dài quá, không đọc: ô terminal không bao giờ dài vậy
+        return !residue(text)
+    }
+
+    /// Bộ đệm đúng là thứ vừa đi vào ô terminal: một ký tự thường gõ gần đây, hay phần còn lại của một chuỗi bộ gõ đưa.
+    private func consistent(_ caret: Int, _ text: String?) -> Bool {
+        guard caret >= 1, let text else { return false }
+        if caret == 1 { return chunks.contains { $0.raw && $0.text == text } }
+        return residue(text)
     }
 
     /// Một phím vừa tới (chưa xử lý): `caret` con trỏ bộ đệm báo, `text` chữ từ đầu ô tới con trỏ (nil: dài quá, không đọc).
@@ -55,10 +79,11 @@ public struct ForwardingTerminalWatch {
             // chứng mới (ô thường vừa gửi tin xong, gõ một ký tự: bộ đệm cũng chỉ có ký tự ấy).
             terminalSeen = false
             rawRun = 0
-        } else if caret >= 2, !matches(caret, text) {
+        } else if looksKept(caret, text) {
             plainSeen = true
             terminalSeen = false
-        } else if caret == 1, rawRun >= 2, chunks.last == text, let b = barrier, b.key == keys, now >= b.at {
+            rawRun = 0
+        } else if caret == 1, rawRun >= 2, chunks.last?.text == text, let b = barrier, b.key == keys, now >= b.at {
             // (Rào xong sau phím trước, tức trang đã xử lý cả hai ký tự; báo cáo của trang về hai ký tự ấy được gửi trước câu
             // trả lời của rào, và ứng dụng đã nhận chúng trước khi phím này tới.)
             terminalSeen = true
@@ -67,26 +92,38 @@ public struct ForwardingTerminalWatch {
     }
 
     /// Phím vừa xử lý xong. `chunk`: thứ nó đưa vào ô (nil: không gì — phím không ra chữ, phím bị giữ); `raw`: đó là đúng một
-    /// ký tự thường của chính phím ấy (đi thẳng, hay bộ gõ đưa nguyên văn). `unseen`: trước phím này có click / phím tắt bộ gõ
-    /// không thấy.
+    /// ký tự thường của chính phím ấy. `unseen`: trước phím này có click / phím tắt bộ gõ không thấy.
     public mutating func keyEnded(chunk: String?, raw: Bool, unseen: Bool = false) {
         keys += 1
-        if unseen { rawRun = 0 }
+        if unseen { focusMayHaveMoved() }
         guard let chunk, !chunk.isEmpty else {
             rawRun = 0
             return
         }
-        chunks.append(chunk)
-        if chunks.count > 4 { chunks.removeFirst() }
+        chunks.append((chunk, raw))
+        if chunks.count > 6 { chunks.removeFirst() }
         rawRun = raw ? rawRun + 1 : 0
     }
 
+    /// Câu trả lời cho phiên gõ (`TextClient.webTerminal`). "Terminal" — câu trả lời duy nhất cho phép gửi ký tự xoá vào ô —
+    /// chỉ có ở lần sửa đầu của một từ (`atWordStart` false), khi (1) có bằng chứng ô không giữ chữ, (2) bộ đệm vẫn đúng là
+    /// ký tự vừa gõ, và (3) `pageHolds` — trang, hỏi về chính ký tự vừa gõ của từ đó — không nói ký tự ấy đang nằm trong ô.
+    /// Ở đầu từ không bao giờ trả lời "terminal": chưa ký tự nào của từ vào ô, không có gì để hỏi trang; bằng chứng có từ
+    /// trước có thể là của một ô khác (focus đổi mà bộ gõ không biết).
+    public mutating func answer(caret: Int, text: String?, typedBefore: Bool, atWordStart: Bool,
+                                pageHolds: () -> Bool) -> Bool? {
+        let seen = isTerminal(caret: caret, text: text)
+        if seen == false { return false }
+        if typedBefore, pageHolds() {
+            pageHasText()
+            return false
+        }
+        return seen == true && typedBefore && !atWordStart ? true : nil
+    }
+
     /// Ô đang gõ có phải terminal không, theo bộ đệm lúc này. nil: chưa nói được.
-    /// Đã có bằng chứng là terminal thì bộ đệm chỉ có một ký tự (ký tự gõ lúc bộ gõ đang ở chế độ tiếng Anh, bộ gõ không ghi
-    /// lại) vẫn là terminal đó; bộ đệm rỗng thì không (`keyBegan`).
     public func isTerminal(caret: Int, text: String?) -> Bool? {
-        if caret >= 2, !matches(caret, text) { return false }
-        if plainSeen { return false }
-        return terminalSeen && (caret == 1 || (caret >= 1 && matches(caret, text))) ? true : nil
+        if looksKept(caret, text) || plainSeen { return false }
+        return terminalSeen && consistent(caret, text) ? true : nil
     }
 }

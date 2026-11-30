@@ -306,16 +306,12 @@ private final class ChromiumField: TextClient {
     var forwards = false
     var hitTest = true
     var watch = ForwardingTerminalWatch()
-    func webTerminal(typedBefore: Bool) -> Bool? {
+    func webTerminal(typedBefore: Bool, atWordStart: Bool) -> Bool? {
         terminalAsks += 1
         guard forwards else { return false }            // ứng dụng xterm.js nguyên bản: ô có con trỏ trên màn hình — ô thường
         let head = String(decoding: cUnits.prefix(cCaret), as: UTF16.self)
-        var answer = watch.isTerminal(caret: cCaret, text: head)
-        if answer == nil, typedBefore, hitTest, !units.isEmpty {
-            watch.pageHasText()
-            answer = false
-        }
-        return answer
+        let holds = hitTest && !units.isEmpty
+        return watch.answer(caret: cCaret, text: head, typedBefore: typedBefore, atWordStart: atWordStart) { holds }
     }
     /// Ô dùng EditContext (VS Code từ 1.101): trang chỉ báo lại cho bộ đệm khi CON TRỎ đổi chỗ (edit_context.cc: `SetSelection`
     /// thoát sớm nếu vùng chọn không đổi, không gọi `DidChangeSelection`). Lần thay của bộ gõ bằng chữ cùng độ dài (hầu hết
@@ -1212,6 +1208,8 @@ private final class XtermField: TextClient {
     private var watch = ForwardingTerminalWatch()
     /// Bộ đệm Chromium: lần nhận gần nhất.
     private var cache: [UInt16] = []
+    /// Chuỗi bộ gõ đưa được Chromium nối vào ký tự bộ đệm đang nhớ (IME Lab 46404865242: "9" + chuỗi 6 đơn vị = con trỏ 7).
+    var appendsGuess = false
     private var inserted = ""
     private var ranged: [String] = []
     var now = 10.0
@@ -1228,11 +1226,12 @@ private final class XtermField: TextClient {
         guard lo < hi else { return length == 0 ? "" : nil }
         return String(decoding: cache[lo..<hi], as: UTF16.self)
     }
-    func webTerminal(typedBefore: Bool) -> Bool? {
+    func webTerminal(typedBefore: Bool, atWordStart: Bool) -> Bool? {
         asks += 1
         if kind == .stock { return true }
-        // (Hỏi trang "quanh con trỏ có chữ không": ô terminal đã bị xoá trắng — không.)
-        return watch.isTerminal(caret: cache.count, text: String(decoding: cache, as: UTF16.self))
+        // (Hỏi trang "ký tự vừa gõ có nằm trong ô không": ô terminal đã bị xoá trắng — không.)
+        return watch.answer(caret: cache.count, text: String(decoding: cache, as: UTF16.self), typedBefore: typedBefore,
+                            atWordStart: atWordStart) { false }
     }
     func insertText(_ t: String) {
         given.append(t)
@@ -1294,7 +1293,7 @@ private final class XtermField: TextClient {
             if printable { cache = Array(bytes.utf16) }
         } else if inserted.unicodeScalars.count > 1 {
             shell(inserted)
-            cache = Array(inserted.utf16)
+            cache = (appendsGuess && cache.count == 1 ? cache : []) + Array(inserted.utf16)
         } else if inserted.unicodeScalars.count == 1 {
             shell(kind == .stock && printable ? bytes : inserted)
             cache = Array(inserted.utf16)
@@ -1317,6 +1316,11 @@ private final class XtermField: TextClient {
     /// Phím không ra chữ mà terminal tự xử lý (mũi tên, Ctrl+…): không đổi dòng trong mô phỏng này.
     func other(gap: KeyGap = .none, ms: Double = 60) { key(.other, bytes: "", gap: gap, ms: ms) }
     func enter(ms: Double = 60) { key(.char("\r"), bytes: "\r", ms: ms) }
+    /// Phím tắt ⌘ mà focus vẫn ở terminal (⌘K, ⌘V lúc bộ nhớ tạm rỗng…): bộ gõ thấy phím, không biết focus còn ở đây không.
+    func shortcut(ms: Double = 60) {
+        key(.other, bytes: "", ms: ms)
+        watch.focusMayHaveMoved()
+    }
     /// Bộ gõ được gắn lại (Orca làm vậy mỗi lần focus về terminal): ô vừa nhận focus, bộ đệm rỗng.
     func reattach() {
         session.reset()
@@ -4029,25 +4033,62 @@ final class SessionTests: XCTestCase {
         }
     }
 
-    /// Đang gõ ở terminal Orca (đã có bằng chứng), focus sang ô chat đang rỗng mà bộ gõ không được gắn lại: bộ đệm rỗng làm
-    /// bằng chứng cũ hết hiệu lực — từ đầu tiên ở ô chat không nhận ký tự xoá nào.
+    /// Đang gõ ở terminal Orca (đã có bằng chứng), focus sang ô chat đang rỗng mà bộ gõ không được gắn lại. Bộ đệm của
+    /// Chromium KHÔNG đổi khi focus sang một ô rỗng — vẫn "con trỏ 1, ký tự cuối gõ ở terminal" (IME Lab 46404865242: ghi chú
+    /// mới của Orca; 11e2cc6 vẫn gửi ký tự xoá vào đó). Từ đầu tiên ở ô chat không nhận ký tự xoá nào:
+    /// - ô trả lời được câu "ký tự vừa gõ có nằm trong ô không": bằng chứng cũ còn nguyên cũng không dùng được — trang nói có;
+    /// - ô không trả lời được: phím tắt ⌘ / click làm focus đổi đã bỏ bằng chứng cũ, từ đầu đi nguyên văn rồi được sửa.
     func testOrcaChatFieldAfterTerminalWithoutReattach() {
-        for hitTest in [true, false] {
-            let f = web(.vni)
-            f.canSettle = true
-            f.xtermApp = true
-            f.forwards = true
-            f.hitTest = hitTest
-            var w = ForwardingTerminalWatch()
-            w.keyBegan(caret: 0, text: "", now: 1)
-            w.keyEnded(chunk: "l", raw: true); w.settled(at: 1.01); w.keyBegan(caret: 1, text: "l", now: 1.06)
-            w.keyEnded(chunk: "s", raw: true); w.settled(at: 1.07); w.keyBegan(caret: 1, text: "s", now: 1.12)
-            XCTAssertTrue(w.terminalSeen)
-            f.watch = w
-            f.type("d9a5i ho5c ")
-            f.tick(600)
-            XCTAssertEqual(f.deletesSent, 0, "hitTest \(hitTest)")
-            XCTAssertEqual(f.text, "đại học ", "hitTest \(hitTest)")
+        for script in ["d9a5i ho5c ", "a1 d9i ", "o6ng a61y ", "tie61ng Vie65t "] {
+            for (hitTest, moveSeen, staleCache) in [(true, false, true), (true, true, true), (false, true, true), (true, false, false),
+                                                    (false, true, false)] {
+                let f = web(.vni)
+                f.canSettle = true
+                f.xtermApp = true
+                f.forwards = true
+                f.hitTest = hitTest
+                var w = ForwardingTerminalWatch()
+                w.keyBegan(caret: 0, text: "", now: 1)
+                w.keyEnded(chunk: "l", raw: true); w.settled(at: 1.01); w.keyBegan(caret: 1, text: "l", now: 1.06)
+                w.keyEnded(chunk: "s", raw: true); w.settled(at: 1.07); w.keyBegan(caret: 1, text: "s", now: 1.12)
+                XCTAssertTrue(w.terminalSeen)
+                if moveSeen { w.focusMayHaveMoved() }
+                f.watch = w
+                if staleCache {
+                    f.cUnits = Array("s".utf16)
+                    f.cCaret = 1
+                }
+                f.type(script)
+                f.tick(600)
+                let label = "\(script) hitTest \(hitTest) moveSeen \(moveSeen) staleCache \(staleCache)"
+                XCTAssertEqual(f.deletesSent, 0, label)
+                let plain = web(.vni)
+                plain.canSettle = true
+                plain.type(script)
+                plain.tick(600)
+                XCTAssertEqual(f.text, plain.text, label)
+            }
+        }
+    }
+
+    /// Terminal Orca sau một phím tắt ⌘ (bằng chứng bị bỏ vì focus có thể đã đổi): từ kế tiếp tạm nguyên văn tới khi có bằng
+    /// chứng mới (hai ký tự), rồi được sửa — kể cả khi phím thứ ba là ⏎; không gõ đôi, không mất dấu.
+    func testXtermOrcaAfterShortcut() {
+        for appends in [false, true] {
+            let f = XtermField(.orca, .vni)
+            f.appendsGuess = appends
+            f.type("d9a5i ho5c to6i")
+            XCTAssertEqual(f.line, "đại học tôi", "\(appends)")
+            f.shortcut()
+            f.type(" d9a5i")
+            XCTAssertEqual(f.line, "đại học tôi đại", "\(appends)")
+            f.shortcut()
+            f.type(" a1")
+            f.enter()
+            XCTAssertEqual(f.lines.last, "đại học tôi đại á", "\(appends)")
+            f.type("d9i d9a6u d9a61y")
+            XCTAssertEqual(f.line, "đi đâu đấy", "\(appends)")
+            XCTAssertFalse(f.shownLines.contains { $0.contains("dđ") || $0.contains("aá") || $0.contains("\u{7f}") }, "\(appends): \(f.shownLines)")
         }
     }
 
