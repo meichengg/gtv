@@ -396,6 +396,30 @@ public final class Session {
         let now = client.currentTime()
         let dropped = gap == .interrupted || gap == .bypassed                    // click / phím tắt bộ gõ không thấy
         if dropped { webPlainKeyAt = -.infinity }
+        if let webTerminalStyleNow = webTerminalUndecided, !webTerminal, let shown = webShadow {
+            // Từ đang tạm đi nguyên văn vì ô chưa nói được nó là gì (`webEdit`): giờ đã có thêm ký tự của từ vào ô.
+            switch client.webTerminal(typedBefore: !dropped) {
+            case true?:
+                // Terminal: các ký tự đã đi nguyên văn nằm trên dòng lệnh của shell — đường terminal sửa cả từ trong một lần
+                // gửi, ngay ở phím này (`onLine`). Các từ trước còn nguyên văn (gõ liền tay, hết từ trước khi có bằng chứng)
+                // được sửa trước, cùng lần gửi.
+                let owed = webOwedValid
+                enterWebTerminal()
+                if let owed {
+                    let style = webTerminalStyleNow
+                    termLastWrite = now
+                    emit(owed.raw + shown, owed.intended + shown, typed: shown.first ?? "x", then: "", client, style)
+                }
+                onLine = shown
+                suspect = nil
+                return true
+            case false?:
+                webTerminalUndecided = nil          // ô thường: đường ô web tự sửa phần còn nguyên văn (`webCatchUp`)
+                webPlainKeyAt = now
+            case nil:
+                break
+            }
+        }
         guard case let .char(ch) = key else {
             if case .other = key { webPlainKeyAt = -.infinity }                 // ⏎ ⇥ ⎋, phím tắt: focus có thể đã đổi
             return webTerminal
@@ -509,6 +533,11 @@ public final class Session {
             }
             // Ký tự thường (không phải ⏎ / ⇥: ô thường có thể tự xoá chữ khi nhận chúng) đi thẳng vào ô: bằng chứng cho lần hỏi sau.
             if !handled, case let .char(ch) = key, Self.producesText(ch), !"\r\n\t".contains(ch) { webRawBefore = true }
+            if webTerminalUndecided != nil, case .char = key {
+                // Ô chưa nói được: sau mỗi ký tự vào ô, hỏi trang một câu đồng bộ — bộ đệm đọc ở phím kế tiếp khi đó đã có mọi
+                // thứ trang báo về các ký tự ấy (`ForwardingTerminalWatch`: bằng chứng phải qua một rào như vậy).
+                client.schedule(after: Self.webSettleAfter) { [weak client] in _ = client?.settle() }
+            }
             return handled
         } else if webTerminal || webTerminalUndecided != nil {
             leaveWebTerminal()
@@ -2401,21 +2430,30 @@ public final class Session {
         if let style = webTerminalUndecided {
             // Đầu từ ô chưa nói được nó có phải terminal không. Giờ các ký tự đầu của từ (`old`) đã đi thẳng vào ô: ô thường
             // thì đang có chúng, terminal thì vẫn rỗng — chữ ấy nằm trên dòng lệnh của shell, sửa bằng ký tự xoá + chữ mới.
-            var terminal = webTerminalHint
-            if !old.isEmpty {
-                // (Chữ đang có của từ là thứ đã vào ô: ký tự đi thẳng, hay lần sửa ở phím đầu — terminal cũng đã gửi nó xuống shell.)
-                webTerminalUndecided = nil
-                terminal = webShadow == nil && webPending == nil && client.webTerminal(typedBefore: true) == true
-                if !terminal { webPlainKeyAt = client.currentTime() }
-            }
+            // (Chữ đang có của từ, `old`, là các ký tự đã đi thẳng vào ô.) Phím ĐẦU của từ đã phải sửa (Telex "w" → "ư") thì chưa
+            // có ký tự nào làm bằng chứng: chỉ tin là terminal khi vừa gõ ở terminal ngay trước đó (`webTerminalHint`).
+            let answer: Bool? = old.isEmpty ? (webTerminalHint ? true : nil)
+                : webShadow == nil && webPending == nil ? client.webTerminal(typedBefore: true) : false
             webTerminalHint = false
-            if terminal {
+            switch answer {
+            case true?:
                 enterWebTerminal()
                 onLine = nil
                 suspect = nil
                 inTerminal = true
                 termLastWrite = client.currentTime()
                 emit(old, new, typed: typed, then: "", client, style)
+                return true
+            case false?:
+                webTerminalUndecided = nil
+                webPlainKeyAt = client.currentTime()
+            case nil:
+                // Vẫn chưa nói được (ô rỗng lúc đầu từ, mới có một ký tự vào): không sửa kiểu nào cả — sửa như ô web thì
+                // terminal nhận thêm chữ, sửa kiểu terminal thì ô thường nhận ký tự xoá. Phím này đi nguyên văn; ký tự thứ
+                // hai vào ô là có bằng chứng (ô thường giữ cả hai, terminal chỉ còn ký tự sau), từ được sửa lại ngay sau đó:
+                // ô thường do đường ô web (`webCatchUp`), terminal ở phím kế tiếp (`chooseWebTerminal`).
+                trace?("ô web: chưa rõ ô là terminal hay ô thường — phím đi nguyên văn, có bằng chứng thì sửa lại")
+                webShadowStart(client, old: old, typed: typed)
                 return true
             }
         }
@@ -2643,6 +2681,12 @@ public final class Session {
             web?.trusted = true
         }
         guard webShadow != nil || webOwedValid != nil else { return true }
+        if webTerminalUndecided != nil {
+            // Ô chưa nói được nó là terminal hay ô thường: sửa theo vị trí ở terminal là gõ thêm chữ xuống shell — chỉ sửa khi ô
+            // đã cho thấy nó giữ chữ.
+            guard client.webTerminal(typedBefore: true) == false else { return false }
+            webTerminalUndecided = nil
+        }
         let new = engine.displayed
         log?("ô web: trang cho thấy chuỗi nằm ở \(web?.start ?? -1) — sửa phần còn nguyên văn (\((webOwedValid?.raw ?? "").debugDescription) + \(page.debugDescription)) thành \(((webOwedValid?.intended ?? "") + new).debugDescription)")
         trace?("ô web: đã có bằng chứng vị trí: sửa lại \((webOwedValid?.raw.utf16.count ?? 0) + page.utf16.count) đơn vị còn nguyên văn")

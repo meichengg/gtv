@@ -61,9 +61,32 @@ private final class ClientAdapter: TextClient {
             DebugLog.write("ô web: con trỏ trên màn hình \(rects) — ô thường")
             return false
         }
-        let answer = forwarding.isTerminal(caret: head.caret, text: head.text, typedBefore: typedBefore)
-        DebugLog.write("ô web (lớp nhận chữ riêng): bộ đệm \(head.caret) \((head.text ?? "…").debugDescription), đã gõ trước: \(typedBefore), từng giữ chữ: \(forwarding.plainSeen) → \(answer.map { $0 ? "terminal" : "ô thường" } ?? "chưa nói được")")
+        var answer = forwarding.isTerminal(caret: head.caret, text: head.text)
+        var asked = ""
+        if answer == nil, typedBefore, let line = rects.last, pageShowsText(near: line) {
+            // Chưa có bằng chứng nào từ bộ đệm, nhưng trang cho biết quanh con trỏ có chữ thật: ô giữ ký tự vừa gõ — ô thường.
+            forwarding.pageHasText()
+            answer = false
+            asked = ", trang có chữ quanh con trỏ"
+        }
+        DebugLog.write("ô web (lớp nhận chữ riêng): bộ đệm \(head.caret) \((head.text ?? "…").debugDescription), đã gõ trước: \(typedBefore), giữ chữ: \(forwarding.plainSeen), không giữ: \(forwarding.terminalSeen)\(asked) → \(answer.map { $0 ? "terminal" : "ô thường" } ?? "chưa nói được")")
         return answer
+    }
+
+    /// Hỏi thẳng trang (một vòng đồng bộ, không qua bộ đệm): ở mấy điểm quanh con trỏ trên màn hình có ký tự nào của ô không.
+    /// Ô văn bản thường (textarea, contenteditable) vừa nhận một ký tự thì trả lời vị trí ≥ 1; ô terminal đã bị xoá trắng —
+    /// và ô không trả lời được câu này (EditContext) — thì 0. Chỉ dùng chiều "có": có chữ là chắc chắn ô giữ chữ.
+    private func pageShowsText(near line: NSRect) -> Bool {
+        guard let client, [line.origin.x, line.origin.y, line.size.height].allSatisfy({ $0.isFinite && abs($0) < 1e7 }),
+              line.size.height > 0 else { return false }
+        // Hình chữ nhật con trỏ ứng dụng nhớ có thể còn ở chỗ trước ký tự vừa gõ: hỏi cả hai phía, gần và xa.
+        for dx in [-3.0, 3.0, 10.0, 24.0] {
+            var inMarked: ObjCBool = false
+            let i = client.characterIndex(for: NSPoint(x: line.minX + dx, y: line.midY), tracking: kIMKNearestBoundaryMode,
+                                          inMarkedRange: &inMarked)
+            if i >= 1, i < Int(Int32.max) { return true }
+        }
+        return false
     }
     /// Ô Java trả lời mỗi câu hỏi qua luồng sự kiện của nó (một vòng đi-về). Trong lúc xử lý một phím, vị trí con trỏ chỉ đổi
     /// khi chính bộ gõ gửi chữ: nhớ câu trả lời tới lúc đó.
@@ -224,7 +247,9 @@ private final class ClientAdapter: TextClient {
         DebugLog.write("hỏi đồng bộ: sel=\(sel.location) dòng=(\(Int(line.origin.x)),\(Int(line.origin.y)),\(Int(line.width)),\(Int(line.height))) \(Int(lineTook * 1_000_000)) µs; ký tự ở điểm=\(index == NSNotFound ? -1 : index) \(Int(indexTook * 1_000_000)) µs\(indexFirst ? " [hỏi điểm trước]" : "")")
         // Chromium bỏ cuộc sau 1,5 s nếu trang treo (trả về "không tìm thấy"), và trả về ngay "không tìm thấy" khi điểm hỏi không
         // rơi vào trang nào: cả hai đều không phải câu trả lời của trang.
-        return usable(line) && index != NSNotFound && took < 1.0
+        let ok = usable(line) && index != NSNotFound && took < 1.0
+        if ok { forwarding.settled(at: clock()) }
+        return ok
     }
     private var lastLine: NSRect?
 }
@@ -649,9 +674,19 @@ final class GTVInputController: IMKInputController {
         if web, UserDefaults.standard.bool(forKey: "labXtermAll") { adapter.xtermApp = true }
         #endif
         adapter.xtermForwards = adapter.xtermApp && bundleID.hasPrefix("com.stablyai.orca")
+        #if DEBUG
+        // IME Lab: coi mọi ô web như ô của ứng dụng có lớp nhận chữ riêng (Orca) — ô thường nào cũng phải gõ y như cũ, không
+        // phím nào đi đường terminal.
+        if web, UserDefaults.standard.bool(forKey: "labXtermForwards") {
+            adapter.xtermApp = true
+            adapter.xtermForwards = true
+        }
+        #endif
         adapter.appPID = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
         adapter.given = ""
-        if adapter.xtermForwards, let head = adapter.cacheHead() { adapter.forwarding.observe(caret: head.caret, text: head.text) }
+        if adapter.xtermForwards, let head = adapter.cacheHead() {
+            adapter.forwarding.keyBegan(caret: head.caret, text: head.text, now: ProcessInfo.processInfo.systemUptime)
+        }
         #if DEBUG
         // Lượt đo của IME Lab: trang (không phải bộ đệm của Chromium) trả lời gì về ký tự quanh con trỏ — hỏi TRƯỚC khi xử lý
         // phím này, tức sau khi trang đã xử lý mọi phím trước.
@@ -678,12 +713,18 @@ final class GTVInputController: IMKInputController {
                                      clearAfterCommit: toolkit.clearAfterCommit, trustMarked: toolkit.trustMarked,
                                      keyText: keyText, web: web, webTerminalStyle: adapter.xtermApp ? .inlineKeyed : nil)
         if adapter.xtermForwards {
-            // Thứ vừa đi vào ô ở phím này: chuỗi bộ gõ đưa, hay ký tự của phím đi thẳng.
+            // Thứ vừa đi vào ô ở phím này: chuỗi bộ gõ đưa, hay ký tự của phím đi thẳng. "Nguyên văn": đúng một ký tự thường
+            // của chính phím đó (đi thẳng, hay bộ gõ đưa lại y nguyên).
+            var typed: String?
+            if case let .char(ch) = key, let v = ch.unicodeScalars.first?.value, v >= 0x20, v != 0x7f,
+               !(0xF700...0xF8FF).contains(v) {
+                typed = String(ch)
+            }
+            let unseen = gap == .interrupted || gap == .bypassed
             if !adapter.given.isEmpty {
-                adapter.forwarding.note(adapter.given, raw: false)
-            } else if !handled, case let .char(ch) = key, let v = ch.unicodeScalars.first?.value, v >= 0x20, v != 0x7f,
-                      !(0xF700...0xF8FF).contains(v) {
-                adapter.forwarding.note(String(ch), raw: true)
+                adapter.forwarding.keyEnded(chunk: adapter.given, raw: adapter.given == typed, unseen: unseen)
+            } else {
+                adapter.forwarding.keyEnded(chunk: handled ? nil : typed, raw: true, unseen: unseen)
             }
         }
         if javaView == true, !helperRoute { scheduleJavaCommit(client) }

@@ -1,97 +1,158 @@
 import XCTest
 @testable import VietEngine
 
-/// Nhận ra terminal có lớp nhận chữ riêng (Orca) qua bộ đệm của Chromium. Các dãy trạng thái dưới đây lấy từ nhật ký IME Lab
+/// Nhận ra terminal có lớp nhận chữ riêng (Orca) qua bộ đệm của Chromium. Các dãy trạng thái lấy từ nhật ký IME Lab
 /// 46370929074 (Orca 1.4.283 thật: mọi phím đều thấy bộ đệm "con trỏ 1, đúng ký tự vừa gõ") và từ các ô web thường.
 final class ForwardingTerminalWatchTests: XCTestCase {
-    /// Gõ một ký tự đi thẳng rồi xem bộ đệm ở phím kế tiếp.
-    private func raw(_ w: inout ForwardingTerminalWatch, _ ch: String, shows caret: Int, _ text: String?) {
-        w.note(ch, raw: true)
-        w.observe(caret: caret, text: text)
+    private var now = 100.0
+
+    /// Một ký tự đi thẳng; rồi (nếu `settle`) một rào đồng bộ, và thời gian trôi tới phím kế tiếp (`gap` giây).
+    private func raw(_ w: inout ForwardingTerminalWatch, _ ch: String, settle: Bool = true, gap: Double = 0.06) {
+        w.keyEnded(chunk: ch, raw: true)
+        if settle { w.settled(at: now + 0.008) }
+        now += gap
     }
 
-    func testTerminalNeverShowsMoreThanTheLastChunk() {
+    /// Terminal: hai ký tự đi thẳng liền nhau, qua một rào, mà bộ đệm vẫn chỉ có ký tự sau — bằng chứng. Trước đó: chưa nói được.
+    func testTerminalNeedsProof() {
         var w = ForwardingTerminalWatch()
-        w.observe(caret: 0, text: "")
-        XCTAssertNil(w.isTerminal(caret: 0, text: "", typedBefore: false), "vừa gắn, ô rỗng, chưa gõ gì: chưa nói được")
-        for ch in ["l", "s", " ", "d"] {
-            raw(&w, ch, shows: 1, ch)
-            XCTAssertEqual(w.isTerminal(caret: 1, text: ch, typedBefore: true), true)
-        }
-        // Sau ⏎ bộ đệm vẫn là ký tự cuối đã gõ: đầu dòng lệnh mới vẫn là terminal dù phím trước không phải ký tự thường.
-        XCTAssertEqual(w.isTerminal(caret: 1, text: "d", typedBefore: false), true)
-        XCTAssertFalse(w.plainSeen)
+        w.keyBegan(caret: 0, text: "", now: now)
+        XCTAssertNil(w.isTerminal(caret: 0, text: ""))
+        raw(&w, "l")
+        w.keyBegan(caret: 1, text: "l", now: now)
+        XCTAssertNil(w.isTerminal(caret: 1, text: "l"), "mới một ký tự: ô thường đang rỗng cũng báo y như vậy")
+        raw(&w, "s")
+        w.keyBegan(caret: 1, text: "s", now: now)
+        XCTAssertTrue(w.terminalSeen)
+        XCTAssertEqual(w.isTerminal(caret: 1, text: "s"), true)
+        // Sau ⏎ bộ đệm vẫn là ký tự cuối đã gõ: đầu dòng lệnh mới vẫn là terminal.
+        w.keyEnded(chunk: nil, raw: false)
+        w.keyBegan(caret: 1, text: "s", now: now)
+        XCTAssertEqual(w.isTerminal(caret: 1, text: "s"), true)
     }
 
-    /// Chuỗi bộ gõ đưa (ký tự mồi + ký tự xoá + chữ mới) cũng là một lần nhận: ô giữ nguyên hay bỏ ký tự điều khiển đều khớp.
+    /// Không có rào đồng bộ (gõ nhanh hơn một nhịp rào, hay trang không trả lời): bộ đệm "chỉ có ký tự sau" có thể chỉ là chữ
+    /// Chromium tự đoán trên một ô thường đang rỗng mà trang chưa kịp báo — không phải bằng chứng.
+    func testNoProofWithoutBarrier() {
+        var w = ForwardingTerminalWatch()
+        w.keyBegan(caret: 0, text: "", now: now)
+        raw(&w, "x", settle: false)
+        w.keyBegan(caret: 1, text: "x", now: now)
+        raw(&w, "i", settle: false)
+        w.keyBegan(caret: 1, text: "i", now: now)
+        XCTAssertFalse(w.terminalSeen)
+        XCTAssertNil(w.isTerminal(caret: 1, text: "i"))
+        // Rào của một phím TRƯỚC đó (chưa có rào nào sau ký tự vừa gõ): cũng chưa.
+        w.settled(at: now)
+        w.keyEnded(chunk: "n", raw: true)
+        now += 0.004
+        w.keyBegan(caret: 1, text: "n", now: now)
+        XCTAssertFalse(w.terminalSeen)
+    }
+
+    /// Ô thường: ký tự thứ hai làm bộ đệm dài hơn mọi lần nhận — ô giữ chữ, kể cả sau khi nó được xoá trắng (gửi tin nhắn).
+    func testPlainFieldKeepsText() {
+        var w = ForwardingTerminalWatch()
+        w.keyBegan(caret: 0, text: "", now: now)
+        raw(&w, "t")
+        w.keyBegan(caret: 1, text: "t", now: now)
+        raw(&w, "i")
+        w.keyBegan(caret: 2, text: "ti", now: now)
+        XCTAssertTrue(w.plainSeen)
+        XCTAssertEqual(w.isTerminal(caret: 2, text: "ti"), false)
+        w.keyBegan(caret: 0, text: "", now: now)
+        XCTAssertEqual(w.isTerminal(caret: 0, text: ""), false)
+        raw(&w, "d")
+        w.keyBegan(caret: 1, text: "d", now: now)
+        XCTAssertEqual(w.isTerminal(caret: 1, text: "d"), false)
+    }
+
+    /// Lỗi người dùng báo ở 1.14.2: ô chat của Orca đang rỗng, từ đầu tiên "d9…" — sau "d" bộ đệm giống hệt terminal. Không
+    /// được nói là terminal; trang cho biết quanh con trỏ có chữ thì là ô thường.
+    func testEmptyPlainFieldIsNeverCalledTerminal() {
+        var w = ForwardingTerminalWatch()
+        w.keyBegan(caret: 0, text: "", now: now)
+        raw(&w, "d")
+        w.keyBegan(caret: 1, text: "d", now: now)
+        XCTAssertNil(w.isTerminal(caret: 1, text: "d"))
+        w.pageHasText()
+        XCTAssertEqual(w.isTerminal(caret: 1, text: "d"), false)
+    }
+
+    /// Đang ở terminal (đã có bằng chứng) mà bộ đệm thành rỗng: ô đã đổi (focus sang ô chat rỗng, bộ gõ không được gắn lại) —
+    /// bằng chứng cũ hết hiệu lực, ký tự đầu gõ vào ô mới không được coi là terminal.
+    func testEmptyCacheVoidsTheProof() {
+        var w = ForwardingTerminalWatch()
+        w.keyBegan(caret: 0, text: "", now: now)
+        raw(&w, "l"); w.keyBegan(caret: 1, text: "l", now: now)
+        raw(&w, "s"); w.keyBegan(caret: 1, text: "s", now: now)
+        XCTAssertTrue(w.terminalSeen)
+        w.keyBegan(caret: 0, text: "", now: now)
+        XCTAssertFalse(w.terminalSeen)
+        XCTAssertNil(w.isTerminal(caret: 0, text: ""))
+        raw(&w, "d")
+        w.keyBegan(caret: 1, text: "d", now: now)
+        XCTAssertNil(w.isTerminal(caret: 1, text: "d"))
+    }
+
+    /// Ô thường đã có chữ (ô chat đang soạn dở): nhận ra ngay ở phím đầu, dù trước đó đang ở terminal.
+    func testPlainFieldWithContent() {
+        var w = ForwardingTerminalWatch()
+        raw(&w, "l"); w.keyBegan(caret: 1, text: "l", now: now)
+        raw(&w, "s"); w.keyBegan(caret: 1, text: "s", now: now)
+        XCTAssertTrue(w.terminalSeen)
+        w.keyBegan(caret: 37, text: "xin chào, tôi đang gõ thử một câu dài", now: now)
+        XCTAssertEqual(w.isTerminal(caret: 37, text: "xin chào, tôi đang gõ thử một câu dài"), false)
+        XCTAssertFalse(w.terminalSeen)
+        var long = ForwardingTerminalWatch()
+        long.keyBegan(caret: 1938, text: nil, now: now)
+        XCTAssertEqual(long.isTerminal(caret: 1938, text: nil), false)
+    }
+
+    /// Chuỗi bộ gõ đưa (ký tự mồi + ký tự xoá + chữ mới) cũng là một lần nhận: ô giữ nguyên hay bỏ ký tự điều khiển đều khớp,
+    /// không bị coi là "ô giữ chữ". Bộ đệm báo chậm (còn lần nhận trước) cũng vậy.
     func testTerminalAfterEngineEdit() {
         for shown in [(4, "9\u{7f}\u{7f}đ"), (2, "9đ")] {
             var w = ForwardingTerminalWatch()
-            raw(&w, "d", shows: 1, "d")
-            w.note("9\u{7f}\u{7f}đ", raw: false)
-            w.observe(caret: shown.0, text: shown.1)
-            XCTAssertEqual(w.isTerminal(caret: shown.0, text: shown.1, typedBefore: false), true, "\(shown)")
-            raw(&w, "a", shows: 1, "a")
-            XCTAssertEqual(w.isTerminal(caret: 1, text: "a", typedBefore: true), true)
+            raw(&w, "l"); w.keyBegan(caret: 1, text: "l", now: now)
+            raw(&w, "d"); w.keyBegan(caret: 1, text: "d", now: now)
+            XCTAssertTrue(w.terminalSeen)
+            w.keyEnded(chunk: "9\u{7f}\u{7f}đ", raw: false)
+            w.keyBegan(caret: shown.0, text: shown.1, now: now)
+            XCTAssertEqual(w.isTerminal(caret: shown.0, text: shown.1), true, "\(shown)")
+            raw(&w, "a")
+            w.keyBegan(caret: shown.0, text: shown.1, now: now)          // bộ đệm còn lần nhận trước
+            XCTAssertEqual(w.isTerminal(caret: shown.0, text: shown.1), true)
             XCTAssertFalse(w.plainSeen)
         }
     }
 
-    /// Bộ đệm báo chậm: còn cho thấy lần nhận trước đó — vẫn là terminal.
-    func testTerminalWithLaggingCache() {
-        var w = ForwardingTerminalWatch()
-        raw(&w, "t", shows: 1, "t")
-        w.note("i", raw: true)
-        w.observe(caret: 1, text: "t")
-        XCTAssertEqual(w.isTerminal(caret: 1, text: "t", typedBefore: true), true)
-        XCTAssertFalse(w.plainSeen)
-    }
-
-    /// Ô thường: ký tự thứ hai làm bộ đệm dài hơn mọi lần nhận — từ đó là ô thường tới lần gắn sau, kể cả khi ô được xoá
-    /// trắng (gửi tin nhắn).
-    func testPlainFieldKeepsText() {
-        var w = ForwardingTerminalWatch()
-        w.observe(caret: 0, text: "")
-        raw(&w, "t", shows: 1, "t")
-        raw(&w, "i", shows: 2, "ti")
-        XCTAssertTrue(w.plainSeen)
-        XCTAssertEqual(w.isTerminal(caret: 2, text: "ti", typedBefore: true), false)
-        w.observe(caret: 0, text: "")
-        XCTAssertEqual(w.isTerminal(caret: 0, text: "", typedBefore: false), false)
-        raw(&w, "d", shows: 1, "d")
-        XCTAssertEqual(w.isTerminal(caret: 1, text: "d", typedBefore: true), false)
-    }
-
-    /// Ô thường đã có chữ (ô chat đang soạn dở, ô ghi chú): nhận ra ngay ở phím đầu, trước khi bộ gõ sửa gì.
-    func testPlainFieldWithContent() {
-        var w = ForwardingTerminalWatch()
-        w.observe(caret: 37, text: "xin chào, tôi đang gõ thử một câu dài")
-        XCTAssertEqual(w.isTerminal(caret: 37, text: "xin chào, tôi đang gõ thử một câu dài", typedBefore: false), false)
-        var long = ForwardingTerminalWatch()
-        long.observe(caret: 1938, text: nil)
-        XCTAssertEqual(long.isTerminal(caret: 1938, text: nil, typedBefore: false), false)
-    }
-
-    /// Focus về terminal mà bộ gõ không được gắn lại: ba ký tự liền không làm bộ đệm dài thêm thì lại là terminal.
+    /// Focus về terminal mà bộ gõ không được gắn lại (ô trước là ô thường): có bằng chứng mới thì lại là terminal.
     func testBackToTerminalWithoutReattach() {
         var w = ForwardingTerminalWatch()
-        raw(&w, "t", shows: 1, "t")
-        raw(&w, "i", shows: 2, "ti")
+        raw(&w, "t"); w.keyBegan(caret: 1, text: "t", now: now)
+        raw(&w, "i"); w.keyBegan(caret: 2, text: "ti", now: now)
         XCTAssertTrue(w.plainSeen)
-        raw(&w, "l", shows: 1, "l")
-        raw(&w, "s", shows: 1, "s")
-        XCTAssertEqual(w.isTerminal(caret: 1, text: "s", typedBefore: true), false, "hai ký tự chưa đủ")
-        raw(&w, " ", shows: 1, " ")
-        XCTAssertFalse(w.plainSeen)
-        XCTAssertEqual(w.isTerminal(caret: 1, text: " ", typedBefore: true), true)
+        raw(&w, "l"); w.keyBegan(caret: 1, text: "l", now: now)
+        raw(&w, "s"); w.keyBegan(caret: 1, text: "s", now: now)
+        XCTAssertTrue(w.terminalSeen)
+        XCTAssertEqual(w.isTerminal(caret: 1, text: "s"), true)
     }
 
-    /// Giới hạn đã biết: ô thường đang rỗng, từ đầu tiên mà phím thứ hai đã là phím dấu ("d9") — sau "d" bộ đệm giống hệt
-    /// terminal, chưa có gì cho thấy ô giữ chữ.
-    func testEmptyPlainFieldFirstCharacterIsIndistinguishable() {
+    /// Hai ký tự không liền nhau (có ⏎, ⌫, click xen giữa) không phải bằng chứng: ô thường có thể đã tự xoá chữ ở phím xen giữa.
+    func testProofNeedsConsecutiveCharacters() {
         var w = ForwardingTerminalWatch()
-        w.observe(caret: 0, text: "")
-        raw(&w, "d", shows: 1, "d")
-        XCTAssertEqual(w.isTerminal(caret: 1, text: "d", typedBefore: true), true)
+        w.keyBegan(caret: 0, text: "", now: now)
+        raw(&w, "a"); w.keyBegan(caret: 1, text: "a", now: now)
+        w.keyEnded(chunk: nil, raw: false)                       // ⏎: ô chat gửi tin, xoá trắng
+        w.keyBegan(caret: 1, text: "a", now: now)
+        raw(&w, "b"); w.keyBegan(caret: 1, text: "b", now: now)
+        XCTAssertFalse(w.terminalSeen)
+        var c = ForwardingTerminalWatch()
+        raw(&c, "a"); c.keyBegan(caret: 1, text: "a", now: now)
+        c.keyEnded(chunk: "b", raw: true, unseen: true)           // có click bộ gõ không thấy trước phím này
+        c.settled(at: now + 0.008); now += 0.06
+        c.keyBegan(caret: 1, text: "b", now: now)
+        XCTAssertFalse(c.terminalSeen)
     }
 }

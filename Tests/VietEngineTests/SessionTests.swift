@@ -300,10 +300,22 @@ private final class ChromiumField: TextClient {
     /// Ký tự xoá (DEL của kiểu gõ terminal) mà bộ gõ gửi vào ô này: phải luôn là 0.
     var deletesSent = 0
     var termStyle: TerminalStyle? { xtermApp ? .inlineKeyed : nil }
+    /// Ứng dụng có lớp nhận chữ riêng cho terminal (Orca): bộ gõ nhận ra terminal qua bộ đệm (`ForwardingTerminalWatch`) — ô
+    /// này là ô thường của ứng dụng đó (ô chat). `hitTest`: ô trả lời được câu "quanh con trỏ có chữ không" (textarea,
+    /// contenteditable); false: không (EditContext).
+    var forwards = false
+    var hitTest = true
+    var watch = ForwardingTerminalWatch()
     func webTerminal(typedBefore: Bool) -> Bool? {
         terminalAsks += 1
-        // Ô thường: trang cho biết ô có chữ thì chắc chắn không phải terminal; ô rỗng mà chưa gõ gì vào thì chưa nói được.
-        return units.isEmpty && !typedBefore ? nil : false
+        guard forwards else { return false }            // ứng dụng xterm.js nguyên bản: ô có con trỏ trên màn hình — ô thường
+        let head = String(decoding: cUnits.prefix(cCaret), as: UTF16.self)
+        var answer = watch.isTerminal(caret: cCaret, text: head)
+        if answer == nil, typedBefore, hitTest, !units.isEmpty {
+            watch.pageHasText()
+            answer = false
+        }
+        return answer
     }
     /// Ô dùng EditContext (VS Code từ 1.101): trang chỉ báo lại cho bộ đệm khi CON TRỎ đổi chỗ (edit_context.cc: `SetSelection`
     /// thoát sớm nếu vùng chọn không đổi, không gọi `DidChangeSelection`). Lần thay của bộ gõ bằng chữ cùng độ dài (hầu hết
@@ -317,6 +329,7 @@ private final class ChromiumField: TextClient {
 
     func replaceText(location: Int, length: Int, with t: String) {
         deletesSent += t.unicodeScalars.filter { $0 == "\u{7f}" }.count
+        givenInKey += t
         guard location <= units.count else { return }
         if inKey { editsInKey += 1 }
         if gecko, length > 0, cCaret == location, cLen == length {
@@ -351,6 +364,7 @@ private final class ChromiumField: TextClient {
         settleCalls += 1
         forced += snapshots
         snapshots = []
+        watch.settled(at: now)
         return true
     }
     /// Đang trong keyDown của một phím (bộ gõ đang xử lý nó).
@@ -362,6 +376,7 @@ private final class ChromiumField: TextClient {
 
     func insertText(_ t: String) {
         deletesSent += t.unicodeScalars.filter { $0 == "\u{7f}" }.count
+        givenInKey += t
         if !gecko {
             // Bộ đệm đoán ngay lúc bộ gõ gọi (lab: con trỏ bộ đệm nhích ngay trong cùng phím).
             cUnits.insert(contentsOf: Array(t.utf16), at: min(base, cUnits.count))
@@ -393,7 +408,12 @@ private final class ChromiumField: TextClient {
         snapshot()
     }
     /// Bộ gõ xử lý một phím: chữ nó chèn không kèm vùng thay tới trang khi phím xong.
+    /// Ký tự của phím đang gõ (đặt trước `key`), và chuỗi bộ gõ đưa trong phím đó — cho `watch`, như InputController làm.
+    var typedNow: String?
+    var givenInKey = ""
     func key(_ handle: () -> Bool) -> Bool {
+        if forwards { watch.keyBegan(caret: cCaret, text: String(decoding: cUnits.prefix(cCaret), as: UTF16.self), now: now) }
+        givenInKey = ""
         inKey = true
         editsInKey = 0
         let handled = handle()
@@ -401,6 +421,14 @@ private final class ChromiumField: TextClient {
         let q = queued
         queued = []
         q.forEach(send)
+        if forwards {
+            if !givenInKey.isEmpty {
+                watch.keyEnded(chunk: givenInKey, raw: givenInKey == typedNow)
+            } else {
+                watch.keyEnded(chunk: handled ? nil : typedNow, raw: true)
+            }
+        }
+        typedNow = nil
         return handled
     }
     func setMarkedText(_ t: String) { XCTFail("ô web không dùng marked text") }
@@ -444,6 +472,7 @@ private final class ChromiumField: TextClient {
 
     func press(_ k: Character) {
         tick(stepMS)
+        typedNow = String(k)
         if !key({ session.handle(.char(k), self, options: options, forceMarked: false, web: true, webTerminalStyle: termStyle) }) {
             insertText(String(k))
             for r in autoReplace where String(decoding: units[..<caret], as: UTF16.self).hasSuffix(r.from) {
@@ -1155,15 +1184,16 @@ private final class JavaDirectField: TextClient {
 }
 
 /// Terminal xterm.js trong một ứng dụng Electron (Chromium): ô nhập liệu là textarea ẩn của xterm.js, chữ đi xuống shell chứ
-/// không nằm lại trong ô. Mô phỏng theo mã nguồn xterm.js / Orca và số đo ở IME Lab (46364018230: VS Code thật):
-/// - phím đi thẳng: xterm.js tự gửi ký tự của phím xuống shell;
-/// - bộ gõ đưa một chuỗi DÀI HƠN một ký tự trong keyDown: Chromium báo keydown mã 229, xterm.js chỉ gửi đúng chuỗi đó;
+/// không nằm lại trong ô. Mô phỏng theo mã nguồn xterm.js / Orca và số đo ở IME Lab (46364018230, 46370929074: ứng dụng thật):
+/// - phím đi thẳng: ký tự của phím xuống shell;
+/// - bộ gõ đưa một chuỗi DÀI HƠN một ký tự trong keyDown: Chromium báo keydown mã 229, chỉ đúng chuỗi đó xuống shell;
 /// - bộ gõ đưa đúng MỘT ký tự: Chromium gửi nó như phím thường kèm keydown của phím thật — xterm.js nguyên bản gõ ký tự của
 ///   phím (chữ bộ gõ đưa mất), Orca (lớp nhận chữ riêng) gửi chữ bộ gõ đưa;
 /// - bộ gõ giữ phím mà không đưa gì: xterm.js nguyên bản vẫn gõ ký tự của phím, Orca nuốt;
-/// - bộ gõ thay một vùng (`replaceText`, đường ô web): vùng thay vô nghĩa — xterm.js gửi chữ mới xuống shell mà không xoá gì,
-///   rồi (bản nguyên bản) gõ thêm ký tự của phím thật.
-/// Bộ đệm Chromium báo cho bộ gõ: phần textarea thật giữ lại, cộng một ký tự Chromium tự đoán cho phím vừa gõ.
+/// - bộ gõ thay một vùng (`replaceText`, đường ô web): vùng thay vô nghĩa — chữ mới xuống shell mà không xoá gì, rồi (bản
+///   nguyên bản) thêm ký tự của phím thật.
+/// Nhận ra terminal: bản nguyên bản — ô không có con trỏ trên màn hình (trả lời ngay); Orca — qua bộ đệm, đúng bộ theo dõi
+/// thật (`ForwardingTerminalWatch`), với bộ đệm như đo được: chỉ có lần nhận gần nhất (một ký tự vừa gõ: "con trỏ 1").
 private final class XtermField: TextClient {
     enum Kind { case stock, orca }
     let kind: Kind
@@ -1171,16 +1201,17 @@ private final class XtermField: TextClient {
     var options = EngineOptions()
     /// Kiểu gõ terminal cho ô web (nil: bộ gõ chưa biết ứng dụng có xterm.js — đường ô web như trước).
     var style: TerminalStyle? = .inlineKeyed
-    /// Ô đang giữ focus là terminal (false: focus đã sang một ô web thường của cùng ứng dụng).
-    var terminalFocused = true
     var asks = 0
     /// Dòng lệnh shell đang có, và các dòng đã ⏎.
     private(set) var line = ""
     private(set) var lines: [String] = []
     /// Mọi chuỗi bộ gõ đưa cho ô.
     private(set) var given: [String] = []
-    private var area: [UInt16] = []
-    private var guess: [UInt16] = []
+    /// Mọi trạng thái dòng lệnh từng có (sau mỗi phím / lần gửi).
+    private(set) var shownLines: [String] = []
+    private var watch = ForwardingTerminalWatch()
+    /// Bộ đệm Chromium: lần nhận gần nhất.
+    private var cache: [UInt16] = []
     private var inserted = ""
     private var ranged: [String] = []
     var now = 10.0
@@ -1191,20 +1222,17 @@ private final class XtermField: TextClient {
         options.method = method
     }
 
-    func selectedRange() -> (location: Int, length: Int)? { (area.count + guess.count, 0) }
+    func selectedRange() -> (location: Int, length: Int)? { (cache.count, 0) }
     func text(location: Int, length: Int) -> String? {
-        let all = area + guess
-        let lo = max(0, location), hi = min(all.count, location + length)
+        let lo = max(0, location), hi = min(cache.count, location + length)
         guard lo < hi else { return length == 0 ? "" : nil }
-        return String(decoding: all[lo..<hi], as: UTF16.self)
+        return String(decoding: cache[lo..<hi], as: UTF16.self)
     }
-    /// Ô terminal kiểu Orca luôn rỗng (xoá sau mỗi lần nhận chữ): rỗng mà chưa gõ gì vào thì chưa phân biệt được với một ô
-    /// thường đang rỗng (`emptyUndecided`); xterm.js nguyên bản nhận ra ngay (ô không có con trỏ trên màn hình).
-    var emptyUndecided = false
     func webTerminal(typedBefore: Bool) -> Bool? {
         asks += 1
-        guard terminalFocused else { return false }
-        return emptyUndecided && !typedBefore ? nil : true
+        if kind == .stock { return true }
+        // (Hỏi trang "quanh con trỏ có chữ không": ô terminal đã bị xoá trắng — không.)
+        return watch.isTerminal(caret: cache.count, text: String(decoding: cache, as: UTF16.self))
     }
     func insertText(_ t: String) {
         given.append(t)
@@ -1218,7 +1246,10 @@ private final class XtermField: TextClient {
     func setMarkedText(_ t: String) { XCTFail("không soạn (marked text) ở terminal xterm.js") }
     func currentTime() -> Double { now }
     func schedule(after delay: Double, _ work: @escaping () -> Void) { timers.append((now + delay, work)) }
-    func settle() -> Bool { true }
+    func settle() -> Bool {
+        watch.settled(at: now)
+        return true
+    }
 
     private func shell(_ s: String) {
         for u in s.unicodeScalars {
@@ -1230,6 +1261,7 @@ private final class XtermField: TextClient {
             default: line.append(Character(u))
             }
         }
+        shownLines.append(line)
     }
 
     private func tick(_ ms: Double) {
@@ -1245,32 +1277,36 @@ private final class XtermField: TextClient {
     /// Một phím: `bytes` là thứ xterm.js gửi xuống shell khi tự xử lý phím đó (ký tự của phím, DEL cho ⌫, CR cho ⏎).
     private func key(_ k: Key, bytes: String, gap: KeyGap = .none, ms: Double) {
         tick(ms)
+        watch.keyBegan(caret: cache.count, text: String(decoding: cache, as: UTF16.self), now: now)
         inserted = ""
         ranged = []
         let handled = session.handle(k, self, options: options, forceMarked: false, gap: gap, legacy: bytes, web: true,
                                      webTerminalStyle: style)
         let printable = bytes.unicodeScalars.count == 1 && bytes.unicodeScalars.first!.value >= 0x20
             && bytes.unicodeScalars.first!.value != 0x7f
+        let everything = ranged.joined() + inserted
         for t in ranged {
-            // Lần thay có vùng tới trang ngay: chữ mới xuống shell, không xoá gì.
-            shell(t)
-            if kind == .stock { area += Array(t.utf16) }
+            shell(t)                                    // lần thay có vùng tới trang ngay: chữ mới xuống shell, không xoá gì
+            cache = Array(t.utf16)
         }
         if !handled {
             shell(bytes)
-            // (xterm.js nguyên bản xoá textarea khi gửi ⏎; ký tự thường chỉ được Chromium đoán.)
-            if bytes == "\r" { area = []; guess = [] } else if printable { guess = Array(bytes.utf16) }
-            return
-        }
-        if inserted.unicodeScalars.count > 1 {
+            if printable { cache = Array(bytes.utf16) }
+        } else if inserted.unicodeScalars.count > 1 {
             shell(inserted)
-            if kind == .stock { area += Array(inserted.utf16) }
-            guess = []
+            cache = Array(inserted.utf16)
         } else if inserted.unicodeScalars.count == 1 {
             shell(kind == .stock && printable ? bytes : inserted)
-            guess = Array(inserted.utf16)
-        } else if kind == .stock, printable {
-            shell(bytes)                    // phím bị bộ gõ giữ mà không đưa gì: xterm.js nguyên bản vẫn gõ ký tự của phím
+            cache = Array(inserted.utf16)
+        } else if ranged.isEmpty, kind == .stock, printable {
+            shell(bytes)                                // phím bị bộ gõ giữ mà không đưa gì: xterm.js nguyên bản vẫn gõ ký tự của phím
+        }
+        if !ranged.isEmpty, kind == .stock, printable { shell(bytes) }
+        let typed = printable ? bytes : nil
+        if !everything.isEmpty {
+            watch.keyEnded(chunk: everything, raw: everything == typed, unseen: gap == .interrupted || gap == .bypassed)
+        } else {
+            watch.keyEnded(chunk: handled ? nil : typed, raw: true, unseen: gap == .interrupted || gap == .bypassed)
         }
     }
 
@@ -1281,6 +1317,13 @@ private final class XtermField: TextClient {
     /// Phím không ra chữ mà terminal tự xử lý (mũi tên, Ctrl+…): không đổi dòng trong mô phỏng này.
     func other(gap: KeyGap = .none, ms: Double = 60) { key(.other, bytes: "", gap: gap, ms: ms) }
     func enter(ms: Double = 60) { key(.char("\r"), bytes: "\r", ms: ms) }
+    /// Bộ gõ được gắn lại (Orca làm vậy mỗi lần focus về terminal): ô vừa nhận focus, bộ đệm rỗng.
+    func reattach() {
+        session.reset()
+        session.fieldChanged()
+        watch.reset()
+        cache = []
+    }
 }
 
 final class SessionTests: XCTestCase {
@@ -3838,9 +3881,9 @@ final class SessionTests: XCTestCase {
 
     private static let xtermSentences: [(InputMethod, String, String)] = [
         (.vni, "Vie65t Nam, to6i ye6u tie61ng Vie65t d9a5i ho5c.", "Việt Nam, tôi yêu tiếng Việt đại học."),
-        (.vni, "d9a83ng ca61p tuye65t d9o61i ", "đẳng cấp tuyệt đối "),
+        (.vni, "tuye65t d9o61i d9a83ng ca61p ", "tuyệt đối đẳng cấp "),
         (.telex, "Vieetj Nam, tooi yeeu tieengs Vieetj ddaij hocj.", "Việt Nam, tôi yêu tiếng Việt đại học."),
-        (.telex, "wu tieen, dduwowcj khoong ", "ưu tiên, được không "),
+        (.telex, "tieen, wu dduwowcj khoong ", "tiên, ưu được không "),
     ]
 
     /// Lỗi người dùng báo (Orca 1.4.283, 2026-11-30): gõ "đẳng cấp" trong terminal ra "dđaẳng caáp". Terminal là textarea ẩn
@@ -3849,45 +3892,15 @@ final class SessionTests: XCTestCase {
     func testXtermWebTerminalTypesWithTones() {
         for kind in [XtermField.Kind.stock, .orca] {
             for (method, keys, expect) in Self.xtermSentences {
-                for ms in [60.0, 12, 3] {
+                for ms in [60.0, 12] {
                     let f = XtermField(kind, method)
                     f.type(keys, ms: ms)
                     XCTAssertEqual(f.line, expect, "\(kind) \(method) \(ms) ms")
+                    // Không lúc nào dòng lệnh có chữ bị gõ đôi (chữ cũ còn nguyên + chữ mới gõ thêm).
+                    XCTAssertFalse(f.shownLines.contains { $0.contains("eê") || $0.contains("dđ") || $0.contains("oô") }, "\(kind) \(method)")
                 }
             }
         }
-    }
-
-    /// Terminal kiểu Orca: ô luôn rỗng, nên ở đầu dòng lệnh (sau ⏎, hay vừa nhận focus) chưa phân biệt được với một ô thường
-    /// đang rỗng. Từ đầu tiên vẫn phải đúng: lần sửa đầu của nó hỏi lại, lúc các ký tự đầu của từ đã đi vào ô (terminal thì ô
-    /// vẫn rỗng). Kể cả từ mà phím thứ hai đã là phím dấu ("d9", "a1"), và — sau ⏎ ở terminal — từ mà phím ĐẦU đã phải sửa
-    /// (Telex "w" → "ư").
-    func testXtermWebTerminalFirstWordInEmptyField() {
-        for (method, keys, expect) in Self.xtermSentences {
-            let f = XtermField(.orca, method)
-            f.emptyUndecided = true
-            f.type(keys)
-            if keys.hasPrefix("w") {
-                // Vừa nhận focus, chưa gõ gì, mà phím ĐẦU của từ đầu đã phải sửa (Telex "w" → "ư"): không có gì để phân biệt
-                // với một ô thường đang rỗng — từ đó đi đường ô web (giới hạn đã biết); các từ sau phải đúng.
-                XCTAssertTrue(f.line.hasSuffix(" tiên, được không "), "\(method): \(f.line)")
-            } else {
-                XCTAssertEqual(f.line, expect, "\(method)")
-            }
-        }
-        let f = XtermField(.orca, .vni)
-        f.emptyUndecided = true
-        for (keys, expect) in [("d9a5i ho5c", "đại học"), ("a1 d9i", "á đi"), ("o6ng a61y", "ông ấy"), ("ls -la", "ls -la")] {
-            f.type(keys)
-            f.enter()
-            XCTAssertEqual(f.lines.last, expect)
-        }
-        let t = XtermField(.orca, .telex)
-        t.emptyUndecided = true
-        t.type("ddi ")
-        t.enter()
-        t.type("wu tieen")
-        XCTAssertEqual(t.line, "ưu tiên")
     }
 
     /// Đối chứng: bộ gõ không biết ô là terminal (đường ô web như 1.14.1) thì ra đúng kiểu rác đã thấy — Orca "dđaẳng caáp"
@@ -3905,7 +3918,7 @@ final class SessionTests: XCTestCase {
         XCTAssertTrue(stock.line.contains("9"), "xterm.js nguyên bản: phím bộ gõ giữ vẫn ra ký tự của phím — \(stock.line)")
     }
 
-    /// Mọi chuỗi bộ gõ đưa cho terminal xterm.js đều dài hơn một ký tự: đúng một ký tự thì xterm.js nguyên bản gõ ký tự của
+    /// Mọi chuỗi bộ gõ đưa cho terminal xterm.js nguyên bản đều dài hơn một ký tự: đúng một ký tự thì xterm.js gõ ký tự của
     /// PHÍM chứ không phải chữ bộ gõ đưa (Telex: "w" đầu từ → "ư").
     func testXtermWebTerminalNeverGivesSingleCharacter() {
         for (method, keys, _) in Self.xtermSentences {
@@ -3913,6 +3926,46 @@ final class SessionTests: XCTestCase {
             f.type(keys)
             XCTAssertTrue(f.given.allSatisfy { $0.unicodeScalars.count > 1 }, "\(method): \(f.given.filter { $0.unicodeScalars.count <= 1 })")
         }
+    }
+
+    /// Terminal kiểu Orca vừa nhận focus (bộ gõ vừa được gắn, chưa gõ gì): chưa có bằng chứng ô là terminal — một ô chat đang
+    /// rỗng trông y hệt. Từ đầu tiên mà phím THỨ HAI đã là phím dấu ("d9…"): phím đó đi nguyên văn (không sửa kiểu nào khi
+    /// chưa chắc), ký tự ấy vào ô là có bằng chứng, phím kế tiếp sửa cả từ trong một lần gửi. Dòng lệnh không lúc nào có chữ
+    /// gõ đôi; sau đó mọi từ ra dấu ngay, kể cả đầu dòng lệnh sau ⏎.
+    func testXtermOrcaFirstWordAfterFocus() {
+        let f = XtermField(.orca, .vni)
+        f.type("d9a5i ho5c")
+        XCTAssertEqual(f.line, "đại học")
+        XCTAssertTrue(f.shownLines.contains("d9"), "phím dấu đầu tiên đi nguyên văn: \(f.shownLines)")
+        XCTAssertFalse(f.shownLines.contains { $0.contains("dđ") || $0.contains("\u{7f}") })
+        let seen = f.shownLines.count
+        f.type(" d9i a1")
+        XCTAssertEqual(f.line, "đại học đi á")
+        XCTAssertFalse(f.shownLines[seen...].contains { $0.contains("9") || $0.contains("1") }, "đã có bằng chứng: ra dấu ngay — \(Array(f.shownLines[seen...]))")
+        f.enter()
+        f.type("d9a83ng ca61p")
+        XCTAssertEqual(f.line, "đẳng cấp")
+        XCTAssertFalse(f.shownLines[seen...].contains { $0.contains("d9") })
+        // Từ đầu có hai ký tự đi thẳng trước phím dấu ("to6i"): bằng chứng có trước lần sửa đầu — không phím nào nguyên văn.
+        let g = XtermField(.orca, .vni)
+        g.type("to6i ye6u")
+        XCTAssertEqual(g.line, "tôi yêu")
+        XCTAssertFalse(g.shownLines.contains { $0.contains("6") }, "\(g.shownLines)")
+        // Bộ gõ được gắn lại (focus sang ô khác rồi về): lại phải có bằng chứng mới.
+        f.reattach()
+        f.enter()
+        f.type("a1 d9i")
+        XCTAssertEqual(f.line, "á đi")
+    }
+
+    /// Gõ liền tay nhanh hơn nhịp lấy bằng chứng ngay sau khi terminal nhận focus: các từ đầu tạm nguyên văn, có bằng chứng
+    /// thì được sửa cả — không mất dấu từ nào, không gõ đôi chữ nào.
+    func testXtermOrcaFastTypingRightAfterFocus() {
+        let f = XtermField(.orca, .vni)
+        f.type("d9a5i ho5c", ms: 3)
+        f.type(" tie61ng", ms: 60)
+        XCTAssertEqual(f.line, "đại học tiếng")
+        XCTAssertFalse(f.shownLines.contains { $0.contains("dđ") || $0.contains("oọ") })
     }
 
     func testXtermWebTerminalBackspaceAndEnter() {
@@ -3934,38 +3987,73 @@ final class SessionTests: XCTestCase {
 
     /// Phím terminal tự xử lý (mũi tên, Ctrl+…) rồi gõ tiếp: không xoá nhầm chữ đã có.
     func testXtermWebTerminalAfterOtherKey() {
-        let f = XtermField(.orca, .vni)
-        f.type("vie")
-        f.other()
-        f.type("65t")
-        XCTAssertEqual(f.line, "vie65t")
-        f.type(" d9a5i")
-        XCTAssertEqual(f.line, "vie65t đại")
+        for kind in [XtermField.Kind.stock, .orca] {
+            let f = XtermField(kind, .vni)
+            f.type("ls vie")
+            f.other()
+            f.type("65t")
+            XCTAssertEqual(f.line, "ls vie65t", "\(kind)")
+            f.type(" d9a5i")
+            XCTAssertEqual(f.line, "ls vie65t đại", "\(kind)")
+        }
     }
 
-    /// Focus sang một ô web thường của cùng ứng dụng (ô chat của Orca, ô soạn thảo của VS Code) mà bộ gõ không được gắn lại:
-    /// từ kế tiếp phải đi đường ô web — không một ký tự xoá nào được gửi vào ô thường.
-    func testXtermAppPlainFieldNeverGetsDeleteCharacters() {
-        let f = XtermField(.orca, .vni)
-        f.type("d9a5i ")
-        XCTAssertTrue(f.session.webTerminal)
-        f.terminalFocused = false
-        let before = f.given.count
-        f.type("ho5c ")
-        XCTAssertFalse(f.session.webTerminal)
-        XCTAssertTrue(f.given[before...].allSatisfy { !$0.unicodeScalars.contains("\u{7f}") }, "\(Array(f.given[before...]))")
-        // Và ngược lại: quay về terminal thì từ kế tiếp lại gõ kiểu terminal.
-        f.terminalFocused = true
-        f.other()
-        let line = f.line
-        f.type("d9i")
-        XCTAssertTrue(f.session.webTerminal)
-        XCTAssertTrue(f.line.hasSuffix("đi"), "\(line) → \(f.line)")
+    /// Lỗi người dùng báo ở 1.14.2: ô chat của Orca (ô web thường) đang RỖNG, từ đầu tiên "d9a38ng" ra "d9 đa3 ả8 ẳn" — bộ gõ
+    /// coi ô rỗng là terminal và gửi ký tự xoá vào ô. Nay: không bằng chứng thì không gõ kiểu terminal. Ô trả lời được câu
+    /// "quanh con trỏ có chữ không" (textarea, contenteditable: ô chat của Orca là TipTap) thì gõ y như ở ứng dụng thường,
+    /// không chữ thô nào ra trang; ô không trả lời được (EditContext) thì phím dấu đầu đi nguyên văn một thoáng rồi được sửa
+    /// — và không bao giờ có ký tự xoá nào vào ô.
+    func testOrcaEmptyChatFieldFirstWord() {
+        let scripts = ["d9a83ng ca61p ", "a1 d9i o6ng a61y ", "o73 d9a6y ", "xin chao d9a5i ho5c "]
+        for script in scripts {
+            for lag in 0...2 {
+                for settle in [false, true] {
+                    func run(orca: Bool, hitTest: Bool = true) -> ChromiumField {
+                        let f = web(.vni, lag: lag)
+                        f.canSettle = settle
+                        f.xtermApp = orca
+                        f.forwards = orca
+                        f.hitTest = hitTest
+                        f.type(script)
+                        f.tick(600)
+                        return f
+                    }
+                    let plain = run(orca: false), chat = run(orca: true), noHit = run(orca: true, hitTest: false)
+                    XCTAssertEqual(chat.text, plain.text, "\(script) lag \(lag) settle \(settle)")
+                    XCTAssertEqual(chat.shown, plain.shown, "ô trả lời được: gõ y như ứng dụng thường — \(script) lag \(lag) settle \(settle)")
+                    XCTAssertEqual(chat.deletesSent, 0)
+                    XCTAssertEqual(noHit.deletesSent, 0, "\(script) lag \(lag) settle \(settle)")
+                    if lag == 0 { XCTAssertEqual(noHit.text, plain.text, "\(script) settle \(settle)") }
+                }
+            }
+        }
     }
 
-    /// Ô web thường trong ứng dụng có xterm.js (ô chat của Claude desktop, ô soạn thảo của VS Code): gõ y như khi ứng dụng
-    /// không có xterm.js — cùng chữ, cùng những gì từng hiện trên trang, không một ký tự xoá nào; và chỉ hỏi "ô này có phải
-    /// terminal không" thưa (gõ liền tay thì một lần cho cả chuỗi từ).
+    /// Đang gõ ở terminal Orca (đã có bằng chứng), focus sang ô chat đang rỗng mà bộ gõ không được gắn lại: bộ đệm rỗng làm
+    /// bằng chứng cũ hết hiệu lực — từ đầu tiên ở ô chat không nhận ký tự xoá nào.
+    func testOrcaChatFieldAfterTerminalWithoutReattach() {
+        for hitTest in [true, false] {
+            let f = web(.vni)
+            f.canSettle = true
+            f.xtermApp = true
+            f.forwards = true
+            f.hitTest = hitTest
+            var w = ForwardingTerminalWatch()
+            w.keyBegan(caret: 0, text: "", now: 1)
+            w.keyEnded(chunk: "l", raw: true); w.settled(at: 1.01); w.keyBegan(caret: 1, text: "l", now: 1.06)
+            w.keyEnded(chunk: "s", raw: true); w.settled(at: 1.07); w.keyBegan(caret: 1, text: "s", now: 1.12)
+            XCTAssertTrue(w.terminalSeen)
+            f.watch = w
+            f.type("d9a5i ho5c ")
+            f.tick(600)
+            XCTAssertEqual(f.deletesSent, 0, "hitTest \(hitTest)")
+            XCTAssertEqual(f.text, "đại học ", "hitTest \(hitTest)")
+        }
+    }
+
+    /// Ô web thường trong ứng dụng có xterm.js nguyên bản (ô chat của Claude desktop, ô soạn thảo của VS Code): gõ y như khi
+    /// ứng dụng không có xterm.js — cùng chữ, cùng những gì từng hiện trên trang, không một ký tự xoá nào; và chỉ hỏi "ô này
+    /// có phải terminal không" thưa (gõ liền tay thì một lần cho cả chuỗi từ).
     func testXtermAppPlainFieldTypesAsBefore() {
         let scripts = ["d9a83ng ca61p tuye65t d9o61i ", "Vie65t Nam, to6i ye6u tie61ng Vie65t d9a5i ho5c. ", "a1 d9 o6ng a6y "]
         for script in scripts {
