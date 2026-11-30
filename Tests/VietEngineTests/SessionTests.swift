@@ -1221,8 +1221,11 @@ private final class XtermField: TextClient {
         didSet {
             if !burst, let last = lastChunk { cache = last }
             guessAfterCaret = false
+            pressedAt = burst ? now : nil
         }
     }
+    /// Các phím dồn ra được BẤM lúc ứng dụng còn treo (dấu thời gian của sự kiện là lúc đó).
+    private var pressedAt: Double?
     /// Chữ đoán của phím trước còn nằm sau con trỏ trong bộ đệm (phím dồn: chữ đoán mới được chèn vào chỗ trang báo lần cuối).
     private var guessAfterCaret = false
     private var reported: [UInt16] = []
@@ -1294,7 +1297,7 @@ private final class XtermField: TextClient {
     /// Một phím: `bytes` là thứ xterm.js gửi xuống shell khi tự xử lý phím đó (ký tự của phím, DEL cho ⌫, CR cho ⏎).
     private func key(_ k: Key, bytes: String, gap: KeyGap = .none, ms: Double) {
         tick(ms)
-        watch.keyBegan(caret: cache.count, text: String(decoding: cache, as: UTF16.self), now: now)
+        watch.keyBegan(caret: cache.count, text: String(decoding: cache, as: UTF16.self), now: pressedAt ?? now)
         inserted = ""
         ranged = []
         let handled = session.handle(k, self, options: options, forceMarked: false, gap: gap, legacy: bytes, web: true,
@@ -4110,17 +4113,21 @@ final class SessionTests: XCTestCase {
     /// Ứng dụng treo rồi chạy lại (IME Lab, bài vni-stall): phím dồn ra liền nhau, bộ đệm cho thấy hai ký tự ("i" trang báo
     /// lần cuối + "e" đoán) — không phải ô giữ chữ. 1638cb0 coi đó là ô thường, cả từ ra nguyên văn "Vie65t".
     func testXtermOrcaKeysPiledUpAfterStall() {
-        let f = XtermField(.orca, .vni)
-        f.type("ls Vi")
-        f.burst = true
-        f.type("e65t", ms: 1)
-        f.burst = false
-        f.type(" Nam", ms: 200)
-        XCTAssertEqual(f.line, "ls Việt Nam", "\(f.shownLines)")
-        XCTAssertFalse(f.shownLines.contains { $0.contains("\u{7f}") })
-        f.enter()
-        f.type("d9a5i ho5c")
-        XCTAssertEqual(f.line, "đại học")
+        // 1 ms: không rào nào kịp xong giữa các phím; 7 ms: rào xong ngay trước phím kế tiếp, lúc bộ đệm vẫn là chữ đoán (IME
+        // Lab 46428809039: rào xong 1,3 ms trước phím "t", bộ đệm "i5").
+        for ms in [1.0, 7.0, 9.0] {
+            let f = XtermField(.orca, .vni)
+            f.type("ls Vi")
+            f.burst = true
+            f.type("e65t", ms: ms)
+            f.burst = false
+            f.type(" Nam", ms: 200)
+            XCTAssertEqual(f.line, "ls Việt Nam", "\(ms) ms: \(f.shownLines)")
+            XCTAssertFalse(f.shownLines.contains { $0.contains("\u{7f}") })
+            f.enter()
+            f.type("d9a5i ho5c")
+            XCTAssertEqual(f.line, "đại học", "\(ms) ms")
+        }
     }
 
     /// Terminal Orca sau một phím tắt ⌘ (bằng chứng bị bỏ vì focus có thể đã đổi): từ kế tiếp tạm nguyên văn tới khi có bằng

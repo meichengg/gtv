@@ -242,6 +242,36 @@ final class ForwardingTerminalWatchTests: XCTestCase {
         XCTAssertTrue(q.plainSeen)
     }
 
+    /// Phím được BẤM trước khi rào xong (bấm lúc ứng dụng treo, tới bộ gõ sau khi rào đã xong): các báo cáo của trang chưa
+    /// tới bộ đệm — chưa phải bằng chứng gì. IME Lab 46428809039: rào xong 1,3 ms trước khi phím tới, terminal vẫn báo "i5".
+    func testBarrierAfterTheKeyWasPressedDoesNotCount() {
+        var w = ForwardingTerminalWatch()
+        raw(&w, "V"); w.keyBegan(caret: 1, text: "V", now: now)
+        raw(&w, "i"); w.keyBegan(caret: 1, text: "i", now: now)
+        XCTAssertTrue(w.terminalSeen)
+        let pressed = now - 1.5                                     // bấm từ lúc ứng dụng còn treo
+        w.keyEnded(chunk: "5", raw: true)
+        w.settled(at: now + 0.006)
+        w.keyBegan(caret: 2, text: "i5", now: pressed)
+        XCTAssertFalse(w.plainSeen)
+        XCTAssertNil(w.answer(caret: 2, text: "i5", typedBefore: true, atWordStart: false) { true })
+        var p = ForwardingTerminalWatch()
+        p.keyBegan(caret: 0, text: "", now: now)
+        p.keyEnded(chunk: "x", raw: true); p.settled(at: now + 0.006)
+        p.keyBegan(caret: 1, text: "x", now: now + 0.001)
+        p.keyEnded(chunk: "i", raw: true); p.settled(at: now + 0.012)
+        p.keyBegan(caret: 1, text: "i", now: now + 0.002)
+        XCTAssertFalse(p.terminalSeen, "phím bấm trước khi rào xong: bộ đệm có thể chưa nhận báo cáo của trang")
+        // Gõ rất nhanh nhưng phím nào cũng bấm sau khi rào của phím trước đã xong: vẫn là bằng chứng.
+        var q = ForwardingTerminalWatch()
+        q.keyBegan(caret: 0, text: "", now: now)
+        q.keyEnded(chunk: "x", raw: true); q.settled(at: now + 0.008)
+        q.keyBegan(caret: 1, text: "x", now: now + 0.012)
+        q.keyEnded(chunk: "i", raw: true); q.settled(at: now + 0.020)
+        q.keyBegan(caret: 1, text: "i", now: now + 0.024)
+        XCTAssertTrue(q.terminalSeen)
+    }
+
     /// Focus về terminal mà bộ gõ không được gắn lại (ô trước là ô thường): có bằng chứng mới thì lại là terminal.
     func testBackToTerminalWithoutReattach() {
         var w = ForwardingTerminalWatch()

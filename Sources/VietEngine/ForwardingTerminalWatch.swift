@@ -33,19 +33,25 @@ public struct ForwardingTerminalWatch {
     /// Số phím đã xử lý xong, và rào đồng bộ gần nhất: sau phím thứ mấy, lúc nào.
     private var keys = 0
     private var barrier: (key: Int, at: Double)?
-    /// Số đơn vị UTF-16 của lần nhận cuối (phím đi thẳng, chuỗi bộ gõ đưa) nếu chưa có rào nào sau nó: bộ đệm có thể đang
-    /// cộng nó vào chữ trang báo lần cuối mà trang chưa xác nhận.
-    private var pending = 0
+    /// Số đơn vị UTF-16 của lần nhận cuối (phím đi thẳng, chuỗi bộ gõ đưa).
+    private var lastGiven = 0
+    /// Ở phím đang xử lý, bộ đệm chắc chắn là thứ TRANG báo: có một rào xong sau phím trước, và xong TRƯỚC LÚC PHÍM NÀY ĐƯỢC
+    /// BẤM (`barrierMargin`).
+    private var confirmed = false
+    /// Rào xong rồi ứng dụng còn phải quay lại vòng lặp mới nhận các báo cáo của trang. Phím đã nằm sẵn trong hàng đợi của
+    /// ứng dụng (bấm lúc ứng dụng còn treo, dồn ra khi nó chạy lại) được xử lý trước các báo cáo đó: IME Lab 46428809039, bài
+    /// vni-stall — rào xong 1,3 ms trước khi phím kế tiếp TỚI, bộ đệm vẫn là chữ đoán ("i5", con trỏ 2). Nên so với lúc phím
+    /// được BẤM (dấu thời gian của sự kiện), không phải lúc nó tới: phím bấm sau khi rào xong thì tới sau các báo cáo.
+    private static let barrierMargin = 0.002
+    /// Phần của bộ đệm có thể là chữ Chromium tự đoán cho lần nhận cuối (trang chưa xác nhận), tính bằng đơn vị UTF-16.
+    private var pending: Int { confirmed ? 0 : lastGiven }
 
     public init() {}
 
     public mutating func reset() { self = ForwardingTerminalWatch() }
 
     /// Rào đồng bộ vừa xong: trang đã xử lý mọi phím gửi trước đó.
-    public mutating func settled(at now: Double) {
-        barrier = (keys, now)
-        pending = 0
-    }
+    public mutating func settled(at now: Double) { barrier = (keys, now) }
 
     /// Trang cho biết quanh con trỏ có chữ thật (hỏi thẳng trang, không qua bộ đệm): ô giữ chữ.
     public mutating func pageHasText() {
@@ -96,8 +102,10 @@ public struct ForwardingTerminalWatch {
         return !plainSeen || caret <= 1
     }
 
-    /// Một phím vừa tới (chưa xử lý): `caret` con trỏ bộ đệm báo, `text` chữ từ đầu ô tới con trỏ (nil: dài quá, không đọc).
+    /// Một phím vừa tới (chưa xử lý): `caret` con trỏ bộ đệm báo, `text` chữ từ đầu ô tới con trỏ (nil: dài quá, không đọc),
+    /// `now` lúc phím được BẤM (dấu thời gian của sự kiện, cùng đồng hồ với `settled(at:)`).
     public mutating func keyBegan(caret: Int, text: String?, now: Double) {
+        confirmed = barrier.map { $0.key == keys && now - $0.at >= Self.barrierMargin } ?? false
         if caret == 0 {
             // Ô rỗng: ô mới, hay ô vừa bị xoá trắng — bằng chứng cũ hết hiệu lực, và các ký tự gõ TRƯỚC đó không tính vào bằng
             // chứng mới (ô thường vừa gửi tin xong, gõ một ký tự: bộ đệm cũng chỉ có ký tự ấy).
@@ -107,7 +115,7 @@ public struct ForwardingTerminalWatch {
             plainSeen = true
             terminalSeen = false
             rawRun = 0
-        } else if caret == 1, rawRun >= 2, lastChunk == text, let b = barrier, b.key == keys, now >= b.at {
+        } else if caret == 1, rawRun >= 2, lastChunk == text, confirmed {
             // (Rào xong sau phím trước, tức trang đã xử lý cả hai ký tự; báo cáo của trang về hai ký tự ấy được gửi trước câu
             // trả lời của rào, và ứng dụng đã nhận chúng trước khi phím này tới.)
             terminalSeen = true
@@ -124,7 +132,8 @@ public struct ForwardingTerminalWatch {
             rawRun = 0
             return
         }
-        pending = chunk.utf16.count
+        lastGiven = chunk.utf16.count
+        confirmed = false
         lastChunk = chunk
         if raw {
             rawChunks.append(chunk)
@@ -149,7 +158,7 @@ public struct ForwardingTerminalWatch {
                                 pageHolds: () -> Bool) -> Bool? {
         let seen = isTerminal(caret: caret, text: text)
         if seen == false { return false }
-        guard typedBefore, pending == 0 else { return nil }
+        guard typedBefore, confirmed else { return nil }
         if pageHolds() {
             pageHasText()
             return false

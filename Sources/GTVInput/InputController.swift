@@ -595,7 +595,7 @@ final class GTVInputController: IMKInputController {
             // biết, không thì bộ đệm lúc quay lại tiếng Việt không còn khớp thứ nó đã ghi.
             if chromiumWeb, bundleID.hasPrefix("com.stablyai.orca") {
                 adapter.client = client
-                beginForwardingKey(unseen: gap == .interrupted || gap == .bypassed)
+                beginForwardingKey(event, unseen: gap == .interrupted || gap == .bypassed)
                 noteForwardingKey(event, flags: flags, given: "", handled: false, sessionSettles: false)
                 adapter.client = nil
             }
@@ -707,7 +707,7 @@ final class GTVInputController: IMKInputController {
         adapter.appPID = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
         adapter.given = ""
         if adapter.xtermForwards {
-            beginForwardingKey(unseen: gap == .interrupted || gap == .bypassed)
+            beginForwardingKey(event, unseen: gap == .interrupted || gap == .bypassed)
             // Bộ đệm vừa cho thấy ô không giữ chữ mà phiên gõ đang coi nó là ô thường: hỏi lại ở từ kế tiếp, không đợi.
             if adapter.forwarding.terminalSeen, !session.webTerminal { session.recheckWebTerminal() }
         }
@@ -784,9 +784,11 @@ final class GTVInputController: IMKInputController {
     /// (`ForwardingTerminalWatch`) xem bộ đệm; rồi nếu focus có thể đã sang ô khác từ phím trước — click / phím bộ gõ không
     /// thấy (`unseen`), hay con trỏ chuột đã dời chỗ (muốn click sang ô khác thì phải đưa chuột tới đó; bộ đếm click của
     /// macOS 27 chỉ công bố mỗi 0,5 s, cú chạm trackpad ngay trước phím này có thể chưa thấy) — thì bằng chứng cũ hết hiệu lực.
-    private func beginForwardingKey(unseen: Bool) {
+    private func beginForwardingKey(_ event: NSEvent, unseen: Bool) {
         if let head = adapter.cacheHead() {
-            adapter.forwarding.keyBegan(caret: head.caret, text: head.text, now: ProcessInfo.processInfo.systemUptime)
+            // (Lúc phím được bấm, không phải lúc nó tới bộ gõ: phím bấm trong lúc ứng dụng treo tới sau cả những rào xong
+            // sau đó — xem `ForwardingTerminalWatch.barrierMargin`.)
+            adapter.forwarding.keyBegan(caret: head.caret, text: head.text, now: event.timestamp)
         }
         let pointer = NSEvent.mouseLocation
         let moved = adapter.pointerAtLastKey.map { hypot($0.x - pointer.x, $0.y - pointer.y) > 8 } ?? false
