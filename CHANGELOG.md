@@ -4,6 +4,34 @@ Mỗi phiên bản là một mục `## <phiên bản> — <ngày>`. Nội dung c
 note trên trang GitHub Releases (workflow `Release`). Phiên bản phải khớp `MARKETING_VERSION` trong
 `project.yml`.
 
+## 1.14.3 — 2026-11-30
+
+### Sửa lỗi
+- **Ô chat của Orca đang rỗng: từ đầu tiên ra chữ kèm ký tự rác** (`đẳng` → `d9 đa3 ả8 ẳn`; ⌘⌫ rồi gõ lại thì đúng) — lỗi
+  của 1.14.2. Bản đó coi mọi ô web của Orca chưa từng cho thấy nó giữ chữ là terminal; ô chat đang rỗng, sau ký tự đầu tiên,
+  trông y hệt terminal nên nhận kiểu gõ terminal (ký tự xoá + chữ mới). Cũng vậy khi vừa gõ ở terminal rồi sang ô chat: bộ gõ
+  không được gắn lại, và ô rỗng không làm Chromium báo gì mới. Nay kiểu gõ terminal (thứ duy nhất gửi ký tự xoá) chỉ được dùng
+  ở **lần sửa đầu của một từ**, khi đủ cả bốn điều:
+  - đã có bằng chứng ô không giữ chữ: hai ký tự gõ liền nhau, và sau khi trang xử lý xong cả hai, ô vẫn chỉ còn ký tự sau;
+  - thứ ô đang báo đúng là ký tự vừa gõ của chính từ đó;
+  - trang đã xử lý xong ký tự ấy (không phải chữ Chromium tự đoán cho phím vừa gõ);
+  - ô không báo có nội dung sau con trỏ — ô chat và ghi chú của Orca (trình soạn TipTap) luôn có, ngay từ ký tự đầu tiên.
+
+  Thiếu một điều thì phím đi nguyên văn và được sửa lại khi đã rõ ô là gì — không đoán nữa. Bằng chứng cũ bị bỏ khi ô rỗng,
+  khi có phím tắt ⌘, khi có click bộ gõ không thấy, hay khi con trỏ chuột đã dời chỗ từ phím trước.
+
+### Lưu ý
+- Terminal Orca, từ đầu tiên sau khi terminal vừa nhận focus, sau một phím tắt ⌘, hay sau khi click / dời chuột: nếu phím thứ
+  hai của từ đã là phím dấu (`d9…`, `a1…`) thì phím dấu ấy hiện nguyên văn (`d9`) tới phím kế tiếp rồi cả từ được sửa lại
+  (`đa…`). Từ có hai ký tự trước phím dấu (`to6i`, `tie61ng`) và các từ sau đó ra dấu ngay.
+- Telex, terminal Orca: từ mà phím ĐẦU đã phải sửa (`w` → `ư`) hiện `w` tới phím kế tiếp rồi mới được sửa — lúc đó chưa có
+  ký tự nào của từ trong ô để kiểm tra. (1.14.2 sửa ngay, bằng cách đoán; chính phỏng đoán đó gửi ký tự xoá vào ô thường.)
+- Ô `textarea` / `input` thường của Orca đang rỗng thì không có gì sau con trỏ: ở đó GTV chỉ còn dựa vào việc biết focus đã
+  đổi (phím tắt ⌘, click, chuột dời). Vừa gõ ở terminal, chạm trackpad sang một ô như vậy mà không dời chuột rồi gõ ngay
+  trong nửa giây một từ có phím dấu ở vị trí thứ hai: từ đó vẫn có thể nhận ký tự xoá. Ô chat và ghi chú không bị.
+- Terminal của VS Code (xterm.js nguyên bản) với bộ đếm sự kiện kiểu macOS 27: ứng dụng treo giữa một từ rồi chạy lại, các
+  phím dồn ra có thể làm từ đó sai dấu (`Việt` → `Vieệ`). Lỗi này có từ 1.14.2 (IME Lab 46421258183), bản này chưa sửa.
+
 ## 1.14.2 — 2026-11-30
 
 ### Sửa lỗi
@@ -19,9 +47,7 @@ note trên trang GitHub Releases (workflow `Release`). Phiên bản phải khớ
     không bao giờ giữ nhiều hơn lần nhận gần nhất.
 
 ### Lưu ý
-- Orca: ô thường đang RỖNG, từ đầu tiên mà phím thứ hai đã là phím dấu (`d9…`, `a1…`) ngay sau khi ô nhận focus — lúc đó
-  chưa có gì phân biệt được với terminal, từ ấy có thể ra sai (kèm ký tự xoá). Gõ một ký tự bất kỳ trước, hay ô đã có chữ,
-  thì không gặp.
+- Orca: ô thường đang RỖNG, từ đầu tiên mà phím thứ hai đã là phím dấu (`d9…`, `a1…`) ra sai, kèm ký tự xoá — sửa ở 1.14.3.
 - Telex, terminal Orca vừa nhận focus: từ đầu tiên mà phím ĐẦU đã phải sửa (`w` → `ư`) có thể ra sai; từ sau thì đúng.
 - Ứng dụng trong terminal bật kitty keyboard protocol ở mức "mọi phím thành mã escape" (hiếm) nhận chữ bộ gõ đưa dưới dạng
   khác: ký tự xoá có thể không được hiểu là xoá.
