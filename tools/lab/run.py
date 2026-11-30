@@ -1028,6 +1028,14 @@ def run_app_suite(app, only=None, tag=None):
         if browser:
             # Chrome vừa mở còn ì (phím tới trễ cả giây): gõ nháp rồi xoá trước khi chấm.
             time.sleep(3)
+            # Hộp thoại hệ thống hiện lúc trình duyệt nối tới máy chủ thử ("Python" xin quyền mạng nội bộ): bỏ, rồi đưa trình
+            # duyệt ra trước lại.
+            if front() != BROWSERS[browser[0]][1]:
+                dismiss_dialogs()
+                time.sleep(0.5)
+                if front() != BROWSERS[browser[0]][1]:
+                    sh(["open", "-a", BROWSERS[browser[0]][0]])
+                    time.sleep(1.5)
             configure("vni", "auto")
             ensure_mode(bid, "vi")
             if browser[0] != "chrome":
