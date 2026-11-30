@@ -978,6 +978,7 @@ def run_app_suite(app, only=None, tag=None):
     ready.unlink(missing_ok=True)
     proc = None
     results = []
+    dismiss_dialogs()
     try:
         web = None
         tests = APP_TESTS
@@ -1042,6 +1043,7 @@ def run_app_suite(app, only=None, tag=None):
         for name, method, keys, expect, ms in tests:
             r = {"terminal": app, "style": "-", "test": name, "expect": expect}
             try:
+                dismiss_dialogs()       # hộp thoại hệ thống hiện muộn (vd. "Python" xin quyền mạng nội bộ) chiếm phía trước
                 if pid is not None and front_pid() != pid:
                     raise RuntimeError(f"ô {app} không ở phía trước (front={front()}, pid={front_pid()})")
                 configure(method, "auto")
@@ -1130,6 +1132,7 @@ def run_vscode(only=None, tag=None):
     app = "vscode"
     if not pathlib.Path(VSCODE).exists():
         return [{"terminal": app, "test": "-", "error": "chưa cài VS Code"}]
+    dismiss_dialogs()
     sh(["xattr", "-dr", "com.apple.quarantine", VSCODE])
     profile = L / "vscode-profile"
     (profile / "User").mkdir(parents=True, exist_ok=True)

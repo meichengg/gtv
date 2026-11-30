@@ -4,6 +4,28 @@ Mỗi phiên bản là một mục `## <phiên bản> — <ngày>`. Nội dung c
 note trên trang GitHub Releases (workflow `Release`). Phiên bản phải khớp `MARKETING_VERSION` trong
 `project.yml`.
 
+## 1.14.2 — 2026-11-30
+
+### Sửa lỗi
+- **Terminal trong ứng dụng Electron (Orca, VS Code, Cursor…) gõ không ra dấu — "đẳng cấp" thành `dđaẳng caáp`.** Terminal
+  ở các ứng dụng này là xterm.js chạy trong Chromium: ô nhập liệu là một textarea ẩn, chữ gõ vào đi thẳng xuống shell chứ
+  không nằm lại trong ô. GTV coi nó là ô web thường và "thay `d` bằng `đ`" — xterm.js chỉ thấy có chữ `đ` mới nên gửi thêm
+  xuống shell, chữ cũ còn nguyên. Nay GTV nhận ra gói Electron có xterm.js; ở đó, đầu mỗi từ nó xem ô đang gõ có phải
+  terminal không, phải thì gõ kiểu terminal như với Terminal / Ghostty / iTerm2 (ký tự xoá + chữ mới trong một lần gửi) —
+  không gạch chân, shell nhận đúng chữ. Ô web thường của cùng ứng dụng (ô chat, ô soạn thảo, ô tìm) vẫn đi đường ô web như
+  trước; ứng dụng không có xterm.js không đổi gì.
+  - xterm.js nguyên bản (VS Code và họ hàng): nhận ra ô terminal vì nó không có con trỏ trên màn hình.
+  - Orca (xterm.js có lớp nhận chữ riêng, ô nằm ngay con trỏ terminal và bị xoá trắng sau mỗi lần nhận chữ): nhận ra vì ô
+    không bao giờ giữ nhiều hơn lần nhận gần nhất.
+
+### Lưu ý
+- Orca: ô thường đang RỖNG, từ đầu tiên mà phím thứ hai đã là phím dấu (`d9…`, `a1…`) ngay sau khi ô nhận focus — lúc đó
+  chưa có gì phân biệt được với terminal, từ ấy có thể ra sai (kèm ký tự xoá). Gõ một ký tự bất kỳ trước, hay ô đã có chữ,
+  thì không gặp.
+- Telex, terminal Orca vừa nhận focus: từ đầu tiên mà phím ĐẦU đã phải sửa (`w` → `ư`) có thể ra sai; từ sau thì đúng.
+- Ứng dụng trong terminal bật kitty keyboard protocol ở mức "mọi phím thành mã escape" (hiếm) nhận chữ bộ gõ đưa dưới dạng
+  khác: ký tự xoá có thể không được hiểu là xoá.
+
 ## 1.14.1 — 2026-11-27
 
 ### Sửa lỗi
