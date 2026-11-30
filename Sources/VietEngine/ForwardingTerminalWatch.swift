@@ -138,18 +138,23 @@ public struct ForwardingTerminalWatch {
 
     /// Câu trả lời cho phiên gõ (`TextClient.webTerminal`). "Terminal" — câu trả lời duy nhất cho phép gửi ký tự xoá vào ô —
     /// chỉ có ở lần sửa đầu của một từ (`atWordStart` false), khi (1) có bằng chứng ô không giữ chữ, (2) bộ đệm vẫn đúng là
-    /// ký tự vừa gõ, và (3) `pageHolds` — trang, hỏi về chính ký tự vừa gõ của từ đó — không nói ký tự ấy đang nằm trong ô.
-    /// Ở đầu từ không bao giờ trả lời "terminal": chưa ký tự nào của từ vào ô, không có gì để hỏi trang; bằng chứng có từ
+    /// ký tự vừa gõ, (3) đã có rào sau ký tự ấy — bộ đệm là thứ TRANG báo, không phải chữ Chromium tự đoán — và (4)
+    /// `pageHolds`: trang không báo ô đang giữ nội dung (có chữ sau con trỏ).
+    /// Ở đầu từ không bao giờ trả lời "terminal": chưa ký tự nào của từ vào ô, không có gì để xem ở trang; bằng chứng có từ
     /// trước có thể là của một ô khác (focus đổi mà bộ gõ không biết).
+    /// Chưa có rào sau lần nhận cuối thì `pageHolds` cũng chưa dùng được: chữ đoán được chèn vào chỗ trang báo lần cuối, chữ
+    /// đoán của phím trước còn nằm SAU con trỏ — terminal Orca lúc phím dồn sau khi ứng dụng treo báo "có chữ sau con trỏ"
+    /// (IME Lab 46421240794, bài vni-stall).
     public mutating func answer(caret: Int, text: String?, typedBefore: Bool, atWordStart: Bool,
                                 pageHolds: () -> Bool) -> Bool? {
         let seen = isTerminal(caret: caret, text: text)
         if seen == false { return false }
-        if typedBefore, pageHolds() {
+        guard typedBefore, pending == 0 else { return nil }
+        if pageHolds() {
             pageHasText()
             return false
         }
-        return seen == true && typedBefore && !atWordStart ? true : nil
+        return seen == true && !atWordStart ? true : nil
     }
 
     /// Ô đang gõ có phải terminal không, theo bộ đệm lúc này. nil: chưa nói được.

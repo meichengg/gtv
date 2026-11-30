@@ -160,9 +160,15 @@ final class ForwardingTerminalWatchTests: XCTestCase {
         XCTAssertNil(w.answer(caret: 1, text: "s", typedBefore: true, atWordStart: true) { asked += 1; return false })
         XCTAssertNil(w.answer(caret: 1, text: "s", typedBefore: false, atWordStart: false) { asked += 1; return false })
         XCTAssertEqual(asked, 1, "không có ký tự nào vừa gõ thì không có gì để hỏi trang")
+        // Chưa có rào sau ký tự vừa gõ: bộ đệm có thể là chữ đoán, chữ đoán của phím trước còn nằm sau con trỏ — chưa hỏi
+        // trang, chưa trả lời gì.
+        raw(&w, "x", settle: false); w.keyBegan(caret: 1, text: "x", now: now)
+        XCTAssertNil(w.answer(caret: 1, text: "x", typedBefore: true, atWordStart: false) { asked += 1; return true })
+        XCTAssertEqual(asked, 1)
+        XCTAssertFalse(w.plainSeen)
         raw(&w, "d"); w.keyBegan(caret: 1, text: "d", now: now)
         XCTAssertEqual(w.answer(caret: 1, text: "d", typedBefore: true, atWordStart: false) { false }, true)
-        // Cùng bộ đệm, cùng bằng chứng — nhưng trang nói ký tự vừa gõ đang nằm trong ô: ô thường (focus đã sang ô khác).
+        // Cùng bộ đệm, cùng bằng chứng — nhưng trang báo ô đang giữ nội dung: ô thường (focus đã sang ô khác).
         XCTAssertEqual(w.answer(caret: 1, text: "d", typedBefore: true, atWordStart: false) { true }, false)
         XCTAssertTrue(w.plainSeen)
         XCTAssertFalse(w.terminalSeen)
