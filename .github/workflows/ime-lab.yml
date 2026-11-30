@@ -76,6 +76,9 @@ jobs:
           brew install xcodegen fish >/dev/null
           # Lượt chỉ thử ứng dụng thường (TERMS rỗng trong lab.env): không cần cài terminal.
           if [ -z "${TERMS// }" ]; then echo "TERMS rỗng: bỏ qua cài terminal"; exit 0; fi
+          # Lượt chỉ thử terminal xterm.js trong ứng dụng Electron (orca, vscodeterm): bỏ qua các terminal riêng.
+          native="$(printf '%s\n' $TERMS | grep -vxE 'orca|vscodeterm' || true)"
+          if [ -n "$native" ]; then
           for c in iterm2 kitty wezterm; do brew install --cask "$c" >/dev/null || echo "::warning::không cài được $c"; done
           # Ghostty đúng bản người dùng đang dùng (1.4.0; cask có thể cũ hơn, khác hành vi insertText)
           m="$(mktemp -d)"; curl -sfL --retry 6 --retry-all-errors --retry-delay 15 https://release.files.ghostty.org/1.4.0/Ghostty.dmg -o "$RUNNER_TEMP/ghostty.dmg"
@@ -96,18 +99,34 @@ jobs:
           # Herdr (GPUI + libghostty-vt) và herdr-core (chạy các terminal; cài sẵn để app mở thẳng cửa sổ chính)
           brew install --cask herdr-app >/dev/null || echo "::warning::không cài được Herdr"
           curl -fsSL https://releases.herdr.dev/core/install.sh | sh >/dev/null 2>&1 || echo "::warning::không cài được herdr-core"
+          fi
+          # Orca (Electron, terminal xterm.js có lớp nhận chữ riêng) — đúng bản người dùng báo lỗi; hồ sơ đặt sẵn "đã xong phần
+          # chào" như bộ thử e2e của chính Orca, không gửi số liệu sử dụng. VS Code (xterm.js nguyên bản) cho "vscodeterm".
+          case " $TERMS " in *" orca "*)
+            curl -sfL --retry 6 --retry-all-errors --retry-delay 15 "https://github.com/stablyai/orca/releases/download/${ORCA_VERSION:-v1.4.283}/orca-macos-arm64.dmg" -o "$RUNNER_TEMP/orca.dmg" && {
+              m="$(mktemp -d)"; hdiutil attach -nobrowse -quiet -mountpoint "$m" "$RUNNER_TEMP/orca.dmg" && cp -R "$m"/Orca.app /Applications/ && hdiutil detach -quiet "$m"; } || echo "::warning::không cài được Orca"
+            mkdir -p "$HOME/Library/Application Support/orca"
+            cp tools/lab/orca-data.json "$HOME/Library/Application Support/orca/orca-data.json"
+            defaults read /Applications/Orca.app/Contents/Info.plist CFBundleShortVersionString || true ;;
+          esac
+          case " $TERMS " in *" vscodeterm "*)
+            brew install --cask visual-studio-code >/dev/null || echo "::warning::không cài được VS Code"
+            defaults read "/Applications/Visual Studio Code.app/Contents/Info.plist" CFBundleShortVersionString || true ;;
+          esac
           # Bỏ cờ quarantine để lần mở đầu không bị Gatekeeper hỏi (hộp thoại chặn cả lab)
-          for a in /Applications/iTerm.app /Applications/Ghostty.app /Applications/kitty.app /Applications/WezTerm.app "/Applications/Rex Beta.app" /Applications/Rex.app /Applications/Muxy.app /Applications/Herdr.app; do
+          for a in /Applications/iTerm.app /Applications/Ghostty.app /Applications/kitty.app /Applications/WezTerm.app "/Applications/Rex Beta.app" /Applications/Rex.app /Applications/Muxy.app /Applications/Herdr.app /Applications/Orca.app "/Applications/Visual Studio Code.app"; do
             [ -d "$a" ] && xattr -dr com.apple.quarantine "$a" 2>/dev/null || true
           done
           ls -d /Applications/*.app | grep -iE "ghostty|iterm|kitty|wezterm|rex|muxy|herdr" || true
           ls -la ~/.local/share/herdr-core ~/.local/bin 2>/dev/null | head -20 || true
           # kitty / WezTerm không mở cửa sổ trên máy ảo: ghi log khởi động để biết vì sao
           mkdir -p "$OUT"
+          if [ -n "$native" ]; then
           (/Applications/kitty.app/Contents/MacOS/kitty --debug-rendering -o allow_remote_control=no -e /usr/bin/true > "$OUT/kitty-launch.log" 2>&1 &)
           (WEZTERM_LOG=info /Applications/WezTerm.app/Contents/MacOS/wezterm-gui start --always-new-process -- /usr/bin/true > "$OUT/wezterm-launch.log" 2>&1 &)
           sleep 10; screencapture -x "$OUT/launch-diag.png" || true
           pkill -f kitty.app/Contents/MacOS || true; pkill -f WezTerm.app/Contents/MacOS || true
+          fi
 
       # Trợ thủ Java (JavaHelper/): logic thay chữ (không cần màn hình) và đường đi sự kiện thật của AWT, bằng JDK có sẵn trên máy.
       - name: Java helper tests

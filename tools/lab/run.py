@@ -47,6 +47,11 @@ TERMINALS = {
                                          if pathlib.Path(a).exists()), "/Applications/Rex.app")),
     "muxy": ("com.muxy.app", "/Applications/Muxy.app"),
     "herdr": ("dev.herdr.app", "/Applications/Herdr.app"),
+    # Terminal xterm.js trong ứng dụng Electron: ô nhập liệu là ô web của Chromium (textarea ẩn của xterm.js), không phải view
+    # terminal riêng. Orca: xterm.js có lớp nhận chữ riêng (chữ gõ vào được gửi xuống shell rồi ô bị xoá trắng); VS Code:
+    # xterm.js nguyên bản (phím thường không bao giờ vào ô).
+    "orca": ("com.stablyai.orca", "/Applications/Orca.app"),
+    "vscodeterm": ("com.microsoft.VSCode", "/Applications/Visual Studio Code.app"),
 }
 
 # (tên, kiểu gõ, phím, mong đợi, ms giữa 2 phím)
@@ -372,7 +377,24 @@ def dismiss_dialogs():
 def open_terminal(key):
     bid, path = TERMINALS[key]
     dismiss_dialogs()
-    sh(["open", "-a", path])
+    if key == "vscodeterm":
+        # Hồ sơ riêng, không tiện ích, không trang chào; terminal tích hợp mở bằng ⌃` sau khi cửa sổ lên.
+        profile = L / "vscodeterm-profile"
+        (profile / "User").mkdir(parents=True, exist_ok=True)
+        (profile / "User" / "settings.json").write_text(json.dumps({
+            "workbench.startupEditor": "none", "security.workspace.trust.enabled": False,
+            "telemetry.telemetryLevel": "off", "update.mode": "none", "window.restoreWindows": "none",
+            "workbench.tips.enabled": False, "extensions.ignoreRecommendations": True, "chat.commandCenter.enabled": False,
+            "window.commandCenter": False, "workbench.secondarySideBar.defaultVisibility": "hidden",
+            "terminal.integrated.enablePersistentSessions": False, "terminal.integrated.shellIntegration.enabled": False,
+            "terminal.integrated.suggest.enabled": False, "terminal.integrated.stickyScroll.enabled": False,
+            "terminal.integrated.initialHint": False,
+        }))
+        sh(["xattr", "-dr", "com.apple.quarantine", path])
+        sh(["open", "-na", path, "--args", f"--user-data-dir={profile}", "--disable-extensions", "--skip-welcome",
+            "--skip-release-notes", "--disable-workspace-trust", "--new-window", str(L / "fd")])
+    else:
+        sh(["open", "-a", path])
     for _ in range(150):
         if front() == bid:
             break
@@ -385,6 +407,17 @@ def open_terminal(key):
             sh([DRV, bid, "10", "{RET}"]); time.sleep(0.6)
         sh([DRV, bid, "10", "{CMDN}"]); time.sleep(2.5)
         shot("rex-after-onboarding")
+    if key == "orca":      # hồ sơ đã xong phần chào (ime-lab.yml đặt sẵn orca-data.json): mở một tab terminal
+        time.sleep(12)
+        shot("orca-opened")
+        dismiss_dialogs()
+        sh([DRV, bid, "10", "{CMDT}"]); time.sleep(6)
+        shot("orca-after-new-tab")
+    if key == "vscodeterm":
+        time.sleep(12)
+        shot("vscodeterm-opened")
+        sh([DRV, bid, "10", "{CTRLBT}"]); time.sleep(6)
+        shot("vscodeterm-terminal")
     if key == "muxy":      # cửa sổ dự án "No tabs": mở tab terminal
         sh([DRV, bid, "10", "{CMDT}"]); time.sleep(3)
         shot("muxy-after-new-tab")
@@ -397,7 +430,7 @@ def open_terminal(key):
         sh([DRV, bid, "10", "{CMDT}"]); time.sleep(3)
         shot("herdr-after-new-tab")
     dismiss_dialogs()
-    if front() != bid:
+    if front() != bid and key != "vscodeterm":
         sh(["open", "-a", path])
         time.sleep(1)
     return bid

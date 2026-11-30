@@ -1,0 +1,17 @@
+{
+  "settings": {
+    "telemetry": { "optedIn": false, "installId": "00000000-0000-4000-8000-000000000000", "existedBeforeTelemetryRelease": false },
+    "defaultTuiAgent": "blank"
+  },
+  "onboarding": { "flowVersion": 4, "closedAt": 1, "outcome": "completed", "lastCompletedStep": 5 },
+  "ui": {
+    "contextualToursSeenIds": ["workspace-board", "browser", "browser-extensions", "tasks", "automations", "workspace-creation"],
+    "contextualToursAutoEligible": false,
+    "projectOrderManualDefaultNoticeDismissed": true,
+    "worktreeCardsIntroNoticeSeen": true,
+    "browserImportHintHidden": true,
+    "usagePercentageDisplayChangeNoticeDismissed": true,
+    "statusBarCompactChangeNoticeDismissed": true,
+    "codexTerminalServerIsolationNoticeSeen": true
+  }
+}
