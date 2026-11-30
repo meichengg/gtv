@@ -42,17 +42,20 @@ private final class ClientAdapter: TextClient {
         #endif
         let sel = client.selectedRange()
         guard sel.location != NSNotFound else { return false }
-        // xterm.js nguyên bản: ô không có con trỏ trên màn hình. Hỏi hai lần — câu đầu có khi là hình chữ nhật cũ ứng dụng còn
-        // nhớ từ lúc ô vừa có chữ (7 / 287 lần ở IME Lab), câu sau thì không. (Vị trí 0 trả lời khác các vị trí còn lại: hỏi ≥ 1.)
+        // xterm.js nguyên bản: ô không có con trỏ trên màn hình. Hỏi hai lần, cả hai phải trả lời như vậy — một lần trả lời
+        // thoáng qua ở ô thường (ô vừa nhận focus, trang đang bận) không được biến nó thành terminal. (Vị trí 0 trả lời khác
+        // các vị trí còn lại — có khi là hình chữ nhật cũ ứng dụng còn nhớ: hỏi vị trí ≥ 1; ở IME Lab ô terminal trả lời
+        // "không có" 1 400 / 1 400 lần, ô thường 0 / hơn 10 000 lần.)
         var rects: [NSRect] = []
         for _ in 0..<2 {
             var r = NSRect.zero
             _ = client.attributes(forCharacterIndex: max(1, sel.location), lineHeightRectangle: &r)
             rects.append(r)
-            if WebTerminal.caretMissing(r, pid: appPID) {
-                DebugLog.write("ô web: không có con trỏ trên màn hình \(r) — terminal xterm.js")
-                return true
-            }
+            if !WebTerminal.caretMissing(r, pid: appPID) { break }
+        }
+        if rects.count == 2, WebTerminal.caretMissing(rects[1], pid: appPID) {
+            DebugLog.write("ô web: không có con trỏ trên màn hình \(rects[1]) — terminal xterm.js")
+            return true
         }
         guard xtermForwards, let head = cacheHead() else {
             DebugLog.write("ô web: con trỏ trên màn hình \(rects) — ô thường")
