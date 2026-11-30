@@ -20,6 +20,8 @@ private final class ClientAdapter: TextClient {
     /// Ứng dụng có lớp nhận chữ riêng cho terminal (Orca): xem `ForwardingTerminalWatch`.
     var xtermForwards = false
     var forwarding = ForwardingTerminalWatch()
+    /// Chỗ con trỏ chuột lúc phím trước (toạ độ màn hình): chuột đã dời thì có thể vừa có click sang ô khác.
+    var pointerAtLastKey: NSPoint?
     /// Chuỗi bộ gõ đưa cho ô trong phím đang xử lý.
     var given = ""
     /// Tiến trình của ứng dụng có ô (để xem khung cửa sổ của nó).
@@ -61,33 +63,29 @@ private final class ClientAdapter: TextClient {
             DebugLog.write("ô web: con trỏ trên màn hình \(rects) — ô thường")
             return false
         }
-        // Trang cho biết ký tự vừa gõ đang nằm trong ô: ô giữ chữ — ô thường, dù bộ đệm nói gì (bộ đệm không được cập nhật
-        // khi focus sang một ô rỗng: nó còn là bộ đệm của terminal trước đó).
+        // Ô có chữ sau con trỏ: ô giữ nội dung — ô thường, dù bằng chứng cũ nói gì (bằng chứng ấy có thể là của terminal mà
+        // focus vừa rời đi; bộ gõ không được gắn lại, bộ đệm trước con trỏ trông y hệt).
         var asked = ""
-        let line = rects.last
         let answer = forwarding.answer(caret: head.caret, text: head.text, typedBefore: typedBefore, atWordStart: atWordStart) {
-            guard let line, pageShowsText(near: line) else { return false }
-            asked = ", trang có chữ quanh con trỏ"
+            guard textAfterCaret(head.caret) else { return false }
+            asked = ", có chữ sau con trỏ"
             return true
         }
         DebugLog.write("ô web (lớp nhận chữ riêng): bộ đệm \(head.caret) \((head.text ?? "…").debugDescription), đã gõ trước: \(typedBefore), đầu từ: \(atWordStart), giữ chữ: \(forwarding.plainSeen), không giữ: \(forwarding.terminalSeen)\(asked) → \(answer.map { $0 ? "terminal" : "ô thường" } ?? "chưa nói được")")
         return answer
     }
 
-    /// Hỏi thẳng trang (một vòng đồng bộ, không qua bộ đệm): ở mấy điểm quanh con trỏ trên màn hình có ký tự nào của ô không.
-    /// Ô văn bản thường (textarea, contenteditable) vừa nhận một ký tự thì trả lời vị trí ≥ 1; ô terminal đã bị xoá trắng —
-    /// và ô không trả lời được câu này (EditContext) — thì 0. Chỉ dùng chiều "có": có chữ là chắc chắn ô giữ chữ.
-    private func pageShowsText(near line: NSRect) -> Bool {
-        guard let client, [line.origin.x, line.origin.y, line.size.height].allSatisfy({ $0.isFinite && abs($0) < 1e7 }),
-              line.size.height > 0 else { return false }
-        // Hình chữ nhật con trỏ ứng dụng nhớ có thể còn ở chỗ trước ký tự vừa gõ: hỏi cả hai phía, gần và xa.
-        for dx in [-3.0, 3.0, 10.0, 24.0] {
-            var inMarked: ObjCBool = false
-            let i = client.characterIndex(for: NSPoint(x: line.minX + dx, y: line.midY), tracking: kIMKNearestBoundaryMode,
-                                          inMarkedRange: &inMarked)
-            if i >= 1, i < Int(Int32.max) { return true }
+    /// Trang báo có chữ nằm SAU con trỏ: ô đang giữ nội dung — không phải textarea ẩn của terminal (ô đó bị xoá trắng sau
+    /// mỗi lần nhận, không bao giờ có gì sau con trỏ: IME Lab 46415473942, 135 / 135 phím). Trình soạn kiểu ProseMirror /
+    /// TipTap (ô chat, ghi chú của Orca) luôn có dấu xuống dòng cuối đoạn sau con trỏ, ngay từ ký tự đầu tiên gõ vào ô rỗng
+    /// (cùng lượt lab: "d" rồi "\n"); ô soạn mã (EditContext) có phần còn lại của văn bản. textarea / input rỗng thì không
+    /// có — ở đó không kết luận được gì từ câu này. (Câu hỏi "ký tự ở điểm này trên màn hình" từng dùng ở đây chưa lần nào
+    /// trả lời "có chữ" ở ô thường — IME Lab 46415469052 — nên đã bỏ.)
+    private func textAfterCaret(_ caret: Int) -> Bool {
+        guard let client, let after = client.attributedSubstring(from: NSRange(location: caret, length: 1))?.string else {
+            return false
         }
-        return false
+        return !after.isEmpty
     }
     /// Ô Java trả lời mỗi câu hỏi qua luồng sự kiện của nó (một vòng đi-về). Trong lúc xử lý một phím, vị trí con trỏ chỉ đổi
     /// khi chính bộ gõ gửi chữ: nhớ câu trả lời tới lúc đó.
@@ -336,6 +334,7 @@ final class GTVInputController: IMKInputController {
         session.reset()
         session.fieldChanged()
         adapter.forwarding.reset()
+        adapter.pointerAtLastKey = nil
         hotkeyArmedAt = nil
         clientKind = nil
         kindRefined = false
@@ -596,8 +595,8 @@ final class GTVInputController: IMKInputController {
             // biết, không thì bộ đệm lúc quay lại tiếng Việt không còn khớp thứ nó đã ghi.
             if chromiumWeb, bundleID.hasPrefix("com.stablyai.orca") {
                 adapter.client = client
-                noteForwardingKey(event, flags: flags, given: "", handled: false, unseen: gap == .interrupted || gap == .bypassed,
-                                  began: true)
+                beginForwardingKey(unseen: gap == .interrupted || gap == .bypassed)
+                noteForwardingKey(event, flags: flags, given: "", handled: false, sessionSettles: false)
                 adapter.client = nil
             }
             #if DEBUG
@@ -707,8 +706,8 @@ final class GTVInputController: IMKInputController {
         #endif
         adapter.appPID = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
         adapter.given = ""
-        if adapter.xtermForwards, let head = adapter.cacheHead() {
-            adapter.forwarding.keyBegan(caret: head.caret, text: head.text, now: ProcessInfo.processInfo.systemUptime)
+        if adapter.xtermForwards {
+            beginForwardingKey(unseen: gap == .interrupted || gap == .bypassed)
             // Bộ đệm vừa cho thấy ô không giữ chữ mà phiên gõ đang coi nó là ô thường: hỏi lại ở từ kế tiếp, không đợi.
             if adapter.forwarding.terminalSeen, !session.webTerminal { session.recheckWebTerminal() }
         }
@@ -754,7 +753,7 @@ final class GTVInputController: IMKInputController {
                                      keyText: keyText, web: web, webTerminalStyle: adapter.xtermApp ? .inlineKeyed : nil)
         if adapter.xtermForwards {
             noteForwardingKey(event, flags: flags, given: adapter.given, handled: handled,
-                              unseen: gap == .interrupted || gap == .bypassed, began: false)
+                              sessionSettles: session.webTerminalIsUndecided)
         }
         if javaView == true, !helperRoute { scheduleJavaCommit(client) }
         // Ô web Chromium: mọi phím đặc biệt (⌫, mũi tên, ⏎) đều qua bộ gõ.
@@ -771,36 +770,49 @@ final class GTVInputController: IMKInputController {
         return handled
     }
 
-    /// Ghi cho bộ theo dõi terminal kiểu Orca (`ForwardingTerminalWatch`) thứ một phím vừa đưa vào ô: chuỗi bộ gõ đưa
-    /// (`given`), hay ký tự của phím đi thẳng. "Nguyên văn": đúng một ký tự thường của chính phím đó. Phím tắt có ⌘ (mở ô
-    /// khác, đổi khung…) và click bộ gõ không thấy (`unseen`): focus có thể đã đổi. `began`: chưa xem bộ đệm ở phím này (chế
-    /// độ tiếng Anh) — xem luôn.
-    private func noteForwardingKey(_ event: NSEvent, flags: NSEvent.ModifierFlags, given: String, handled: Bool, unseen: Bool,
-                                   began: Bool) {
-        if began, let head = adapter.cacheHead() {
+    /// IME Lab: giữ bằng chứng "ô không giữ chữ" qua phím tắt ⌘ / click / chuột dời — để đo riêng lớp "hỏi trang trước lần sửa
+    /// đầu của từ" khi bằng chứng cũ còn nguyên (focus sang ô khác mà bộ gõ không biết).
+    private var labKeepsProof: Bool {
+        #if DEBUG
+        return UserDefaults.standard.bool(forKey: "labKeepProof")
+        #else
+        return false
+        #endif
+    }
+
+    /// Một phím vừa tới ô của ứng dụng có lớp nhận chữ riêng cho terminal (Orca), trước khi xử lý: cho bộ theo dõi
+    /// (`ForwardingTerminalWatch`) xem bộ đệm; rồi nếu focus có thể đã sang ô khác từ phím trước — click / phím bộ gõ không
+    /// thấy (`unseen`), hay con trỏ chuột đã dời chỗ (muốn click sang ô khác thì phải đưa chuột tới đó; bộ đếm click của
+    /// macOS 27 chỉ công bố mỗi 0,5 s, cú chạm trackpad ngay trước phím này có thể chưa thấy) — thì bằng chứng cũ hết hiệu lực.
+    private func beginForwardingKey(unseen: Bool) {
+        if let head = adapter.cacheHead() {
             adapter.forwarding.keyBegan(caret: head.caret, text: head.text, now: ProcessInfo.processInfo.systemUptime)
         }
+        let pointer = NSEvent.mouseLocation
+        let moved = adapter.pointerAtLastKey.map { hypot($0.x - pointer.x, $0.y - pointer.y) > 8 } ?? false
+        adapter.pointerAtLastKey = pointer
+        if (unseen || moved), !labKeepsProof { adapter.forwarding.focusMayHaveMoved() }
+    }
+
+    /// Phím vừa xử lý xong: ghi cho bộ theo dõi thứ nó đưa vào ô — chuỗi bộ gõ đưa (`given`), hay ký tự của phím đi thẳng.
+    /// "Nguyên văn": đúng một ký tự thường của chính phím đó. Phím tắt có ⌘ (mở ô khác, đổi khung…): focus có thể đã đổi.
+    /// `sessionSettles`: phiên gõ tự đặt rào đồng bộ sau phím này (từ đang gõ chưa biết ô là gì).
+    private func noteForwardingKey(_ event: NSEvent, flags: NSEvent.ModifierFlags, given: String, handled: Bool,
+                                   sessionSettles: Bool) {
         var typed: String?
         if flags.isDisjoint(with: [.command, .control, .option]), let chars = event.characters, chars.count == 1,
            let v = chars.unicodeScalars.first?.value, v >= 0x20, v != 0x7f, !(0xF700...0xF8FF).contains(v) {
             typed = chars
         }
-        var keepProof = false
-        #if DEBUG
-        // IME Lab: giữ bằng chứng qua phím tắt ⌘ / click — để đo riêng lớp "hỏi trang trước lần sửa đầu của từ" khi bằng chứng
-        // cũ còn nguyên (focus sang ô khác mà bộ gõ không biết).
-        keepProof = UserDefaults.standard.bool(forKey: "labKeepProof")
-        #endif
-        let raw = given.isEmpty ? !handled && typed != nil : given == typed
         if !given.isEmpty {
-            adapter.forwarding.keyEnded(chunk: given, raw: raw, unseen: unseen && !keepProof)
+            adapter.forwarding.keyEnded(chunk: given, raw: given == typed)
         } else {
-            adapter.forwarding.keyEnded(chunk: handled ? nil : typed, raw: true, unseen: unseen && !keepProof)
+            adapter.forwarding.keyEnded(chunk: handled ? nil : typed, raw: true)
         }
-        if flags.contains(.command), !keepProof { adapter.forwarding.focusMayHaveMoved() }
-        // Ô chưa cho thấy nó giữ chữ (bộ đệm không quá một ký tự) và chưa có bằng chứng nó không giữ: đặt rào sau ký tự này.
-        if raw, !adapter.forwarding.terminalSeen, (adapter.cacheHead()?.caret ?? 2) <= 1,
-           began || !session.webTerminalIsUndecided {
+        if flags.contains(.command), !labKeepsProof { adapter.forwarding.focusMayHaveMoved() }
+        // Chưa có kết luận về ô (hay kết luận không khớp bộ đệm): đặt rào sau thứ vừa đưa vào.
+        if !given.isEmpty || (!handled && typed != nil), !sessionSettles,
+           let head = adapter.cacheHead(), adapter.forwarding.wantsBarrier(caret: head.caret, text: head.text) {
             adapter.scheduleWatchBarrier()
         }
     }

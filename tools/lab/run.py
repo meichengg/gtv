@@ -571,7 +571,7 @@ def orca_plain_field():
                       "terminal_keys": sum("terminal trong ô web" in l for l in lines),
                       # Từ tạm đi nguyên văn vì ô chưa nói được nó là gì (rồi được sửa): chữ thô thoáng hiện trên trang.
                       "raw_first": typed.count("phím đi nguyên văn"),
-                      "page_says_text": typed.count("trang có chữ quanh con trỏ"),
+                      "page_says_text": typed.count("có chữ sau con trỏ"),
                       "stale_proof": "không giữ: true" in typed})
             if "\x7f" in got:
                 r["info"] = "có ký tự xoá trong ô"
@@ -1487,8 +1487,12 @@ def main():
                     if os.environ.get("FIELDS", "1") == "1" and counter_mode == counter_modes[0]:
                         configure("vni", styles[0])
                         part += probe_fields(key, bid)
-                    if key == "orca" and counter_mode == counter_modes[0]:
+                    if key == "orca":
                         part += orca_plain_field()
+                        # Các bài ghi chú để focus ở một ghi chú: mở terminal mới cho lượt kế tiếp (lab 46415463347: lượt
+                        # "coarse" gõ lệnh chạy capture.py vào ghi chú).
+                        drv(bid, "{CMDT}", 30)
+                        time.sleep(4)
                 except Exception as e:  # noqa: BLE001
                     part.append({"terminal": key, "test": "-", "error": str(e)})
                     shot(f"{key}{suffix}-fatal")

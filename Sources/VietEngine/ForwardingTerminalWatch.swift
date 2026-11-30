@@ -12,25 +12,40 @@
 /// Bằng chứng hết hiệu lực khi focus có thể đã sang ô khác: bộ đệm rỗng, có phím tắt ⌘ hay click (`focusMayHaveMoved`) — và
 /// nó chỉ còn được dùng khi bộ đệm vẫn đúng là thứ vừa đi vào ô (`consistent`): Chromium KHÔNG cập nhật bộ đệm khi focus
 /// sang một ô rỗng (IME Lab 46404865242: ghi chú mới của Orca vẫn báo "con trỏ 1" của terminal trước đó).
+///
+/// Bằng chứng "ô GIỮ chữ" không tính lần nhận cuối khi chưa có rào nào sau nó: thứ bộ đệm cho thấy ngay sau một phím là chữ
+/// trang báo lần cuối CỘNG chữ Chromium tự đoán cho phím đó (không cộng dồn: phím kế tiếp thay chữ đoán cũ). Ứng dụng treo
+/// rồi chạy lại, phím dồn ra liền nhau: terminal Orca báo "con trỏ 2, 'ie'" ("i" trang báo lần cuối + "e" đoán), ba phím
+/// liền vẫn 2 — IME Lab 46415469052, bài vni-stall — trông như ô giữ chữ. Bỏ lần nhận cuối (`pending`) đi thì terminal không
+/// bao giờ còn quá một ký tự, ô thường thì tới ký tự thứ ba là thấy hai ký tự nằm lại, có rào hay không.
 public struct ForwardingTerminalWatch {
     /// Bộ đệm từng cho thấy chữ người dùng nằm lại trong ô: ô thường.
     public private(set) var plainSeen = false
     /// Đã có bằng chứng ô không giữ chữ — terminal.
     public private(set) var terminalSeen = false
-    /// Các lần nhận gần nhất: `raw` — đúng một ký tự thường của phím (đi thẳng, hay bộ gõ đưa nguyên văn).
-    private var chunks: [(text: String, raw: Bool)] = []
+    /// Các lần nhận gần nhất. "Nguyên văn": đúng một ký tự thường của phím (đi thẳng, hay bộ gõ đưa nguyên văn); còn lại là
+    /// chuỗi bộ gõ đưa để sửa chữ (ký tự mồi + ký tự xoá + chữ mới).
+    private var rawChunks: [String] = []
+    private var engineChunks: [String] = []
+    private var lastChunk: String?
     /// Số phím vừa xong liền nhau mà mỗi phím đưa vào ô đúng một ký tự thường của chính nó.
     private var rawRun = 0
     /// Số phím đã xử lý xong, và rào đồng bộ gần nhất: sau phím thứ mấy, lúc nào.
     private var keys = 0
     private var barrier: (key: Int, at: Double)?
+    /// Số đơn vị UTF-16 của lần nhận cuối (phím đi thẳng, chuỗi bộ gõ đưa) nếu chưa có rào nào sau nó: bộ đệm có thể đang
+    /// cộng nó vào chữ trang báo lần cuối mà trang chưa xác nhận.
+    private var pending = 0
 
     public init() {}
 
     public mutating func reset() { self = ForwardingTerminalWatch() }
 
     /// Rào đồng bộ vừa xong: trang đã xử lý mọi phím gửi trước đó.
-    public mutating func settled(at now: Double) { barrier = (keys, now) }
+    public mutating func settled(at now: Double) {
+        barrier = (keys, now)
+        pending = 0
+    }
 
     /// Trang cho biết quanh con trỏ có chữ thật (hỏi thẳng trang, không qua bộ đệm): ô giữ chữ.
     public mutating func pageHasText() {
@@ -45,31 +60,40 @@ public struct ForwardingTerminalWatch {
         rawRun = 0
     }
 
-    /// Bộ đệm giải thích được bằng một chuỗi bộ gõ vừa đưa cho terminal: đúng chuỗi đó, hay chuỗi đó sau MỘT ký tự bộ đệm còn
-    /// giữ từ trước (Chromium tự nối chuỗi vừa nhận vào thứ nó đang nhớ — IME Lab 46404865242: "9" + chuỗi 6 đơn vị = 7).
-    /// Chỉ xét hai chuỗi gần nhất: ô thường lỡ nhận một chuỗi như vậy thì tới ký tự kế tiếp là bộ đệm không còn khớp nữa.
+    /// Chữ giải thích được bằng một chuỗi bộ gõ vừa đưa cho terminal: đúng chuỗi đó, hay chuỗi đó sau MỘT ký tự bộ đệm còn
+    /// giữ từ trước (Chromium cộng chuỗi vừa nhận vào thứ nó đang nhớ — IME Lab 46404865242: "9" + chuỗi 6 đơn vị = 7). Chỉ
+    /// xét hai chuỗi gần nhất: ô thường lỡ nhận một chuỗi như vậy thì tới ký tự kế tiếp là không còn khớp nữa.
     private func residue(_ text: String) -> Bool {
-        for chunk in chunks.suffix(2) where !chunk.raw {
-            if text == chunk.text { return true }
-            if text.hasSuffix(chunk.text), text.utf16.count == chunk.text.utf16.count + 1 { return true }
+        for chunk in engineChunks {
+            if text == chunk { return true }
+            if text.hasSuffix(chunk), text.utf16.count == chunk.utf16.count + 1 { return true }
         }
         return false
     }
 
-    /// Bộ đệm cho thấy chữ nằm lại trong ô: từ hai đơn vị trở lên mà không phải phần còn lại của một chuỗi bộ gõ vừa đưa.
-    /// (Ký tự xoá nằm trong chữ KHÔNG nói được gì: ô thường lỡ nhận chuỗi kiểu terminal thì giữ luôn cả ký tự xoá — ghi chú
-    /// của Orca ở IME Lab 46404865242 báo "d9␡␡đa8␡␡ă…".)
+    /// Bộ đệm cho thấy chữ nằm lại trong ô: bỏ lần nhận cuối nếu trang chưa xác nhận (`pending`), còn từ hai
+    /// đơn vị trở lên mà không phải phần còn lại của một chuỗi bộ gõ vừa đưa. (Ký tự xoá nằm trong chữ KHÔNG nói được gì: ô
+    /// thường lỡ nhận chuỗi kiểu terminal thì giữ luôn cả ký tự xoá — ghi chú của Orca ở IME Lab 46404865242 báo
+    /// "d9␡␡đa8␡␡ă…".)
     private func looksKept(_ caret: Int, _ text: String?) -> Bool {
-        guard caret >= 2 else { return false }
+        guard caret - pending >= 2 else { return false }
         guard let text else { return true }             // dài quá, không đọc: ô terminal không bao giờ dài vậy
-        return !residue(text)
+        let units = Array(text.utf16)
+        guard units.count >= pending else { return false }
+        return !residue(String(decoding: units.dropLast(pending), as: UTF16.self))
     }
 
     /// Bộ đệm đúng là thứ vừa đi vào ô terminal: một ký tự thường gõ gần đây, hay phần còn lại của một chuỗi bộ gõ đưa.
     private func consistent(_ caret: Int, _ text: String?) -> Bool {
         guard caret >= 1, let text else { return false }
-        if caret == 1 { return chunks.contains { $0.raw && $0.text == text } }
-        return residue(text)
+        return caret == 1 ? rawChunks.contains(text) : residue(text)
+    }
+
+    /// Nên đặt một rào đồng bộ sau phím vừa xong: chưa có kết luận nào về ô, hay kết luận đang có không khớp bộ đệm (ô
+    /// "giữ chữ" mà bộ đệm không quá một ký tự; ô "không giữ chữ" mà bộ đệm không còn là thứ vừa đưa vào).
+    public func wantsBarrier(caret: Int, text: String?) -> Bool {
+        if terminalSeen { return !consistent(caret, text) }
+        return !plainSeen || caret <= 1
     }
 
     /// Một phím vừa tới (chưa xử lý): `caret` con trỏ bộ đệm báo, `text` chữ từ đầu ô tới con trỏ (nil: dài quá, không đọc).
@@ -83,7 +107,7 @@ public struct ForwardingTerminalWatch {
             plainSeen = true
             terminalSeen = false
             rawRun = 0
-        } else if caret == 1, rawRun >= 2, chunks.last?.text == text, let b = barrier, b.key == keys, now >= b.at {
+        } else if caret == 1, rawRun >= 2, lastChunk == text, let b = barrier, b.key == keys, now >= b.at {
             // (Rào xong sau phím trước, tức trang đã xử lý cả hai ký tự; báo cáo của trang về hai ký tự ấy được gửi trước câu
             // trả lời của rào, và ứng dụng đã nhận chúng trước khi phím này tới.)
             terminalSeen = true
@@ -100,8 +124,15 @@ public struct ForwardingTerminalWatch {
             rawRun = 0
             return
         }
-        chunks.append((chunk, raw))
-        if chunks.count > 6 { chunks.removeFirst() }
+        pending = chunk.utf16.count
+        lastChunk = chunk
+        if raw {
+            rawChunks.append(chunk)
+            if rawChunks.count > 6 { rawChunks.removeFirst() }
+        } else {
+            engineChunks.append(chunk)
+            if engineChunks.count > 2 { engineChunks.removeFirst() }
+        }
         rawRun = raw ? rawRun + 1 : 0
     }
 

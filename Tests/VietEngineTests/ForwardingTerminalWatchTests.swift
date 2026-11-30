@@ -196,6 +196,46 @@ final class ForwardingTerminalWatchTests: XCTestCase {
         XCTAssertNil(w.isTerminal(caret: 1, text: nil))
     }
 
+    /// Ứng dụng treo rồi chạy lại, phím dồn ra không rào nào xong kịp: bộ đệm là chữ trang báo lần cuối cộng ký tự đoán — "ie"
+    /// ở terminal (IME Lab 46415469052) không phải bằng chứng ô giữ chữ. Có rào rồi mà vẫn hai ký tự thì mới là giữ.
+    func testUnconfirmedGuessIsNotKeptText() {
+        var w = ForwardingTerminalWatch()
+        raw(&w, "V"); w.keyBegan(caret: 1, text: "V", now: now)
+        raw(&w, "i"); w.keyBegan(caret: 1, text: "i", now: now)
+        XCTAssertTrue(w.terminalSeen)
+        raw(&w, "e", settle: false, gap: 0.001)
+        w.keyBegan(caret: 2, text: "ie", now: now)
+        XCTAssertFalse(w.plainSeen)
+        XCTAssertNil(w.isTerminal(caret: 2, text: "ie"), "không khớp thứ vừa đưa vào: không gửi ký tự xoá, cũng không coi là ô thường")
+        raw(&w, "6", settle: false, gap: 0.001)
+        w.keyBegan(caret: 2, text: "i6", now: now)
+        XCTAssertFalse(w.plainSeen)
+        // Trang xử lý xong, báo về: lại chỉ còn ký tự cuối.
+        w.settled(at: now + 0.01); now += 0.8
+        w.keyBegan(caret: 1, text: "6", now: now)
+        XCTAssertEqual(w.isTerminal(caret: 1, text: "6"), true)
+        // Ô thường: sau rào vẫn thấy cả hai ký tự.
+        var p = ForwardingTerminalWatch()
+        p.keyBegan(caret: 0, text: "", now: now)
+        raw(&p, "t", settle: false); p.keyBegan(caret: 1, text: "t", now: now)
+        raw(&p, "i", settle: false); p.keyBegan(caret: 2, text: "ti", now: now)
+        XCTAssertFalse(p.plainSeen, "chưa có rào: ký tự sau có thể chỉ là chữ đoán")
+        p.settled(at: now); now += 0.05
+        p.keyBegan(caret: 2, text: "ti", now: now)
+        XCTAssertTrue(p.plainSeen)
+        // Ô không đặt được rào: tới ký tự thứ ba thì hai ký tự trước chắc chắn là chữ trang đã báo (chữ đoán không cộng dồn).
+        var n = ForwardingTerminalWatch()
+        n.keyBegan(caret: 0, text: "", now: now)
+        raw(&n, "t", settle: false); n.keyBegan(caret: 1, text: "t", now: now)
+        raw(&n, "i", settle: false); n.keyBegan(caret: 2, text: "ti", now: now)
+        raw(&n, "e", settle: false); n.keyBegan(caret: 3, text: "tie", now: now)
+        XCTAssertTrue(n.plainSeen)
+        // Ô đã có sẵn chữ từ trước (không phải thứ vừa gõ): nhận ra ngay, không cần rào.
+        var q = ForwardingTerminalWatch()
+        q.keyBegan(caret: 9, text: "xin chào ", now: now)
+        XCTAssertTrue(q.plainSeen)
+    }
+
     /// Focus về terminal mà bộ gõ không được gắn lại (ô trước là ô thường): có bằng chứng mới thì lại là terminal.
     func testBackToTerminalWithoutReattach() {
         var w = ForwardingTerminalWatch()
