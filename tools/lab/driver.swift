@@ -50,6 +50,7 @@ let special: [String: (CGKeyCode, CGEventFlags, String?)] = [
     "CMDOPTA": (0, [.maskCommand, .maskAlternate], nil),
     // ⌘⇧M: ghi chú Markdown mới trong bảng nổi của Orca.
     "CMDSHIFTM": (46, [.maskCommand, .maskShift], "M"),
+    "CMDS": (1, .maskCommand, "s"),
 ]
 
 // Biến môi trường để dò cách phím giả đi qua bộ gõ: DRIVER_SOURCE=hid|combined|private,

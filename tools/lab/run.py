@@ -60,6 +60,8 @@ TERMINAL_IDS = ["com.apple.Terminal", "com.googlecode.iterm2", "net.kovidgoyal.k
                 "com.muxy.app", "dev.herdr.app"]
 
 CAPTURE = [
+    # Từ đầu tiên mà phím thứ hai đã là phím dấu: terminal trong ô web (Orca) vừa nhận focus chưa có bằng chứng nó là terminal.
+    ("vni-first", "vni", "d9a5i ho5c d9i a1 o6ng", "đại học đi á ông", 45),
     ("vni-words", "vni", "Vie65t Nam, to6i ye6u tie61ng Vie65t d9a5i ho5c.", "Việt Nam, tôi yêu tiếng Việt đại học.", 45),
     ("vni-fast", "vni", "Vie65t Nam, to6i ye6u tie61ng Vie65t d9a5i ho5c.", "Việt Nam, tôi yêu tiếng Việt đại học.", 12),
     ("vni-backspace", "vni", "tie61ng{BS}{BS}{BS}e65t ", "tiệt ", 45),
@@ -523,20 +525,51 @@ def set_java_auto(on):
     time.sleep(0.6)
 
 
+ORCA_NOTE_TESTS = [
+    # Lỗi người dùng báo ở 1.14.2: ô web thường của Orca đang RỖNG (ô chat, TipTap), từ đầu tiên mà phím thứ hai đã là phím
+    # dấu — bộ gõ coi ô rỗng là terminal, gửi ký tự xoá vào ô ("d9 đa3 ả8 ẳn").
+    ("note-first-word", "d9a83ng ca61p tuye65t d9o61i", "đẳng cấp tuyệt đối"),
+    ("note-vowel-first", "a1 d9i o6ng a61y", "á đi ông ấy"),
+    ("note-plain-start", "xin chao d9a5i ho5c tie61ng Vie65t", "xin chao đại học tiếng Việt"),
+]
+
+
 def orca_plain_field():
-    """Ô web thường của Orca (ghi chú Markdown mở trong bảng nổi, ⌘⇧M): gõ thử rồi chụp màn hình. Không chấm tự động — xem
-    ảnh và nhật ký (`logs/orca-note.log`): ô thường trong ứng dụng có terminal xterm.js không được nhận ký tự xoá."""
+    """Ô web thường của Orca: ghi chú Markdown mới trong bảng nổi (⌘⇧M — trình soạn TipTap, cùng loại với ô chat). Mỗi bài
+    một ghi chú mới, rỗng; gõ, lưu (⌘S), đọc lại file. Ô thường trong ứng dụng có terminal xterm.js không bao giờ được nhận ký
+    tự xoá của kiểu gõ terminal."""
     bid = TERMINALS["orca"][0]
-    configure("vni", "auto")
-    ensure_mode(bid, "vi")
-    drv(bid, "{CMDSHIFTM}", 30)
-    time.sleep(5)
-    shot("orca-note-opened")
-    mark = log_mark()
-    drv(bid, "xin chao d9a5i ho5c tie61ng Vie65t, a1 d9i o6ng a61y", 60)
-    time.sleep(1.5)
-    shot("orca-note-typed")
-    (OUT / "logs" / "orca-note.log").write_text(log_since(mark))
+    notes = pathlib.Path.home() / "Library/Application Support/orca/floating-workspace"
+    rows = []
+    for name, keys, expect in ORCA_NOTE_TESTS:
+        r = {"terminal": "orcanote", "style": "-", "test": name, "expect": expect}
+        try:
+            dismiss_dialogs()
+            before = {p: p.stat().st_mtime for p in notes.glob("*.md")} if notes.exists() else {}
+            configure("vni", "auto")
+            ensure_mode(bid, "vi")
+            drv(bid, "{CMDSHIFTM}", 30)
+            time.sleep(5)
+            mark = log_mark()
+            drv(bid, keys, 60)
+            time.sleep(1.2)
+            r["shot"] = shot(f"orca-{name}")
+            drv(bid, "{CMDS}", 30)
+            time.sleep(2.5)
+            changed = [p for p in notes.glob("*.md") if before.get(p) != p.stat().st_mtime] if notes.exists() else []
+            got = max(changed, key=lambda p: p.stat().st_mtime).read_text(encoding="utf-8").strip() if changed else None
+            lines = [l for l in log_since(mark).splitlines() if " phím " in l]
+            r.update({"final": got, "pass": got == expect, "ime_keys": len(lines),
+                      "terminal_keys": sum("terminal trong ô web" in l for l in lines)})
+            if got is not None and "\x7f" in got:
+                r["info"] = "có ký tự xoá trong ô"
+            (OUT / "logs" / f"orca-{name}.log").write_text(log_since(mark))
+        except Exception as e:  # noqa: BLE001
+            r["error"] = str(e)
+            shot(f"orca-{name}-error")
+        rows.append(r)
+        print(f"orcanote/{name}", json.dumps(r, ensure_ascii=False), flush=True)
+    return rows
 
 
 def ime_seen(mark, bid):
@@ -1390,7 +1423,9 @@ def main():
         sh(["defaults", "delete", "com.gtv.inputmethod.GTV", "labRectProbe"])
     # XTERM=off: lượt đối chứng — bộ gõ không nhận ra terminal xterm.js trong ô web (đường ô web như 1.14.1).
     # XTERM_ALL=1: coi mọi ô web như ô của ứng dụng có xterm.js — các bài ở ô web thường phải ra y như cũ.
-    for flag, on in (("labNoXterm", os.environ.get("XTERM") == "off"), ("labXtermAll", os.environ.get("XTERM_ALL") == "1")):
+    # XTERM_FORWARDS=1: coi mọi ô web như ô của ứng dụng có lớp nhận chữ riêng (Orca) — ô thường không được nhận ký tự xoá.
+    for flag, on in (("labNoXterm", os.environ.get("XTERM") == "off"), ("labXtermAll", os.environ.get("XTERM_ALL") == "1"),
+                     ("labXtermForwards", os.environ.get("XTERM_FORWARDS") == "1")):
         sh(["defaults", "write", "com.gtv.inputmethod.GTV", flag, "-bool", "true"] if on
            else ["defaults", "delete", "com.gtv.inputmethod.GTV", flag])
     (L / "fd" / "suoddms-quickstart-6.0.23.tar").mkdir(parents=True, exist_ok=True)
@@ -1438,7 +1473,7 @@ def main():
                         configure("vni", styles[0])
                         part += probe_fields(key, bid)
                     if key == "orca" and counter_mode == counter_modes[0]:
-                        orca_plain_field()
+                        part += orca_plain_field()
                 except Exception as e:  # noqa: BLE001
                     part.append({"terminal": key, "test": "-", "error": str(e)})
                     shot(f"{key}{suffix}-fatal")
