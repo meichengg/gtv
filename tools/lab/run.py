@@ -523,6 +523,22 @@ def set_java_auto(on):
     time.sleep(0.6)
 
 
+def orca_plain_field():
+    """Ô web thường của Orca (ghi chú Markdown mở trong bảng nổi, ⌘⇧M): gõ thử rồi chụp màn hình. Không chấm tự động — xem
+    ảnh và nhật ký (`logs/orca-note.log`): ô thường trong ứng dụng có terminal xterm.js không được nhận ký tự xoá."""
+    bid = TERMINALS["orca"][0]
+    configure("vni", "auto")
+    ensure_mode(bid, "vi")
+    drv(bid, "{CMDSHIFTM}", 30)
+    time.sleep(5)
+    shot("orca-note-opened")
+    mark = log_mark()
+    drv(bid, "xin chao d9a5i ho5c tie61ng Vie65t, a1 d9i o6ng a61y", 60)
+    time.sleep(1.5)
+    shot("orca-note-typed")
+    (OUT / "logs" / "orca-note.log").write_text(log_since(mark))
+
+
 def ime_seen(mark, bid):
     """Số phím GTV thấy (và tự xử lý) ở ứng dụng `bid` kể từ `mark`: bài nào GTV không thấy phím nào là lỗi hạ
     tầng (phím đi vòng bộ gõ, sai chế độ…), không phải PASS/FAIL của GTV."""
@@ -1361,6 +1377,11 @@ def main():
         sh(["defaults", "write", "com.gtv.inputmethod.GTV", "labRectProbe", "-bool", "true"])
     else:
         sh(["defaults", "delete", "com.gtv.inputmethod.GTV", "labRectProbe"])
+    # XTERM=off: lượt đối chứng — bộ gõ không nhận ra terminal xterm.js trong ô web (đường ô web như 1.14.1).
+    # XTERM_ALL=1: coi mọi ô web như ô của ứng dụng có xterm.js — các bài ở ô web thường phải ra y như cũ.
+    for flag, on in (("labNoXterm", os.environ.get("XTERM") == "off"), ("labXtermAll", os.environ.get("XTERM_ALL") == "1")):
+        sh(["defaults", "write", "com.gtv.inputmethod.GTV", flag, "-bool", "true"] if on
+           else ["defaults", "delete", "com.gtv.inputmethod.GTV", flag])
     (L / "fd" / "suoddms-quickstart-6.0.23.tar").mkdir(parents=True, exist_ok=True)
     shutil.copy(HERE / "capture.py", L / "c.py")
     subprocess.run(["pbcopy"], input=PASTE, text=True, check=False)
@@ -1405,6 +1426,8 @@ def main():
                     if os.environ.get("FIELDS", "1") == "1" and counter_mode == counter_modes[0]:
                         configure("vni", styles[0])
                         part += probe_fields(key, bid)
+                    if key == "orca" and counter_mode == counter_modes[0]:
+                        orca_plain_field()
                 except Exception as e:  # noqa: BLE001
                     part.append({"terminal": key, "test": "-", "error": str(e)})
                     shot(f"{key}{suffix}-fatal")

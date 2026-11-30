@@ -15,6 +15,53 @@ private final class ClientAdapter: TextClient {
     /// Ô trả lời được câu hỏi đồng bộ (`settle`): ô web của Chromium. Gecko trả lời mọi câu hỏi từ bộ đệm ở tiến trình cha — câu
     /// trả lời có về cũng không nói được gì về trang.
     var canSettle = false
+    /// Ô web của một ứng dụng Electron có xterm.js (`AppToolkit.Profile.xterm`): có thể là terminal — xem `webTerminal`.
+    var xtermApp = false
+    /// Ứng dụng có lớp nhận chữ riêng cho terminal (Orca): xem `ForwardingTerminalWatch`.
+    var xtermForwards = false
+    var forwarding = ForwardingTerminalWatch()
+    /// Chuỗi bộ gõ đưa cho ô trong phím đang xử lý.
+    var given = ""
+    /// Tiến trình của ứng dụng có ô (để xem khung cửa sổ của nó).
+    var appPID: pid_t = 0
+
+    /// Bộ đệm của ô: con trỏ, và chữ từ đầu ô tới con trỏ nếu ngắn.
+    func cacheHead() -> (caret: Int, text: String?)? {
+        guard let client else { return nil }
+        let sel = client.selectedRange()
+        guard sel.location != NSNotFound, sel.length == 0 else { return nil }
+        let text = sel.location == 0 ? "" : sel.location <= 48
+            ? client.attributedSubstring(from: NSRange(location: 0, length: sel.location))?.string : nil
+        return (sel.location, text)
+    }
+
+    func webTerminal(typedBefore: Bool) -> Bool? {
+        guard let client, xtermApp else { return false }
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "labNoXterm") { return false }       // lượt đối chứng của IME Lab
+        #endif
+        let sel = client.selectedRange()
+        guard sel.location != NSNotFound else { return false }
+        // xterm.js nguyên bản: ô không có con trỏ trên màn hình. Hỏi hai lần — câu đầu có khi là hình chữ nhật cũ ứng dụng còn
+        // nhớ từ lúc ô vừa có chữ (7 / 287 lần ở IME Lab), câu sau thì không. (Vị trí 0 trả lời khác các vị trí còn lại: hỏi ≥ 1.)
+        var rects: [NSRect] = []
+        for _ in 0..<2 {
+            var r = NSRect.zero
+            _ = client.attributes(forCharacterIndex: max(1, sel.location), lineHeightRectangle: &r)
+            rects.append(r)
+            if WebTerminal.caretMissing(r, pid: appPID) {
+                DebugLog.write("ô web: không có con trỏ trên màn hình \(r) — terminal xterm.js")
+                return true
+            }
+        }
+        guard xtermForwards, let head = cacheHead() else {
+            DebugLog.write("ô web: con trỏ trên màn hình \(rects) — ô thường")
+            return false
+        }
+        let answer = forwarding.isTerminal(caret: head.caret, text: head.text, typedBefore: typedBefore)
+        DebugLog.write("ô web (lớp nhận chữ riêng): bộ đệm \(head.caret) \((head.text ?? "…").debugDescription), đã gõ trước: \(typedBefore), từng giữ chữ: \(forwarding.plainSeen) → \(answer.map { $0 ? "terminal" : "ô thường" } ?? "chưa nói được")")
+        return answer
+    }
     /// Ô Java trả lời mỗi câu hỏi qua luồng sự kiện của nó (một vòng đi-về). Trong lúc xử lý một phím, vị trí con trỏ chỉ đổi
     /// khi chính bộ gõ gửi chữ: nhớ câu trả lời tới lúc đó.
     var remembersSelection = false {
@@ -36,6 +83,7 @@ private final class ClientAdapter: TextClient {
 
     func replaceText(location: Int, length: Int, with text: String) {
         remembered = nil
+        given += text
         if javaHelper {
             client?.insertText(JavaWire.encode(location: location, length: length, text: text), replacementRange: notFound)
             return
@@ -79,6 +127,7 @@ private final class ClientAdapter: TextClient {
             return
         }
         remembered = nil
+        given += text
         // Ô Java có trợ thủ: chuỗi một ký tự gửi trần thì AWT bỏ rồi phát lại phím gốc — luôn kèm phần đầu.
         client?.insertText(javaHelper ? JavaWire.encode(location: nil, length: 0, text: text) : text,
                            replacementRange: notFound)
@@ -243,6 +292,7 @@ final class GTVInputController: IMKInputController {
     override func activateServer(_ sender: Any!) {
         session.reset()
         session.fieldChanged()
+        adapter.forwarding.reset()
         hotkeyArmedAt = nil
         clientKind = nil
         kindRefined = false
@@ -524,6 +574,7 @@ final class GTVInputController: IMKInputController {
         adapter.client = client
         adapter.javaHelper = false
         adapter.canSettle = false
+        adapter.xtermApp = false
         defer {
             adapter.client = nil
             adapter.remembersSelection = false
@@ -587,6 +638,17 @@ final class GTVInputController: IMKInputController {
         #endif
         session.webGuessFree = web && toolkit.gecko
         adapter.canSettle = web && !toolkit.gecko
+        // Ứng dụng Electron có xterm.js (Orca, VS Code, Cursor…): ô web nào là terminal thì gõ kiểu terminal (`Session` hỏi
+        // `isWebTerminal` ở đầu mỗi từ).
+        adapter.xtermApp = web && toolkit.xterm
+        #if DEBUG
+        // IME Lab: coi mọi ô web như ô của ứng dụng có xterm.js — các bài gõ ở ô web thường phải ra y như cũ.
+        if web, UserDefaults.standard.bool(forKey: "labXtermAll") { adapter.xtermApp = true }
+        #endif
+        adapter.xtermForwards = adapter.xtermApp && bundleID.hasPrefix("com.stablyai.orca")
+        adapter.appPID = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+        adapter.given = ""
+        if adapter.xtermForwards, let head = adapter.cacheHead() { adapter.forwarding.observe(caret: head.caret, text: head.text) }
         #if DEBUG
         // Lượt đo của IME Lab: trang (không phải bộ đệm của Chromium) trả lời gì về ký tự quanh con trỏ — hỏi TRƯỚC khi xử lý
         // phím này, tức sau khi trang đã xử lý mọi phím trước.
@@ -611,11 +673,20 @@ final class GTVInputController: IMKInputController {
                                      earlyCommit: earlyCommit, gap: gap, legacy: Self.legacyBytes(event, flags),
                                      combinedCommit: toolkit.combinedCommit,
                                      clearAfterCommit: toolkit.clearAfterCommit, trustMarked: toolkit.trustMarked,
-                                     keyText: keyText, web: web)
+                                     keyText: keyText, web: web, webTerminalStyle: adapter.xtermApp ? .inlineKeyed : nil)
+        if adapter.xtermForwards {
+            // Thứ vừa đi vào ô ở phím này: chuỗi bộ gõ đưa, hay ký tự của phím đi thẳng.
+            if !adapter.given.isEmpty {
+                adapter.forwarding.note(adapter.given, raw: false)
+            } else if !handled, case let .char(ch) = key, let v = ch.unicodeScalars.first?.value, v >= 0x20, v != 0x7f,
+                      !(0xF700...0xF8FF).contains(v) {
+                adapter.forwarding.note(String(ch), raw: true)
+            }
+        }
         if javaView == true, !helperRoute { scheduleJavaCommit(client) }
         // Ô web Chromium: mọi phím đặc biệt (⌫, mũi tên, ⏎) đều qua bộ gõ.
         webRoute = web
-        let route = web ? "web" : terminal != nil ? "terminal" : forceMarked ? "soạn (marked)"
+        let route = web ? (session.webTerminal ? "terminal trong ô web" : "web") : terminal != nil ? "terminal" : forceMarked ? "soạn (marked)"
             : helperRoute ? "trực tiếp (trợ thủ Java)" : "trực tiếp"
         #if DEBUG
         // Ô Java trả lời qua luồng sự kiện của nó — hỏi ở mỗi phím làm app chậm: không hỏi.
