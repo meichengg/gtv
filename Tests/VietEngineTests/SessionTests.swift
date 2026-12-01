@@ -358,7 +358,10 @@ private final class ChromiumField: TextClient {
     var settleCalls = 0
     private var forced: [Snap] = []
     func settle() -> Bool {
-        guard canSettle, !gecko else { return false }
+        guard canSettle, !gecko else {
+            watch.settleFailed(at: now)
+            return false
+        }
         XCTAssertFalse(inKey, "không hỏi đồng bộ trong lúc xử lý phím (chữ của phím chưa tới trang)")
         settleCalls += 1
         forced += snapshots
@@ -426,6 +429,11 @@ private final class ChromiumField: TextClient {
                 watch.keyEnded(chunk: givenInKey, raw: givenInKey == typedNow)
             } else {
                 watch.keyEnded(chunk: handled ? nil : typedNow, raw: true)
+            }
+            // Như InputController: phím vừa đưa chữ vào ô mà phiên gõ không tự đặt rào thì đặt rào cho bộ theo dõi.
+            if !givenInKey.isEmpty || (!handled && typedNow != nil), !session.webTerminalIsUndecided,
+               watch.wantsBarrier(caret: cCaret, text: String(decoding: cUnits.prefix(cCaret), as: UTF16.self)) {
+                schedule(after: 0.006) { [weak self] in _ = self?.settle() }
             }
         }
         typedNow = nil
@@ -1334,6 +1342,11 @@ private final class XtermField: TextClient {
         } else {
             watch.keyEnded(chunk: handled ? nil : typed, raw: true, unseen: gap == .interrupted || gap == .bypassed)
         }
+        // Như InputController: phím vừa đưa chữ vào ô mà phiên gõ không tự đặt rào thì đặt rào cho bộ theo dõi.
+        if !everything.isEmpty || (!handled && typed != nil), !session.webTerminalIsUndecided,
+           watch.wantsBarrier(caret: cache.count, text: String(decoding: cache, as: UTF16.self)) {
+            schedule(after: 0.006) { [weak self] in _ = self?.settle() }
+        }
     }
 
     func type(_ keys: String, ms: Double = 60) {
@@ -1348,6 +1361,27 @@ private final class XtermField: TextClient {
         key(.other, bytes: "", ms: ms)
         watch.focusMayHaveMoved()
     }
+    /// Focus vừa từ một ô thường của cùng ứng dụng sang terminal này mà bộ gõ KHÔNG được gắn lại (⌘T mở tab terminal mới —
+    /// nhật ký máy người dùng 2026-12-01; ⏎ / ⎋ đóng một hộp nhập): bộ theo dõi còn nguyên kết luận "ô giữ chữ" của ô trước,
+    /// bộ đệm còn nội dung ô đó (`stale`; rỗng nếu ô ấy đã bị xoá trắng).
+    func arriveFromPlainField(stale: String) {
+        var w = ForwardingTerminalWatch()
+        var at = now - 3
+        var typed = ""
+        w.keyBegan(caret: 0, text: "", now: at)
+        for ch in "xin chao" {
+            w.keyEnded(chunk: String(ch), raw: true)
+            w.settled(at: at + 0.008)
+            at += 0.08
+            typed.append(ch)
+            w.keyBegan(caret: typed.utf16.count, text: typed, now: at)
+        }
+        XCTAssertTrue(w.plainSeen)
+        watch = w
+        cache = Array(stale.utf16)
+    }
+    /// Một phím không ra chữ bấm ở ô TRƯỚC (⏎ đóng hộp nhập, ⌘A ⌫ xoá ô chat…): terminal này không nhận gì.
+    func keyElsewhere(_ k: Key = .char("\r"), ms: Double = 60) { key(k, bytes: "", ms: ms) }
     /// Bộ gõ được gắn lại (Orca làm vậy mỗi lần focus về terminal): ô vừa nhận focus, bộ đệm rỗng.
     func reattach() {
         session.reset()
@@ -4105,6 +4139,37 @@ final class SessionTests: XCTestCase {
                     plain.type(script)
                     plain.tick(600)
                     XCTAssertEqual(f.text, plain.text, label)
+                }
+            }
+        }
+    }
+
+    /// Lỗi người dùng báo ở 1.14.3: gõ ở ô chat của Orca, ⌘A ⌫, ⌘T mở terminal mới, gõ "d9a83ng ca61p tuye65t d9o61i" — ra
+    /// "dđaảng cấp tuyệt đối": kết luận "ô giữ chữ" của ô chat còn nguyên sau ⌘T, từ đầu đi đường ô thường (chữ mới được
+    /// nối thêm chứ không thay). Nay terminal mới không bao giờ bị coi là ô thường — dù ô trước đã xoá trắng hay còn chữ
+    /// (bộ đệm khi đó còn nguyên nội dung ô trước), dù focus đổi bằng phím tắt ⌘ hay bằng một phím bộ gõ không coi là đổi
+    /// focus (⏎ đóng hộp nhập): từ đầu tạm nguyên văn tới khi có bằng chứng rồi được sửa, không gõ đôi chữ nào.
+    func testXtermOrcaNewTerminalAfterPlainField() {
+        for script in ["d9a83ng ca61p tuye65t d9o61i", "a1 d9i o6ng a61y", "tie61ng Vie65t d9a5i ho5c", "o73 d9a6y"] {
+            for stale in ["", "xin chao"] {
+                for how in ["⌘T", "⏎", "⌘A ⌫ ⌘T"] {
+                    let f = XtermField(.orca, .vni)
+                    f.arriveFromPlainField(stale: stale)
+                    switch how {
+                    case "⌘T": f.shortcut()
+                    case "⏎": f.keyElsewhere()
+                    default:
+                        f.shortcut()
+                        f.keyElsewhere(.backspace)
+                        f.shortcut()
+                    }
+                    f.type(script)
+                    let expect = XtermField(.stock, .vni)
+                    expect.type(script)
+                    let label = "\(script) sau \(how), bộ đệm cũ \(stale.debugDescription)"
+                    XCTAssertEqual(f.line, expect.line, label)
+                    XCTAssertFalse(f.shownLines.contains { $0.contains("dđ") || $0.contains("aá") || $0.contains("oô") || $0.contains("eê") },
+                                   "\(label): \(f.shownLines)")
                 }
             }
         }

@@ -237,6 +237,7 @@ private final class ClientAdapter: TextClient {
             askLine()
             guard usable(line) else {
                 DebugLog.write("hỏi đồng bộ: ô không cho biết chỗ con trỏ trên màn hình (\(line)) \(Int(lineTook * 1_000_000)) µs")
+                forwarding.settleFailed(at: clock())
                 return false
             }
             askIndex(NSPoint(x: line.midX, y: line.midY))
@@ -247,7 +248,11 @@ private final class ClientAdapter: TextClient {
         // Chromium bỏ cuộc sau 1,5 s nếu trang treo (trả về "không tìm thấy"), và trả về ngay "không tìm thấy" khi điểm hỏi không
         // rơi vào trang nào: cả hai đều không phải câu trả lời của trang.
         let ok = usable(line) && index != NSNotFound && took < 1.0
-        if ok { forwarding.settled(at: clock()) }
+        if ok {
+            forwarding.settled(at: clock())
+        } else if took < 0.2 {
+            forwarding.settleFailed(at: clock())        // trả lời ngay "không hỏi được" — không phải trang treo
+        }
         return ok
     }
     private var lastLine: NSRect?
@@ -793,7 +798,11 @@ final class GTVInputController: IMKInputController {
         let pointer = NSEvent.mouseLocation
         let moved = adapter.pointerAtLastKey.map { hypot($0.x - pointer.x, $0.y - pointer.y) > 8 } ?? false
         adapter.pointerAtLastKey = pointer
-        if (unseen || moved), !labKeepsProof { adapter.forwarding.focusMayHaveMoved() }
+        if (unseen || moved), !labKeepsProof {
+            adapter.forwarding.focusMayHaveMoved()
+            // Phiên gõ cũng thôi dựa vào câu trả lời "ô thường" của mấy phím trước (gõ liền tay thì nó không hỏi lại).
+            session.recheckWebTerminal()
+        }
     }
 
     /// Phím vừa xử lý xong: ghi cho bộ theo dõi thứ nó đưa vào ô — chuỗi bộ gõ đưa (`given`), hay ký tự của phím đi thẳng.
@@ -811,7 +820,10 @@ final class GTVInputController: IMKInputController {
         } else {
             adapter.forwarding.keyEnded(chunk: handled ? nil : typed, raw: true)
         }
-        if flags.contains(.command), !labKeepsProof { adapter.forwarding.focusMayHaveMoved() }
+        if flags.contains(.command), !labKeepsProof {
+            adapter.forwarding.focusMayHaveMoved()
+            session.recheckWebTerminal()
+        }
         // Chưa có kết luận về ô (hay kết luận không khớp bộ đệm): đặt rào sau thứ vừa đưa vào.
         if !given.isEmpty || (!handled && typed != nil), !sessionSettles,
            let head = adapter.cacheHead(), adapter.forwarding.wantsBarrier(caret: head.caret, text: head.text) {

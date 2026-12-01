@@ -584,6 +584,68 @@ def orca_plain_field():
     return rows
 
 
+ORCA_NEWTERM_TESTS = [
+    # Lỗi người dùng báo ở 1.14.3 (2026-12-01): gõ ở ô chat của Orca, ⌘A ⌫, rồi ⌘T mở tab terminal mới và gõ ngay — từ đầu
+    # ra "dđaảng": bộ gõ còn coi ô là ô thường (Orca không gắn lại bộ gõ khi mở tab mới). (tên, ô trước, phím, mong)
+    ("newterm-after-field-cleared", "clear", "d9a83ng ca61p tuye65t d9o61i", "đẳng cấp tuyệt đối"),
+    ("newterm-after-field-content", "keep", "d9a83ng ca61p tuye65t d9o61i", "đẳng cấp tuyệt đối"),
+    ("newterm-vowel-first", "clear", "a1 d9i o6ng a61y", "á đi ông ấy"),
+    ("newterm-after-terminal", "terminal", "d9a5i ho5c d9i", "đại học đi"),
+]
+
+
+def orca_new_terminal():
+    """Terminal mới của Orca (⌘T) ngay sau khi gõ ở một ô thường (ghi chú TipTap, cùng loại ô chat) hay ở một terminal khác:
+    từ ĐẦU TIÊN gõ ở terminal mới phải ra đúng. Đọc lại dòng lệnh bằng cách thêm "echo " vào đầu dòng (⌃A), " > tệp" vào
+    cuối (⌃E) ở chế độ tiếng Anh rồi ⏎."""
+    bid = TERMINALS["orca"][0]
+    rows = []
+    for name, before, keys, expect in ORCA_NEWTERM_TESTS:
+        r = {"terminal": "orcanewterm", "style": "-", "test": name, "expect": expect}
+        out = L / f"orca-{name}.txt"
+        try:
+            out.unlink(missing_ok=True)
+            dismiss_dialogs()
+            configure("vni", "auto")
+            ensure_mode(bid, "vi")
+            if before == "terminal":
+                drv(bid, "{CMDT}", 30)
+                time.sleep(4)
+                drv(bid, "echo ab{RET}", 80)
+                time.sleep(1)
+            else:
+                drv(bid, "{CMDSHIFTM}", 30)
+                time.sleep(5)
+                drv(bid, "xin chao d9a5i ho5c", 60)
+                time.sleep(0.6)
+                if before == "clear":
+                    drv(bid, "{CMDA}{WAIT300}{BS}", 30)
+                    time.sleep(0.5)
+            mark = log_mark()
+            drv(bid, "{CMDT}", 30)
+            time.sleep(4)
+            drv(bid, keys, 60)
+            time.sleep(0.8)
+            r["shot"] = shot(f"orca-{name}")
+            typed = log_since(mark)
+            ensure_mode(bid, "en")
+            drv(bid, "{CA}{WAIT300}echo {CE}{WAIT300} > " + str(out) + "{RET}", 40)
+            time.sleep(1.5)
+            got = out.read_text(encoding="utf-8", errors="replace").rstrip("\n") if out.exists() else None
+            lines = [l for l in typed.splitlines() if " phím " in l]
+            r.update({"final": got, "pass": got == expect, "ime_keys": len(lines),
+                      "terminal_keys": sum("terminal trong ô web" in l for l in lines),
+                      "attached": typed.count("activateServer")})
+            (OUT / "logs" / f"orca-{name}.log").write_text(typed)
+        except Exception as e:  # noqa: BLE001
+            r["error"] = str(e)
+            shot(f"orca-{name}-error")
+        rows.append(r)
+        print(f"orcanewterm/{name}", json.dumps(r, ensure_ascii=False), flush=True)
+    ensure_mode(bid, "vi")
+    return rows
+
+
 def ime_seen(mark, bid):
     """Số phím GTV thấy (và tự xử lý) ở ứng dụng `bid` kể từ `mark`: bài nào GTV không thấy phím nào là lỗi hạ
     tầng (phím đi vòng bộ gõ, sai chế độ…), không phải PASS/FAIL của GTV."""
@@ -1489,6 +1551,7 @@ def main():
                         part += probe_fields(key, bid)
                     if key == "orca":
                         part += orca_plain_field()
+                        part += orca_new_terminal()
                         # Các bài ghi chú để focus ở một ghi chú: mở terminal mới cho lượt kế tiếp (lab 46415463347: lượt
                         # "coarse" gõ lệnh chạy capture.py vào ghi chú).
                         drv(bid, "{CMDT}", 30)
