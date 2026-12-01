@@ -419,7 +419,13 @@ public final class Session {
             }
         }
         guard case let .char(ch) = key else {
-            if case .other = key { webPlainKeyAt = -.infinity }                 // ⏎ ⇥ ⎋, phím tắt: focus có thể đã đổi
+            if case .other = key { webPlainKeyAt = -.infinity }                 // phím tắt: focus có thể đã đổi
+            return webTerminal
+        }
+        // Phím không ra chữ mà tới đây dưới dạng ký tự (⏎ ⇥ ⎋, mũi tên…): focus cũng có thể đổi theo — ⏎ / ⎋ đóng một hộp nhập
+        // (tìm kiếm, bảng lệnh) rồi focus về terminal. Câu trả lời "ô thường" của mấy phím trước không còn dùng được.
+        if !Self.producesText(ch) || "\r\n\t".contains(ch) {
+            webPlainKeyAt = -.infinity
             return webTerminal
         }
         let wordStart = ch.isLetter && engine.isEmpty

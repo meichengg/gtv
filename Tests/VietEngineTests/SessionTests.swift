@@ -4175,6 +4175,51 @@ final class SessionTests: XCTestCase {
         }
     }
 
+    /// Ứng dụng có xterm.js nguyên bản (VS Code): đang gõ ở một ô thường (ô tìm, bảng lệnh), ⏎ đóng nó, focus về terminal —
+    /// gõ tiếp ngay (chưa tới 0,7 s). Phiên gõ từng coi "vẫn đang gõ liền tay ở ô thường" qua cả phím ⏎ và không hỏi lại: từ
+    /// đầu ở terminal đi đường ô thường. ⏎ / ⇥ / ⎋ / mũi tên giờ buộc từ kế tiếp hỏi lại.
+    func testPlainLatchDoesNotSurviveEnter() {
+        final class Switching: TextClient {
+            var terminal = false
+            var asks = 0
+            var given: [String] = []
+            func selectedRange() -> (location: Int, length: Int)? { (0, 0) }
+            func text(location: Int, length: Int) -> String? { length == 0 ? "" : nil }
+            func replaceText(location: Int, length: Int, with s: String) { given.append("thay:" + s) }
+            func setMarkedText(_ text: String) {}
+            func replaceViaMarkedText(location: Int, length: Int, with s: String) { given.append("thay:" + s) }
+            func insertText(_ s: String) { given.append(s) }
+            var now = 50.0
+            func currentTime() -> Double { now }
+            func webTerminal(typedBefore: Bool, atWordStart: Bool) -> Bool? {
+                asks += 1
+                return terminal
+            }
+        }
+        for closing in ["\r", "\u{1b}", "\t"] {
+            let c = Switching()
+            let s = Session()
+            var o = EngineOptions()
+            o.method = .vni
+            func type(_ keys: String) {
+                for k in keys {
+                    c.now += 0.08
+                    _ = s.handle(.char(k), c, options: o, forceMarked: false, web: true, webTerminalStyle: .inlineKeyed)
+                }
+            }
+            type("tim ")
+            XCTAssertEqual(c.asks, 1)
+            type("ab")
+            c.terminal = true                                    // phím kế tiếp đóng hộp nhập: focus về terminal
+            type(closing)
+            let before = c.asks
+            type("d9")
+            XCTAssertEqual(c.asks, before + 1, "sau \(closing.debugDescription) phải hỏi lại ô là gì")
+            XCTAssertTrue(s.webTerminal, "sau \(closing.debugDescription)")
+            XCTAssertFalse(c.given.contains { $0.hasPrefix("thay:") }, "không thay chữ kiểu ô web ở terminal: \(c.given)")
+        }
+    }
+
     /// Ứng dụng treo rồi chạy lại (IME Lab, bài vni-stall): phím dồn ra liền nhau, bộ đệm cho thấy hai ký tự ("i" trang báo
     /// lần cuối + "e" đoán) — không phải ô giữ chữ. 1638cb0 coi đó là ô thường, cả từ ra nguyên văn "Vie65t".
     func testXtermOrcaKeysPiledUpAfterStall() {
