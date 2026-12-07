@@ -210,8 +210,14 @@ public final class Session {
     /// Gạch chân: ô chỉ giữ một lần chèn chữ cho mỗi phím (GTK) hoặc nuốt phím ngay sau lần chốt (winit) — chốt từ cùng chữ của
     /// phím kết thúc từ trong một lần `insertText` (xem `handle(combinedCommit:)`).
     private var combinedCommit = false
-    /// Gạch chân: ô báo đúng `hasMarkedText` ngay từ đầu (GTK, winit) — không cần chờ thấy nó báo một lần (`markedReported`).
+    /// Gạch chân: ô báo đúng `hasMarkedText` ngay từ đầu (GTK) — không cần chờ thấy nó báo một lần (`markedReported`).
     private var trustMarked = false
+    /// Gạch chân: sau mỗi lần chốt phải gỡ marked text, không thì ô nuốt phím kế tiếp (winit: trạng thái "vừa chốt" chỉ được
+    /// dọn trong chính lần xử lý phím) — cả lần chốt ngoài lúc xử lý phím (`commit`: ngừng gõ, nhấn ⌘ / ⌃ / ⌥, đổi chế độ…).
+    private var clearAfterCommit = false
+    /// Gạch chân: chữ của phím gõ lúc không có từ nào đang soạn (dấu cách, dấu câu, số) cũng đưa vào ô bằng một lần chốt của bộ
+    /// gõ, không để phím đi thẳng (xem `handle(plainViaCommit:)`).
+    private var plainViaCommit = false
     /// Phím gần nhất được xử lý theo đường của ô web Chromium (`handleWeb`).
     private var inWeb = false
     /// Ô web đang gõ là terminal xterm.js (`TextClient.isWebTerminal`): gõ kiểu terminal, không đọc màn hình. Quyết định ở đầu
@@ -505,13 +511,17 @@ public final class Session {
     /// `combinedCommit` (GTK, winit): phím kết thúc từ đang gạch chân mà ra chữ (`keyText`: dấu cách, dấu câu, ⌥+chữ…) thì chốt
     /// từ cùng chữ đó trong một lần `insertText` và bộ gõ giữ phím; phím không ra chữ (⏎, ⇥, mũi tên…) thì chốt từ rồi cho phím
     /// đi, kèm gỡ marked text nếu `clearAfterCommit` (winit nuốt phím ngay sau lần chốt khi còn trạng thái "vừa chốt").
-    /// `trustMarked`: ô báo đúng `hasMarkedText` ngay từ đầu (GTK, winit).
+    /// `trustMarked`: ô báo đúng `hasMarkedText` ngay từ đầu (GTK).
+    /// `plainViaCommit` (winit): ô xử lý mọi sự kiện của bộ gõ trong một khung hình TRƯỚC chữ của phím đi thẳng (egui 0.29) — gõ
+    /// dồn "Nam, đại" vào một khung hình thì dấu cách đi thẳng bị xếp sau phần đang soạn của từ kế tiếp, đè mất nó, và lần
+    /// chốt từ đó bị ô bỏ (RustCord, IME Lab 47788049133: "Việt Nam, đại học" ra "Việt Nam, học"). Chữ của phím không thuộc từ
+    /// nào cũng đi bằng một lần chốt của bộ gõ: mọi chữ vào ô theo đúng thứ tự gõ.
     public func handle(_ key: Key, _ client: TextClient, options: EngineOptions, forceMarked: Bool,
                        qtApp: Bool = false, terminal: TerminalStyle? = nil, repeatDelay: Double? = nil,
                        earlyCommit: Bool = false, gap: KeyGap = .none, legacy: String? = nil,
                        combinedCommit: Bool = false, clearAfterCommit: Bool = false,
-                       trustMarked: Bool = false, keyText: String? = nil, web: Bool = false,
-                       webTerminalStyle: TerminalStyle? = nil) -> Bool {
+                       trustMarked: Bool = false, plainViaCommit: Bool = false, keyText: String? = nil,
+                       web: Bool = false, webTerminalStyle: TerminalStyle? = nil) -> Bool {
         if blindLatched, terminal == nil, !web, engine.isEmpty, !marked, case .char = key {
             let sel = client.selectedRange()
             if sel?.location != blindSel?.location || sel?.length != blindSel?.length {
@@ -557,6 +567,8 @@ public final class Session {
         self.qtApp = qtApp
         self.combinedCommit = combinedCommit
         self.trustMarked = trustMarked
+        self.clearAfterCommit = clearAfterCommit
+        self.plainViaCommit = plainViaCommit
         self.earlyCommit = earlyCommit
         inTerminal = terminal != nil
         if let terminal {
@@ -756,6 +768,12 @@ public final class Session {
                     // (Ô mù — `blindLatched` — cũng vậy: giữ cờ thì đầu từ sau không còn xét gỡ cờ ô mù.)
                     if !callerForcesMarked { marked = false }
                     spaceMark = endedWord && !marked && ch == " "      // dấu cách kết thúc một từ vừa đi nguyên văn
+                    if plainViaCommit, marked, Self.producesText(ch) {
+                        let text = keyText ?? String(ch)
+                        client.setMarkedText(text)
+                        client.insertText(text)
+                        return true
+                    }
                     return false
                 }
                 if combinedCommit, marked {
@@ -981,6 +999,7 @@ public final class Session {
         }
         if marked, !engine.isEmpty, let client, !markedTextLost(client) {
             insertMarkedTail(engine.finishWord().text, client)
+            if clearAfterCommit { client.setMarkedText("") }
         }
         reset()
     }
