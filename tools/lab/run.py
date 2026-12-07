@@ -646,6 +646,150 @@ def orca_new_terminal():
     return rows
 
 
+RUSTCORD = "/Applications/RustCord.app"
+RUSTCORD_ID = "dev.RustCord.RustCord"
+# RustCord (winit 0.30 + egui 0.29, cửa sổ tự vẽ): người dùng báo 2026-12-07 — gõ "đẳng cấp" ở ô soạn tin ra "938 c" (chữ cái
+# mất, phím dấu ra số). (tên, kiểu gõ, phím, mong đợi, ms giữa 2 phím)
+RUSTCORD_TESTS = [
+    ("vni-user", "vni", "d9a38ng ca61p", "đẳng cấp", 60),
+    ("vni-words", "vni", "Vie65t Nam, d9a5i ho5c d9a38ng ", "Việt Nam, đại học đẳng ", 45),
+    ("vni-fast", "vni", "Vie65t Nam, d9a5i ho5c d9a38ng ", "Việt Nam, đại học đẳng ", 12),
+    ("vni-fast3", "vni", "d9a38ng ca61p tuye65t d9o61i ", "đẳng cấp tuyệt đối ", 3),
+    ("telex-words", "telex", "Vieetj Nam, ddaij hocj ", "Việt Nam, đại học ", 45),
+    ("telex-user", "telex", "ddawngr caaps tuyeetj ddoois", "đẳng cấp tuyệt đối", 45),
+    ("vni-plain", "vni", "xin chao the gioi", "xin chao the gioi", 45),
+    ("vni-punct", "vni", "d9a38ng, vie65t.", "đẳng, việt.", 45),
+    ("vni-backspace", "vni", "tie61ng{BS}{BS}{BS}e65t ", "tiệt ", 45),
+    ("vni-abbrev", "vni", "HD9 d9c ND9-CP Ba81c Ka5n i18n ", "HĐ đc NĐ-CP Bắc Kạn i18n ", 45),
+    ("telex-abbrev", "telex", "HDD ddc keeper Kanj ", "HĐ đc keeper Kạn ", 45),
+    # Xoá hết từ đang soạn bằng ⌫ rồi gõ lại (chữ cuối của từ cũ không được nằm lại).
+    ("vni-bs-retype", "vni", "xin ca{BS}{BS}vie65t ", "xin việt ", 45),
+    ("vni-bs-space", "vni", "xin ca{BS}{BS} vie65t ", "xin  việt ", 45),
+    # Phím tắt ngay sau từ đang soạn (⌘ / ⌥ nhấn trước phím 120 ms, như tay người): từ được chốt lúc phím bổ trợ được nhấn.
+    ("vni-shortcut", "vni", "{MODLEAD:120}vie65t{CMDA}{BS}xyz ", "xyz ", 45),
+    ("vni-optbs", "vni", "{MODLEAD:120}tie61ng vie65t{OPTBS}d9a38ng ca61p ", "tiếng đẳng cấp ", 45),
+    ("vni-cmdbs", "vni", "{MODLEAD:120}tuye65t vo72i{CMDBS}d9a38ng ca61p ", "đẳng cấp ", 45),
+    # Mũi tên / ⌫ sau khi ngừng gõ hơn 1 s (từ đã được chốt), và mũi tên khi không có từ nào đang soạn.
+    ("vni-arrow", "vni", "vie65t{WAIT1300}{LEFT}x ", "việx t", 45),
+    ("vni-arrow-plain", "vni", "ab {WAIT300}{LEFT}x ", "abx  ", 45),
+    ("vni-bs-idle", "vni", "xin vie65t{WAIT1300}{BS}{BS}a ", "xin via ", 45),
+    # ⏎ gửi tin: từ đang soạn phải nằm trong tin đã gửi (xem ảnh chụp), ô soạn chỉ còn phần gõ sau đó. (Chờ 300 ms sau ⏎:
+    # RustCord gửi cả những gì tới cùng khung hình với ⏎ — kể cả khi gõ không qua bộ gõ.)
+    ("vni-enter-send", "vni", "d9a38ng ca61p{RET}{WAIT300}tuye65t d9o61i", "tuyệt đối", 45),
+    # Click vào đầu ô soạn (x=449, y=668 trên màn hình 1024×768 của máy lab) sau khi ngừng gõ hơn 1 s, rồi gõ tiếp ở đó.
+    ("click-idle", "vni", "xin chao{WAIT1300}{CLICK:449,668}{WAIT400}d9i ", "đi xin chao", 45),
+]
+# Chỉ ghi lại, không chấm (mong đợi ở cột ghi chú): phím không ra chữ bấm NGAY sau từ đang soạn — winit / egui 0.29 bỏ phím đó
+# một lần (từ vẫn được chốt đúng); click ngay lúc đang soạn rồi gõ tiếp.
+RUSTCORD_RECORD = {
+    "vni-arrow-now": ("vni", "vie65t{LEFT}x ", "việx t", 45),
+    "vni-bs-all-now": ("vni", "xin ab{BS}{BS}{LEFT}{RIGHT}cd ", "xin cd ", 45),
+    "click-now": ("vni", "xin chao{CLICK:449,668}{WAIT400}d9i ", "đi xin chao", 45),
+}
+
+
+def rustcord_read(bid):
+    """Chữ đang có trong ô đang giữ focus của RustCord: ⌘A ⌘C rồi đọc bảng nhớ tạm."""
+    utf8 = {**os.environ, "LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8"}
+    subprocess.run(["pbcopy"], input=b"", check=False)
+    drv(bid, "{CMDA}{WAIT300}{CMDC}", 30)
+    time.sleep(0.7)
+    got = subprocess.run(["pbpaste"], capture_output=True, env=utf8, check=False).stdout.decode("utf-8", "replace")
+    subprocess.run(["pbcopy"], input=PASTE, text=True, check=False)
+    return got
+
+
+def run_rustcord(only=None, tag=None):
+    """RustCord chạy --demo (Discord giả lập, không cần tài khoản): mở thẳng kênh #general, ô soạn tin tự nhận focus. Gõ từng
+    bài rồi đọc lại ô bằng ⌘A ⌘C. Thêm một bài ở ô tìm của bảng chuyển nhanh (⌘K — ô một dòng). Không đổi chế độ Anh/Việt
+    trong các bài này (việc đổi chế độ trên ảnh máy lab hiện tại vốn không ổn định, xem các bài `modes`)."""
+    if not pathlib.Path(RUSTCORD).exists():
+        raise RuntimeError("RustCord chưa cài")
+    bid = RUSTCORD_ID
+    label = "rustcord" + (f"-{tag}" if tag else "")
+    sh(["pkill", "-x", "rustcord"])
+    time.sleep(1)
+    dismiss_dialogs()
+    if not current_source().endswith(".vi"):       # (lượt trước để lại chế độ tiếng Anh: chọn lại trước khi mở ứng dụng)
+        sh([str(L / "is"), "select", "com.gtv.inputmethod.GTV.vi"])
+        time.sleep(1)
+    sh(["open", "-na", RUSTCORD, "--args", "--demo"])
+    for _ in range(300):
+        if front() == bid:
+            break
+        time.sleep(0.1)
+    else:
+        raise RuntimeError(f"RustCord không lên phía trước (front={front()})")
+    time.sleep(10)
+    shot(f"{label}-opened")
+    dismiss_dialogs()
+    rows = []
+    try:
+        configure("vni", "auto")
+        if not current_source().endswith(".vi"):
+            raise RuntimeError(f"RustCord: bộ gõ không ở chế độ tiếng Việt lúc mở ({current_source()})")
+        tests = RUSTCORD_TESTS + [(n, *t) for n, t in RUSTCORD_RECORD.items()]
+        for name, method, keys, expect, ms in tests:
+            if only and name not in only:
+                continue
+            r = {"terminal": label, "style": "-", "test": name, "expect": expect}
+            try:
+                dismiss_dialogs()
+                configure(method, "auto")
+                drv(bid, "{CMDA}{WAIT200}{BS}", 30)
+                time.sleep(0.5)
+                mark = log_mark()
+                drv(bid, keys, ms)
+                time.sleep(1.2)
+                r["shot"] = shot(f"{label}-{name}")
+                typed = log_since(mark)
+                got = rustcord_read(bid)
+                lines = [l for l in typed.splitlines() if " phím " in l and "đo marked" not in l]
+                if name in RUSTCORD_RECORD:
+                    r.update({"control": True, "expect": None, "expect_final": expect})
+                r.update({"final": got, "pass": got == expect, "ime_keys": len(lines),
+                          "ime_handled": sum("bộ gõ xử lý" in l for l in lines),
+                          "route": sorted({m.group(1) for l in lines for m in [re.search(r"\[([^\]]*)\]", l)] if m}),
+                          # Bộ gõ bỏ từ đang soạn vì tưởng ô đã mất marked text (lỗi của 1.12 – 1.14.4 ở ô winit).
+                          "marked_lost": typed.count("marked text đã mất"),
+                          "idle_commits": typed.count("không gõ"), "modifier_commits": typed.count("phím bổ trợ được nhấn"),
+                          "clicks_seen": typed.count("click: ")})
+                if name in RUSTCORD_RECORD:
+                    r.pop("pass", None)
+                (OUT / "logs" / f"{label}-{name}.log").write_text(typed)
+            except Exception as e:  # noqa: BLE001
+                r["error"] = str(e)
+                shot(f"{label}-{name}-error")
+            rows.append(r)
+            print(f"{label}/{name}", json.dumps(r, ensure_ascii=False), flush=True)
+        # Ô tìm của bảng chuyển nhanh (TextEdit một dòng của egui).
+        if not only or "switcher" in only:
+            r = {"terminal": label, "style": "-", "test": "switcher", "expect": "đẳng cấp"}
+            try:
+                configure("vni", "auto")
+                drv(bid, "{CMDA}{WAIT200}{BS}{WAIT200}{CMDK}", 30)
+                time.sleep(1.5)
+                mark = log_mark()
+                drv(bid, "d9a38ng ca61p", 60)
+                time.sleep(1.0)
+                r["shot"] = shot(f"{label}-switcher-typed")
+                typed = log_since(mark)
+                got = rustcord_read(bid)
+                r.update({"final": got, "pass": got == "đẳng cấp"})
+                (OUT / "logs" / f"{label}-switcher.log").write_text(typed)
+                drv(bid, "{ESC}", 30)
+                time.sleep(0.8)
+            except Exception as e:  # noqa: BLE001
+                r["error"] = str(e)
+                shot(f"{label}-switcher-error")
+            rows.append(r)
+            print(f"{label}/switcher", json.dumps(r, ensure_ascii=False), flush=True)
+    finally:
+        sh(["pkill", "-x", "rustcord"])
+        time.sleep(1)
+    return rows
+
+
 def ime_seen(mark, bid):
     """Số phím GTV thấy (và tự xử lý) ở ứng dụng `bid` kể từ `mark`: bài nào GTV không thấy phím nào là lỗi hạ
     tầng (phím đi vòng bộ gõ, sai chế độ…), không phải PASS/FAIL của GTV."""
@@ -1503,7 +1647,9 @@ def main():
                      ("labXtermForwards", os.environ.get("XTERM_FORWARDS") == "1"),
                      # XTERM_KEEP_PROOF=1: phím tắt ⌘ / click không bỏ bằng chứng "ô không giữ chữ" — đo riêng lớp "hỏi trang
                      # trước lần sửa đầu của từ" khi bằng chứng cũ của terminal còn nguyên lúc focus đã sang ô thường.
-                     ("labKeepProof", os.environ.get("XTERM_KEEP_PROOF") == "1")):
+                     ("labKeepProof", os.environ.get("XTERM_KEEP_PROOF") == "1"),
+                     # MARKED_PROBE=1: lượt đo — ô soạn bằng marked text còn báo marked text không, ở từng mốc sau mỗi phím.
+                     ("labMarkedProbe", os.environ.get("MARKED_PROBE") == "1")):
         sh(["defaults", "write", "com.gtv.inputmethod.GTV", flag, "-bool", "true"] if on
            else ["defaults", "delete", "com.gtv.inputmethod.GTV", flag])
     (L / "fd" / "suoddms-quickstart-6.0.23.tar").mkdir(parents=True, exist_ok=True)
@@ -1574,7 +1720,7 @@ def main():
         suffix = set_counter_mode(counter_mode)
         for app in os.environ.get("APPS", "field blind swing swingattach chrome").split():
             try:
-                part = run_vscode() if app == "vscode" else run_app_suite(app)
+                part = run_vscode() if app == "vscode" else run_rustcord() if app == "rustcord" else run_app_suite(app)
             except Exception as e:  # noqa: BLE001
                 part = [{"terminal": app, "test": "-", "error": str(e)}]
                 shot(f"{app}{suffix}-fatal")
