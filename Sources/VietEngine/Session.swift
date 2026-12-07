@@ -210,8 +210,11 @@ public final class Session {
     /// Gạch chân: ô chỉ giữ một lần chèn chữ cho mỗi phím (GTK) hoặc nuốt phím ngay sau lần chốt (winit) — chốt từ cùng chữ của
     /// phím kết thúc từ trong một lần `insertText` (xem `handle(combinedCommit:)`).
     private var combinedCommit = false
-    /// Gạch chân: ô báo đúng `hasMarkedText` ngay từ đầu (GTK, winit) — không cần chờ thấy nó báo một lần (`markedReported`).
+    /// Gạch chân: ô báo đúng `hasMarkedText` ngay từ đầu (GTK) — không cần chờ thấy nó báo một lần (`markedReported`).
     private var trustMarked = false
+    /// Gạch chân: sau mỗi lần chốt phải gỡ marked text, không thì ô nuốt phím kế tiếp (winit: trạng thái "vừa chốt" chỉ được
+    /// dọn trong chính lần xử lý phím) — cả lần chốt ngoài lúc xử lý phím (`commit`: ngừng gõ, nhấn ⌘ / ⌃ / ⌥, đổi chế độ…).
+    private var clearAfterCommit = false
     /// Phím gần nhất được xử lý theo đường của ô web Chromium (`handleWeb`).
     private var inWeb = false
     /// Ô web đang gõ là terminal xterm.js (`TextClient.isWebTerminal`): gõ kiểu terminal, không đọc màn hình. Quyết định ở đầu
@@ -505,7 +508,7 @@ public final class Session {
     /// `combinedCommit` (GTK, winit): phím kết thúc từ đang gạch chân mà ra chữ (`keyText`: dấu cách, dấu câu, ⌥+chữ…) thì chốt
     /// từ cùng chữ đó trong một lần `insertText` và bộ gõ giữ phím; phím không ra chữ (⏎, ⇥, mũi tên…) thì chốt từ rồi cho phím
     /// đi, kèm gỡ marked text nếu `clearAfterCommit` (winit nuốt phím ngay sau lần chốt khi còn trạng thái "vừa chốt").
-    /// `trustMarked`: ô báo đúng `hasMarkedText` ngay từ đầu (GTK, winit).
+    /// `trustMarked`: ô báo đúng `hasMarkedText` ngay từ đầu (GTK).
     public func handle(_ key: Key, _ client: TextClient, options: EngineOptions, forceMarked: Bool,
                        qtApp: Bool = false, terminal: TerminalStyle? = nil, repeatDelay: Double? = nil,
                        earlyCommit: Bool = false, gap: KeyGap = .none, legacy: String? = nil,
@@ -557,6 +560,7 @@ public final class Session {
         self.qtApp = qtApp
         self.combinedCommit = combinedCommit
         self.trustMarked = trustMarked
+        self.clearAfterCommit = clearAfterCommit
         self.earlyCommit = earlyCommit
         inTerminal = terminal != nil
         if let terminal {
@@ -981,6 +985,7 @@ public final class Session {
         }
         if marked, !engine.isEmpty, let client, !markedTextLost(client) {
             insertMarkedTail(engine.finishWord().text, client)
+            if clearAfterCommit { client.setMarkedText("") }
         }
         reset()
     }

@@ -308,8 +308,11 @@ final class GTVInputController: IMKInputController {
     private var javaFocus: Int?
     /// Đã xét lại loại ô theo bộ công cụ của ứng dụng chưa (SwiftTerm bản mới, xem `refineKind`) — một lần cho mỗi lần gắn.
     private var kindRefined = false
-    /// Ô Java: chốt từ đang gạch chân sau một lúc không gõ (xem `scheduleJavaCommit`).
-    private var javaCommit: DispatchWorkItem?
+    /// Ô Java, ô winit: chốt từ đang gạch chân sau một lúc không gõ (xem `scheduleIdleCommit`).
+    private var idleCommit: DispatchWorkItem?
+    /// Phím gần nhất đi đường soạn từ của ứng dụng winit (egui, iced… — không phải terminal): view coi mọi phím tới lúc đang có
+    /// marked text là của bộ gõ. Xem `scheduleIdleCommit` và chỗ xử lý flagsChanged.
+    private var winitRoute = false
     /// Phím trước đi đường ô web Chromium: mọi phím đặc biệt đều qua bộ gõ (sổ phím không coi phím chưa tới là phím đi vòng).
     private var webRoute = false
 
@@ -331,8 +334,9 @@ final class GTVInputController: IMKInputController {
         directJava = false
         helperRoute = false
         directRoute = false
+        winitRoute = false
         javaFocus = nil
-        javaCommit?.cancel()
+        idleCommit?.cancel()
         guard let client = sender as? Client else { return }
         bundleID = client.bundleIdentifier() ?? ""
         KeyWatch.shared.rebase()
@@ -439,7 +443,7 @@ final class GTVInputController: IMKInputController {
         if let last = javaFocus, last != state.serial {
             // Con trỏ sang ô khác trong cùng cửa sổ Java (bộ gõ không được gắn lại): từ đang gõ thuộc về ô cũ.
             DebugLog.event("Java: ô giữ focus đổi (\(last) → \(state.serial)) — bắt đầu từ mới")
-            javaCommit?.cancel()
+            idleCommit?.cancel()
             session.reset()
             session.fieldChanged()
         }
@@ -457,7 +461,7 @@ final class GTVInputController: IMKInputController {
 
     override func deactivateServer(_ sender: Any!) {
         DebugLog.event("deactivateServer \(bundleID)")
-        javaCommit?.cancel()
+        idleCommit?.cancel()
         commit(sender)
         LiveInput.shared.endTerminal()      // rời ô: không cần đọc trạng thái phím cho nó nữa (pin)
     }
@@ -515,6 +519,13 @@ final class GTVInputController: IMKInputController {
         case .flagsChanged:
             KeyWatch.shared.noteModifiers(flags)
             LiveInput.shared.eventReceived(at: event.timestamp)
+            // Ô winit đang soạn dở một từ: phím tắt tới lúc đó bị view nuốt (phím có ⌘ thì AppKit không gọi doCommandBySelector,
+            // winit không chuyển phím cho ứng dụng — IME Lab 47781268540: "việt" ⌘A ⌫ còn nguyên "việ"). Chốt từ ngay khi ⌘ / ⌃ /
+            // ⌥ được nhấn, trước khi phím tắt tới.
+            if winitRoute, session.composing, !flags.isDisjoint(with: [.command, .control, .option]) {
+                DebugLog.event("winit: chốt từ đang soạn khi phím bổ trợ được nhấn (\(bundleID))")
+                commit(client)
+            }
             // Phím tắt chuyển Anh/Việt: nhấn rồi nhả tổ hợp phím bổ trợ, không kèm phím nào khác.
             if let hotkey = settings.hotkey.flags {
                 if flags == hotkey {
@@ -544,6 +555,7 @@ final class GTVInputController: IMKInputController {
         case .keyDown:
             hotkeyArmedAt = nil
         default:                             // click chuột: con trỏ có thể đã đổi chỗ
+            DebugLog.write("click: chốt từ đang gõ (\(bundleID))")
             commit(client)
             session.fieldChanged()
             KeyWatch.shared.rebase()
@@ -555,20 +567,22 @@ final class GTVInputController: IMKInputController {
 
     /// Ô Java: chốt từ đang gạch chân khi người dùng ngừng gõ một lúc. AWT nuốt phím không ra chữ (←, ⌘A, ⌘S, Esc…) nếu bộ gõ
     /// chốt từ ngay trong keyDown của chính phím đó (IME Lab: "việt←x" ra "việtx"); chốt sớm thì phím đó tới Java như thường.
-    /// Đổi lại, dấu gõ sau khi đã dừng hơn `javaIdleCommit` giây không còn thêm được vào từ trước.
-    private static let javaIdleCommit = 1.0
+    /// Đổi lại, dấu gõ sau khi đã dừng hơn `idleCommitAfter` giây không còn thêm được vào từ trước.
+    /// Ô winit cũng vậy: egui 0.29 bỏ phím ← → ↑ ↓ ⌫ tới cùng khung hình với lần chốt (RustCord, IME Lab 47781268540: "việt←x"
+    /// ra "việtx"); từ đã chốt thì các phím đó tới ứng dụng như thường.
+    private static let idleCommitAfter = 1.0
 
-    private func scheduleJavaCommit(_ client: Client) {
-        javaCommit?.cancel()
-        javaCommit = nil
+    private func scheduleIdleCommit(_ client: Client) {
+        idleCommit?.cancel()
+        idleCommit = nil
         guard session.composing else { return }
         let item = DispatchWorkItem { [weak self, weak client] in
             guard let self, let client, self.session.composing else { return }
-            DebugLog.write("Java: chốt từ đang gạch chân sau \(Self.javaIdleCommit) s không gõ")
+            DebugLog.event("chốt từ đang gạch chân sau \(Self.idleCommitAfter) s không gõ (\(self.bundleID))")
             self.commit(client)
         }
-        javaCommit = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.javaIdleCommit, execute: item)
+        idleCommit = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.idleCommitAfter, execute: item)
     }
 
     private func handleKeyDown(_ event: NSEvent, _ client: Client, flags: NSEvent.ModifierFlags) -> Bool {
@@ -576,7 +590,7 @@ final class GTVInputController: IMKInputController {
 
         // Sổ phím: mọi keyDown bộ gõ nhận đều phải vào sổ, kể cả khi phím đi thẳng ngay dưới đây.
         let gap = KeyWatch.shared.observe(event, terminal: Settings.knownTerminals.contains(bundleID),
-                                          throughIME: webRoute)
+                                          throughIME: webRoute || winitRoute)
 
         // Chế độ tiếng Anh, hoặc ứng dụng loại trừ: phím đi thẳng.
         guard Modes.shared.vietnamese, !settings.excludedApps.contains(bundleID) else {
@@ -724,17 +738,46 @@ final class GTVInputController: IMKInputController {
             }
         }
         #endif
+        // Ô winit đang soạn dở một từ mà từ phím trước tới giờ có click / phím bộ gõ không thấy (click ở ứng dụng winit không
+        // tới bộ gõ — IME Lab 47785162034): con trỏ của ô có thể đã ở chỗ khác, đặt lại marked text là dựng lại cả từ ở chỗ
+        // mới ("xin chao", click về đầu ô, "đi" → "chaod9i xin chao"). Chốt từ trước khi xử lý phím này: ô còn giữ từ ở chỗ cũ
+        // thì nhận lần chốt (chữ không đổi), ô đã dời con trỏ thì tự bỏ nó.
+        let winitNow = forceMarked && toolkit.winit && terminal == nil && !Settings.knownTerminals.contains(bundleID)
+        if winitRoute, winitNow, session.composing, gap.drops {
+            DebugLog.event("winit: có click / phím bộ gõ không thấy, chốt từ đang soạn trước phím này (\(bundleID))")
+            session.commit(adapter)
+        }
+        #if DEBUG
+        // Lượt đo của IME Lab: ô còn báo marked text không — ở đầu phím, ngay sau khi xử lý phím, và vài mốc sau đó.
+        let markedProbe = forceMarked && UserDefaults.standard.bool(forKey: "labMarkedProbe")
+        if markedProbe { DebugLog.write("đo marked: đầu phím \(event.keyCode) marked=\(client.markedRange()) sel=\(client.selectedRange())") }
+        #endif
         let handled = session.handle(key, adapter, options: settings.options, forceMarked: forceMarked,
                                      qtApp: toolkit.qt, terminal: terminal, repeatDelay: repeatDelay,
                                      earlyCommit: earlyCommit, gap: gap, legacy: Self.legacyBytes(event, flags),
                                      combinedCommit: toolkit.combinedCommit,
                                      clearAfterCommit: toolkit.clearAfterCommit, trustMarked: toolkit.trustMarked,
                                      keyText: keyText, web: web, webTerminalStyle: adapter.xtermForwards ? .inlineKeyed : nil)
+        #if DEBUG
+        if markedProbe {
+            let code = event.keyCode
+            let start = ProcessInfo.processInfo.systemUptime
+            DebugLog.write("đo marked: sau phím \(code) (\(handled ? "bộ gõ xử lý" : "đi thẳng")) marked=\(client.markedRange())")
+            for delay in [0.002, 0.006, 0.012, 0.02, 0.035, 0.06] {
+                adapter.schedule(after: delay) { [weak client] in
+                    guard let client else { return }
+                    let ms = Int((ProcessInfo.processInfo.systemUptime - start) * 1000)
+                    DebugLog.write("đo marked: phím \(code) +\(ms) ms marked=\(client.markedRange())")
+                }
+            }
+        }
+        #endif
         if adapter.xtermForwards {
             noteForwardingKey(event, flags: flags, given: adapter.given, handled: handled,
                               sessionSettles: session.webTerminalIsUndecided)
         }
-        if javaView == true, !helperRoute { scheduleJavaCommit(client) }
+        winitRoute = winitNow
+        if (javaView == true && !helperRoute) || winitRoute { scheduleIdleCommit(client) }
         // Ô web Chromium: mọi phím đặc biệt (⌫, mũi tên, ⏎) đều qua bộ gõ.
         webRoute = web
         let route = web ? (session.webTerminal ? "terminal trong ô web" : "web") : terminal != nil ? "terminal" : forceMarked ? "soạn (marked)"
