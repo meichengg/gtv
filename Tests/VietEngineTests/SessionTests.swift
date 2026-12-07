@@ -645,6 +645,196 @@ private final class ToolkitField: TextClient {
     }
 }
 
+/// Ô `TextEdit` của egui 0.29.1 trên winit 0.30.13 (RustCord 0.4.45), theo mã nguồn hai bộ và số đo ở IME Lab (47781253010,
+/// 47781268540):
+/// - winit (platform_impl/macos/view.rs): `insertText` chỉ thành lần chốt khi view đang có marked text (không thì bị bỏ). Phím
+///   tới lúc view đang soạn / vừa chốt là của bộ gõ: chỉ tới ứng dụng khi AppKit gọi `doCommandBySelector:` (phím không ra
+///   chữ và không có ⌘) lúc view không còn ở trạng thái "vừa chốt". Phím bộ gõ không đụng tới thì tới ứng dụng như thường.
+/// - InputMethodKit trả lời `markedRange` của view này là {NSNotFound, độ dài}: `hasMarkedText` của bộ gõ luôn là false.
+/// - egui (widgets/text_edit/builder.rs, egui-winit): phần đang soạn nằm trong văn bản như một VÙNG CHỌN; chữ của phím thường,
+///   lần đặt marked text kế tiếp và lần chốt đều thay vùng chọn đó. Marked text rỗng không xoá phần đang soạn (egui-winit đổi
+///   `Preedit("", None)` thành "tắt IME"); lần chốt chỉ được nhận khi đầu vùng chọn còn ở chỗ bắt đầu soạn. Khung hình bắt
+///   đầu lúc IME đang bật thì các phím ⌫ ← → của khung hình đó bị bỏ, và sự kiện của bộ gõ được xử lý trước sự kiện khác.
+/// `trust`: bộ gõ tin câu trả lời `hasMarkedText` của ô này (cách của 1.12 – 1.14.4).
+private final class EguiField: TextClient {
+    enum Special { case backspace, left, right, enter, selectAll }
+    private enum Ime { case disabled, ground, preedit, committed }
+    private enum Event {
+        case preedit(String), imeOff, commit(String), text(String), key(Special)
+        var isIme: Bool {
+            switch self {
+            case .preedit, .imeOff, .commit: return true
+            default: return false
+            }
+        }
+    }
+
+    var units: [UInt16] = []
+    private var selStart = 0, selEnd = 0        // egui: secondary = selStart, primary (con trỏ) = selEnd
+    private var imeOn = false                   // TextEditState.ime_enabled
+    private var imeAnchor = 0                   // TextEditState.ime_cursor_range.secondary
+    private var marked = ""                     // winit: marked_text
+    private var ime = Ime.disabled              // winit: ime_state
+    private var queue: [Event] = []             // sự kiện chờ khung hình kế tiếp của egui
+    private var batching = false
+    let trust: Bool
+    /// Chữ của phím không thuộc từ nào đi thẳng (cách cũ) thay vì qua một lần chốt của bộ gõ.
+    let rawPlain: Bool
+    let session = Session()
+    var options = EngineOptions()
+
+    init(trust: Bool = false, rawPlain: Bool = false) {
+        self.trust = trust
+        self.rawPlain = rawPlain
+        options.method = .vni
+    }
+
+    var text: String { String(decoding: units, as: UTF16.self) }
+    var selection: String { String(decoding: units[selStart..<selEnd], as: UTF16.self) }
+
+    func selectedRange() -> (location: Int, length: Int)? { nil }          // winit: {NSNotFound, 0}
+    func text(location: Int, length: Int) -> String? { nil }
+    func replaceText(location: Int, length: Int, with t: String) { XCTFail("winit bỏ vùng thay") }
+    func replaceViaMarkedText(location: Int, length: Int, with t: String) { XCTFail("winit bỏ vùng thay") }
+    func hasMarkedText() -> Bool { false }                                  // {NSNotFound, độ dài}: bộ gõ đọc là "không có"
+
+    func setMarkedText(_ t: String) {
+        marked = t
+        ime = t.isEmpty ? .ground : .preedit
+        queue.append(t.isEmpty ? .imeOff : .preedit(t))
+    }
+
+    func insertText(_ t: String) {
+        guard !t.isEmpty else { return }                                    // `ClientAdapter.insertText`: chuỗi rỗng không gửi
+        let control = t.unicodeScalars.first.map { $0.value < 0x20 || $0.value == 0x7f } ?? false
+        guard !marked.isEmpty, ime != .disabled, !control else { return }   // "Commit only if we have marked text"
+        queue.append(.imeOff)
+        queue.append(.commit(t))
+        ime = .committed
+    }
+
+    private func replaceSelection(with t: String, select: Bool) {
+        let new = Array(t.utf16)
+        units.replaceSubrange(selStart..<selEnd, with: new)
+        selEnd = selStart + new.count
+        if !select { selStart = selEnd }
+    }
+
+    /// Một khung hình của egui: xử lý mọi sự kiện đang chờ.
+    private func frame() {
+        var events = queue
+        queue = []
+        if imeOn {
+            events.removeAll { if case let .key(k) = $0 { return k == .backspace || k == .left || k == .right }; return false }
+            events = events.filter(\.isIme) + events.filter { !$0.isIme }
+        }
+        for event in events {
+            switch event {
+            case let .preedit(t):
+                imeOn = true
+                imeAnchor = selStart
+                replaceSelection(with: t, select: true)
+            case .imeOff:
+                imeOn = false
+            case let .commit(t):
+                imeOn = false
+                if !t.isEmpty, selStart == imeAnchor { replaceSelection(with: t, select: false) } else { selStart = selEnd }
+            case let .text(t):
+                replaceSelection(with: t, select: false)
+            case let .key(k):
+                switch k {
+                case .backspace:
+                    if selStart != selEnd { replaceSelection(with: "", select: false) }
+                    else if selEnd > 0 { units.remove(at: selEnd - 1); selEnd -= 1; selStart = selEnd }
+                case .left:
+                    if selStart != selEnd { selEnd = selStart } else if selEnd > 0 { selEnd -= 1; selStart = selEnd }
+                case .right:
+                    if selStart != selEnd { selStart = selEnd } else if selEnd < units.count { selEnd += 1; selStart = selEnd }
+                case .enter:
+                    replaceSelection(with: "\n", select: false)
+                case .selectAll:
+                    selStart = 0; selEnd = units.count
+                }
+            }
+        }
+    }
+
+    /// Các phím trong `body` tới cùng một khung hình (gõ dồn, hay ứng dụng vẽ chậm).
+    func sameFrame(_ body: () -> Void) {
+        batching = true
+        body()
+        batching = false
+        frame()
+    }
+
+    /// Một phím (winit `keyDown:`): `chars` là chữ phím ra; `special`: phím không ra chữ; `command`: phím tắt có ⌘ (AppKit
+    /// không gọi `doCommandBySelector:`).
+    func press(_ key: Key, chars: String?, special: Special? = nil, command: Bool = false) {
+        let old = ime
+        var forward = false
+        let handled = session.handle(key, self, options: options, forceMarked: true, combinedCommit: true,
+                                     clearAfterCommit: true, trustMarked: trust, plainViaCommit: !rawPlain, keyText: chars)
+        if !handled {
+            if special == nil, let chars {
+                insertText(chars)                                   // AppKit: insertText: với chữ của phím
+            } else if !command, ime != .committed {                 // doCommandBySelector:
+                forward = true
+                if !marked.isEmpty, ime == .preedit { ime = .ground }
+            }
+        }
+        if ime == .committed { marked = "" }
+        let hadIme: Bool
+        switch ime {
+        case .committed: ime = .ground; hadIme = true
+        case .preedit: hadIme = true
+        default: hadIme = old != ime
+        }
+        if !hadIme || forward {
+            if let special { queue.append(.key(special)) } else if let chars { queue.append(.text(chars)) }
+        }
+        if !batching { frame() }
+    }
+
+    /// Bộ gõ chốt từ ngoài lúc xử lý phím (ngừng gõ một lúc, ⌘ / ⌃ / ⌥ vừa được nhấn — `InputController`).
+    func commitOutsideKey() {
+        session.commit(self)
+        if !batching { frame() }
+    }
+
+    /// Người dùng click vào vị trí `location` của ô: egui dời con trỏ tới đó (bỏ vùng chọn), chữ giữ nguyên. Click ở ứng dụng
+    /// winit không tới bộ gõ, và view vẫn còn nguyên marked text của nó.
+    func click(at location: Int) {
+        selStart = location
+        selEnd = location
+    }
+
+    /// Như `type`, nhưng trước phím đầu `InputController` thấy có click / phím bộ gõ không thấy (`KeyGap.drops`) và chốt từ
+    /// đang soạn trong chính lần xử lý phím đó.
+    func typeAfterUnseenClick(_ keys: String) {
+        guard let first = keys.first else { return }
+        batching = true
+        session.commit(self)
+        press(.char(first), chars: String(first))
+        batching = false
+        frame()
+        type(String(keys.dropFirst()))
+    }
+
+    /// Gõ: "⌫" xoá lùi, "←" "→" mũi tên, "\n" Enter, "⌘" là ⌘A; còn lại là phím chữ.
+    func type(_ keys: String) {
+        for k in keys {
+            switch k {
+            case "⌫": press(.backspace, chars: nil, special: .backspace)
+            case "←": press(.other, chars: nil, special: .left)
+            case "→": press(.other, chars: nil, special: .right)
+            case "\n": press(.char("\r"), chars: nil, special: .enter)
+            case "⌘": press(.other, chars: nil, special: .selectAll, command: true)
+            default: press(.char(k), chars: String(k))
+            }
+        }
+    }
+}
+
 /// Ô tự vẽ (GPUI, terminal nhúng…) của ứng dụng chưa kiểm chứng:
 /// - `blind`: như view terminal của Herdr / Zed — con trỏ luôn báo {độ dài marked text}, `insertText` bỏ qua vùng thay (ghi
 ///   thêm vào cuối), không đọc được chữ;
@@ -2681,6 +2871,133 @@ final class SessionTests: XCTestCase {
             g.type("vie65t\nd9a82ng ")
             XCTAssertEqual(g.text, "việt\nđằng ", winit ? "winit" : "GTK")
         }
+    }
+
+    /// RustCord (egui trên winit): người dùng báo 2026-12-07 — gõ "đẳng cấp" ra "938 c", chữ "c" còn bôi nền. Bộ gõ tin câu
+    /// trả lời "ô không còn marked text" (luôn như vậy ở view của winit) nên bỏ từ đang soạn ở phím thứ hai của mọi từ.
+    func testEguiOnWinitUserReport() {
+        let old = EguiField(trust: true, rawPlain: true)
+        old.type("d9a38ng c")
+        XCTAssertEqual(old.text, "938 c", "mô hình phải ra đúng thứ người dùng thấy với cách cũ")
+        XCTAssertEqual(old.selection, "c")
+
+        let f = EguiField()
+        f.type("d9a38ng c")
+        XCTAssertEqual(f.text, "đẳng c")
+        f.type("a61p")
+        XCTAssertEqual(f.text, "đẳng cấp")
+        XCTAssertEqual(f.selection, "cấp", "từ đang soạn là một vùng chọn của egui")
+        f.type("\n")
+        XCTAssertEqual(f.text, "đẳng cấp\n")
+    }
+
+    func testEguiOnWinitWords() {
+        for (keys, expect) in [("Vie65t Nam, d9a5i ho5c d9a38ng ", "Việt Nam, đại học đẳng "),
+                               ("d9a38ng, vie65t.", "đẳng, việt."),
+                               ("HD9 d9c ND9-CP Ba81c Ka5n i18n ", "HĐ đc NĐ-CP Bắc Kạn i18n "),
+                               ("tie61ng⌫⌫⌫e65t ", "tiệt "),
+                               ("ab ←x ", "abx  "),
+                               ("vie65t\nnam ", "việt\nnam ")] {
+            let f = EguiField()
+            f.type(keys)
+            XCTAssertEqual(f.text, expect, keys)
+        }
+        let t = EguiField()
+        t.options.method = .telex
+        t.type("ddawngr caaps tuyeetj ddoois ")
+        XCTAssertEqual(t.text, "đẳng cấp tuyệt đối ")
+        // Gõ dồn: mọi phím của một từ và dấu cách tới cùng một khung hình.
+        let burst = EguiField()
+        burst.sameFrame { burst.type("d9a38ng ca61p ") }
+        XCTAssertEqual(burst.text, "đẳng cấp ")
+    }
+
+    /// Gõ dồn vào một khung hình (ứng dụng khựng một nhịp): egui xử lý sự kiện của bộ gõ trước chữ của phím đi thẳng — dấu cách
+    /// đi thẳng sau "Nam," bị xếp sau phần đang soạn của từ kế tiếp và đè mất nó (IME Lab 47788049133). Chữ nào cũng đi bằng
+    /// lần chốt của bộ gõ thì vào ô đúng thứ tự gõ.
+    func testEguiOnWinitBurstKeepsOrder() {
+        let old = EguiField(rawPlain: true)
+        old.type("Vie65t Nam")
+        old.sameFrame { old.type(", d9a5i") }
+        old.type(" ho5c ")
+        XCTAssertEqual(old.text, "Việt Nam, học ", "mô hình phải ra đúng thứ lab thấy khi dấu cách đi thẳng")
+
+        let f = EguiField()
+        f.type("Vie65t Nam")
+        f.sameFrame { f.type(", d9a5i") }
+        f.type(" ho5c ")
+        XCTAssertEqual(f.text, "Việt Nam, đại học ")
+        let g = EguiField()
+        g.sameFrame { g.type("Vie65t Nam, d9a5i ho5c 123 d9a38ng. ") }
+        XCTAssertEqual(g.text, "Việt Nam, đại học 123 đẳng. ")
+        let h = EguiField()
+        h.type("a1, b2. 3 + 4 = 7! xin cha2o ")
+        XCTAssertEqual(h.text, "á, b2. 3 + 4 = 7! xin chào ")
+    }
+
+    /// ⌫ xoá hết từ đang soạn: egui giữ chữ cuối lại như một vùng chọn (marked text rỗng không xoá gì) — chữ gõ kế tiếp, dấu
+    /// cách hay ⌫ lần nữa đều thay / xoá đúng vùng đó.
+    func testEguiOnWinitBackspaceToEmpty() {
+        for (keys, expect) in [("xin ca⌫⌫vie65t ", "xin việt "), ("xin ca⌫⌫ vie65t ", "xin  việt "), ("xin ca⌫⌫⌫⌫", "xin")] {
+            let f = EguiField()
+            f.type(keys)
+            XCTAssertEqual(f.text, expect, keys)
+        }
+    }
+
+    /// Phím tắt có ⌘ tới lúc view còn đang soạn thì winit không chuyển cho ứng dụng. `InputController` chốt từ ngay khi ⌘ / ⌃ /
+    /// ⌥ được nhấn (flagsChanged), và lần chốt ngoài lúc xử lý phím phải gỡ marked text — không thì phím kế tiếp bị nuốt.
+    func testEguiOnWinitShortcutAfterComposingWord() {
+        let swallowed = EguiField()
+        swallowed.type("vie65t⌘⌫xyz ")
+        XCTAssertEqual(swallowed.text, "việxyz ", "không chốt trước: ⌘A bị nuốt (IME Lab 47781268540)")
+
+        let f = EguiField()
+        f.type("vie65t")
+        f.commitOutsideKey()            // ⌘ vừa được nhấn
+        XCTAssertEqual(f.text, "việt")
+        XCTAssertEqual(f.selection, "")
+        f.type("⌘⌫xyz ")
+        XCTAssertEqual(f.text, "xyz ")
+    }
+
+    /// Ngừng gõ một lúc: từ được chốt (`InputController.scheduleIdleCommit`), mũi tên / ⌫ sau đó tới ứng dụng như thường.
+    func testEguiOnWinitKeysAfterIdleCommit() {
+        let now = EguiField()
+        now.type("vie65t←x ")
+        XCTAssertEqual(now.text, "việtx ", "mũi tên ngay sau từ đang soạn: egui bỏ phím đó, từ vẫn được chốt đúng")
+
+        let f = EguiField()
+        f.type("vie65t")
+        f.commitOutsideKey()
+        f.type("←x ")
+        XCTAssertEqual(f.text, "việx t")
+        let g = EguiField()
+        g.type("xin vie65t")
+        g.commitOutsideKey()
+        g.type("⌫⌫a ")
+        XCTAssertEqual(g.text, "xin via ")
+    }
+
+    /// Click sang chỗ khác lúc đang soạn dở một từ rồi gõ tiếp: click không tới bộ gõ, sổ phím báo có click — bộ gõ chốt từ
+    /// cũ trước (egui bỏ lần chốt vì con trỏ đã dời), không dựng lại nó ở chỗ mới.
+    func testEguiOnWinitClickWhileComposing() {
+        let blind = EguiField()
+        blind.type("xin chao")
+        blind.click(at: 0)
+        blind.type("d9i ")
+        XCTAssertEqual(blind.text, "chaod9i xin chao", "không biết có click: dựng lại từ ở chỗ mới (IME Lab 47785162034)")
+
+        let f = EguiField()
+        f.type("xin chao")
+        f.click(at: 0)
+        f.typeAfterUnseenClick("d9i ")
+        XCTAssertEqual(f.text, "đi xin chao")
+        // Báo nhầm (không có click nào): từ cũ được chốt tại chỗ, không mất chữ nào.
+        let g = EguiField()
+        g.type("xin chao")
+        g.typeAfterUnseenClick("d9i ")
+        XCTAssertEqual(g.text, "xin chaođi ")
     }
 
     func testQt5StyleFieldNeverInsertsMidWord() {

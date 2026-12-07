@@ -9,7 +9,9 @@ import AppKit
 /// - GTK 3 / 4 (CherryTree, GIMP, Inkscape 1.x…, gdk/quartz): con trỏ giả, chỉ dùng độ dài vùng thay, mỗi phím chỉ giữ lần chèn
 ///   chữ cuối cùng — marked text, chữ chốt từ gửi cùng phím kết thúc từ (`combinedCommit`).
 /// - winit (egui/eframe, iced, Alacritty…): bỏ chữ chèn khi không có marked text, nuốt phím ngay sau lần chốt — marked text,
-///   `combinedCommit`, gỡ marked text sau khi chốt bằng phím không ra chữ.
+///   `combinedCommit`, gỡ marked text sau mỗi lần chốt. View báo vùng chọn là {NSNotFound, 0}, và InputMethodKit trả lời
+///   `markedRange` của nó là {NSNotFound, độ dài} khi đang có marked text (đo ở RustCord 0.4.45 — winit 0.30.13, egui 0.29.1 —
+///   IME Lab 47781253010): bộ gõ không đọc được "ô còn marked text không", nên không suy "ô đã tự chốt" từ câu trả lời đó.
 /// - SwiftTerm (Iruka, ứng dụng SSH / agent nhúng terminal): view terminal bỏ qua vùng thay, con trỏ là chỉ số ô màn hình —
 ///   marked text nếu không phải terminal đã kiểm chứng (bản mới khai báo thuộc tính như ô văn bản: xem `swiftTermView`).
 /// - Flutter: ô văn bản thay đúng vùng, con trỏ thật (FlutterTextInputPlugin là NSTextView) nhưng không khai báo thuộc tính
@@ -33,8 +35,13 @@ enum AppToolkit {
         var combinedCommit = false
         /// Sau khi chốt bằng phím không ra chữ (⏎, ⇥, mũi tên…), gỡ marked text để ô không nuốt phím đó (winit).
         var clearAfterCommit = false
-        /// Ô báo đúng `hasMarkedText` ngay từ đầu: không còn marked text là ô đã tự chốt / bỏ nó (GTK, winit).
+        /// Ô báo đúng `hasMarkedText` ngay từ đầu: không còn marked text là ô đã tự chốt / bỏ nó (GTK). Không cho winit: từ
+        /// 1.12 tới 1.14.4 cờ này bật cho winit theo mã nguồn của nó, nhưng câu trả lời bộ gõ nhận qua InputMethodKit luôn là
+        /// "không có" — phím thứ hai của mọi từ làm bộ gõ bỏ từ đang soạn (RustCord: "đẳng cấp" ra "938 c").
         var trustMarked = false
+        /// Chữ của phím không thuộc từ nào (dấu cách, dấu câu, số) cũng đưa vào ô bằng một lần chốt của bộ gõ (winit — xem
+        /// `Session.handle(plainViaCommit:)`).
+        var plainViaCommit = false
         var flutter = false
         /// Ứng dụng Flutter có terminal xterm.dart (ô terminal chốt rồi đặt lại về rỗng — gõ bằng marked text).
         var flutterTerminal = false
@@ -153,9 +160,12 @@ enum AppToolkit {
         if p.gtk || p.winit {
             p.markedOnly = true
             p.combinedCommit = true
-            p.trustMarked = true
         }
-        if p.winit { p.clearAfterCommit = true }
+        if p.gtk { p.trustMarked = true }
+        if p.winit {
+            p.clearAfterCommit = true
+            p.plainViaCommit = true
+        }
         // xterm.dart: mỗi lần insertText là một lần cập nhật gửi lên Dart, ô chỉ đặt lại về rỗng sau đó (bất đồng bộ) — chốt từ
         // rồi để AppKit chèn dấu cách là hai lần cập nhật cùng gốc rỗng: shell nhận cả từ hai lần ("việtviệt").
         if p.flutterTerminal { p.combinedCommit = true }
