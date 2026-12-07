@@ -724,12 +724,35 @@ final class GTVInputController: IMKInputController {
             }
         }
         #endif
+        var rebuildMarked = false
+        #if DEBUG
+        // IME Lab: ô winit làm mất marked text giữa hai phím — soạn tiếp từ đang gõ, đặt lại marked text trước lần chốt.
+        if toolkit.winit, UserDefaults.standard.bool(forKey: "labWinitRebuild") { rebuildMarked = true }
+        // Lượt đo của IME Lab: ô còn báo marked text không — ở đầu phím, ngay sau khi xử lý phím, và vài mốc sau đó.
+        let markedProbe = forceMarked && UserDefaults.standard.bool(forKey: "labMarkedProbe")
+        if markedProbe { DebugLog.write("đo marked: đầu phím \(event.keyCode) marked=\(client.markedRange()) sel=\(client.selectedRange())") }
+        #endif
         let handled = session.handle(key, adapter, options: settings.options, forceMarked: forceMarked,
                                      qtApp: toolkit.qt, terminal: terminal, repeatDelay: repeatDelay,
                                      earlyCommit: earlyCommit, gap: gap, legacy: Self.legacyBytes(event, flags),
                                      combinedCommit: toolkit.combinedCommit,
                                      clearAfterCommit: toolkit.clearAfterCommit, trustMarked: toolkit.trustMarked,
+                                     rebuildMarked: rebuildMarked,
                                      keyText: keyText, web: web, webTerminalStyle: adapter.xtermForwards ? .inlineKeyed : nil)
+        #if DEBUG
+        if markedProbe {
+            let code = event.keyCode
+            let start = ProcessInfo.processInfo.systemUptime
+            DebugLog.write("đo marked: sau phím \(code) (\(handled ? "bộ gõ xử lý" : "đi thẳng")) marked=\(client.markedRange())")
+            for delay in [0.002, 0.006, 0.012, 0.02, 0.035, 0.06] {
+                adapter.schedule(after: delay) { [weak client] in
+                    guard let client else { return }
+                    let ms = Int((ProcessInfo.processInfo.systemUptime - start) * 1000)
+                    DebugLog.write("đo marked: phím \(code) +\(ms) ms marked=\(client.markedRange())")
+                }
+            }
+        }
+        #endif
         if adapter.xtermForwards {
             noteForwardingKey(event, flags: flags, given: adapter.given, handled: handled,
                               sessionSettles: session.webTerminalIsUndecided)
