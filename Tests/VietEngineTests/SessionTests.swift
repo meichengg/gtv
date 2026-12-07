@@ -645,6 +645,144 @@ private final class ToolkitField: TextClient {
     }
 }
 
+/// Ô `TextEdit` của egui 0.29 trên winit 0.30 (RustCord 0.4.45), theo mã nguồn hai bộ:
+/// - winit (platform_impl/macos/view.rs): `insertText` chỉ thành lần chốt khi view đang có marked text (không thì bị bỏ);
+///   phím bộ gõ không giữ tới ứng dụng như phím thường, kèm chữ của phím — trừ khi phím đó vừa chốt hoặc view đang soạn.
+/// - egui (widgets/text_edit/builder.rs, egui-winit): phần đang soạn nằm trong văn bản như một VÙNG CHỌN; chữ của phím thường,
+///   lần đặt marked text kế tiếp và lần chốt đều thay vùng chọn đó. Marked text rỗng không xoá phần đang soạn (egui-winit đổi
+///   `Preedit("", None)` thành "tắt IME"); lần chốt chỉ được nhận khi đầu vùng chọn còn ở chỗ bắt đầu soạn.
+/// `dropsMarked`: sau mỗi phím view mất marked text trong khi vùng chọn của egui vẫn còn (đo ở RustCord, IME Lab).
+private final class EguiField: TextClient {
+    enum Special { case backspace, left, right, enter, selectAll }
+    private enum Ime { case disabled, ground, preedit, committed }
+    private enum Event { case preedit(String), imeOff, commit(String), text(String), key(Special) }
+
+    var units: [UInt16] = []
+    private var selStart = 0, selEnd = 0        // egui: secondary = selStart, primary (con trỏ) = selEnd
+    private var imeOn = false                   // TextEditState.ime_enabled
+    private var imeAnchor = 0                   // TextEditState.ime_cursor_range.secondary
+    private var marked = ""                     // winit: marked_text
+    private var ime = Ime.disabled              // winit: ime_state
+    var dropsMarked: Bool
+    var rebuild: Bool
+    let session = Session()
+    var options = EngineOptions()
+    /// Các lần ô hiện một vùng chọn (phần đang soạn) chứa `needle` — vd. chữ thô thoáng hiện.
+    var shown: [String] = []
+
+    init(dropsMarked: Bool, rebuild: Bool) {
+        self.dropsMarked = dropsMarked
+        self.rebuild = rebuild
+        options.method = .vni
+    }
+
+    var text: String { String(decoding: units, as: UTF16.self) }
+    var selection: String { String(decoding: units[selStart..<selEnd], as: UTF16.self) }
+
+    func selectedRange() -> (location: Int, length: Int)? { nil }          // winit: {NSNotFound, 0}
+    func text(location: Int, length: Int) -> String? { nil }
+    func replaceText(location: Int, length: Int, with t: String) { XCTFail("winit bỏ vùng thay") }
+    func replaceViaMarkedText(location: Int, length: Int, with t: String) { XCTFail("winit bỏ vùng thay") }
+    func hasMarkedText() -> Bool { !marked.isEmpty }
+
+    func setMarkedText(_ t: String) {
+        marked = t
+        ime = t.isEmpty ? .ground : .preedit
+        apply(t.isEmpty ? .imeOff : .preedit(t))
+    }
+
+    func insertText(_ t: String) {
+        guard !t.isEmpty else { if !marked.isEmpty { setMarkedText("") }; return }     // như `ClientAdapter.insertText`
+        let control = t.unicodeScalars.first.map { $0.value < 0x20 || $0.value == 0x7f } ?? false
+        guard !marked.isEmpty, ime != .disabled, !control else { return }             // "Commit only if we have marked text"
+        apply(.imeOff)
+        apply(.commit(t))
+        ime = .committed
+    }
+
+    private func replaceSelection(with t: String, select: Bool) {
+        let new = Array(t.utf16)
+        units.replaceSubrange(selStart..<selEnd, with: new)
+        selEnd = selStart + new.count
+        if !select { selStart = selEnd }
+    }
+
+    private func apply(_ event: Event) {
+        switch event {
+        case let .preedit(t):
+            if !imeOn { imeOn = true; imeAnchor = selStart }
+            imeAnchor = selStart
+            replaceSelection(with: t, select: true)
+            shown.append(t)
+        case .imeOff:
+            imeOn = false
+        case let .commit(t):
+            imeOn = false
+            if !t.isEmpty, selStart == imeAnchor { replaceSelection(with: t, select: false) } else { selStart = selEnd }
+        case let .text(t):
+            replaceSelection(with: t, select: false)
+        case let .key(k):
+            switch k {
+            case .backspace:
+                if selStart != selEnd { replaceSelection(with: "", select: false) }
+                else if selEnd > 0 { units.remove(at: selEnd - 1); selEnd -= 1; selStart = selEnd }
+            case .left:
+                if selStart != selEnd { selEnd = selStart } else if selEnd > 0 { selEnd -= 1; selStart = selEnd }
+            case .right:
+                if selStart != selEnd { selStart = selEnd } else if selEnd < units.count { selEnd += 1; selStart = selEnd }
+            case .enter:
+                replaceSelection(with: "\n", select: false)
+            case .selectAll:
+                selStart = 0; selEnd = units.count
+            }
+        }
+    }
+
+    /// Một phím (winit `keyDown:`): `chars` là chữ phím ra; `special`: phím không ra chữ (AppKit gọi `doCommandBySelector:`).
+    func press(_ key: Key, chars: String?, special: Special? = nil) {
+        if dropsMarked, !marked.isEmpty {
+            marked = ""
+            if ime != .disabled { ime = .disabled; apply(.imeOff) }
+        }
+        let old = ime
+        var forward = false
+        let handled = session.handle(key, self, options: options, forceMarked: true, combinedCommit: true,
+                                     clearAfterCommit: true, trustMarked: true, rebuildMarked: rebuild, keyText: chars)
+        if !handled {
+            if special == nil, let chars {
+                insertText(chars)                                   // AppKit: insertText: với chữ của phím
+            } else if ime != .committed {                           // doCommandBySelector:
+                forward = true
+                if !marked.isEmpty, ime == .preedit { ime = .ground }
+            }
+        }
+        if ime == .committed { marked = "" }
+        let hadIme: Bool
+        switch ime {
+        case .committed: ime = .ground; hadIme = true
+        case .preedit: hadIme = true
+        default: hadIme = old != ime
+        }
+        if !hadIme || forward {
+            if let special { apply(.key(special)) } else if let chars { apply(.text(chars)) }
+        }
+    }
+
+    /// Gõ: "⌫" xoá lùi, "←" "→" mũi tên, "\n" Enter, "⌘" chọn hết; còn lại là phím chữ.
+    func type(_ keys: String) {
+        for k in keys {
+            switch k {
+            case "⌫": press(.backspace, chars: nil, special: .backspace)
+            case "←": press(.other, chars: nil, special: .left)
+            case "→": press(.other, chars: nil, special: .right)
+            case "\n": press(.char("\r"), chars: nil, special: .enter)
+            case "⌘": press(.other, chars: nil, special: .selectAll)
+            default: press(.char(k), chars: String(k))
+            }
+        }
+    }
+}
+
 /// Ô tự vẽ (GPUI, terminal nhúng…) của ứng dụng chưa kiểm chứng:
 /// - `blind`: như view terminal của Herdr / Zed — con trỏ luôn báo {độ dài marked text}, `insertText` bỏ qua vùng thay (ghi
 ///   thêm vào cuối), không đọc được chữ;
@@ -2680,6 +2818,35 @@ final class SessionTests: XCTestCase {
             g.options.method = .vni
             g.type("vie65t\nd9a82ng ")
             XCTAssertEqual(g.text, "việt\nđằng ", winit ? "winit" : "GTK")
+        }
+    }
+
+    /// Mô hình ô egui trên winit: bản đang phát hành, ô KHÔNG làm mất marked text — để biết lỗi nằm ở đâu.
+    func testEguiFieldModelBaseline() {
+        let f = EguiField(dropsMarked: false, rebuild: false)
+        f.type("d9a38ng ca61p")
+        print("egui giữ marked text, cách cũ: \(f.text.debugDescription) vùng chọn \(f.selection.debugDescription)")
+        let g = EguiField(dropsMarked: true, rebuild: false)
+        g.type("d9a38ng ca61p")
+        print("egui mất marked text, cách cũ: \(g.text.debugDescription) vùng chọn \(g.selection.debugDescription)")
+        let h = EguiField(dropsMarked: true, rebuild: true)
+        h.type("d9a38ng ca61p")
+        print("egui mất marked text, soạn tiếp: \(h.text.debugDescription) vùng chọn \(h.selection.debugDescription)")
+        let k = EguiField(dropsMarked: false, rebuild: true)
+        k.type("d9a38ng ca61p")
+        print("egui giữ marked text, soạn tiếp: \(k.text.debugDescription) vùng chọn \(k.selection.debugDescription)")
+        for (keys, expect) in [("xin ab⌫⌫←→cd ", "xin cd "), ("tie61ng⌫⌫⌫e65t ", "tiệt "), ("vie65t←x ", "việx t"),
+                               ("vie65t⌘⌫xyz ", "xyz "), ("d9a⌫⌫⌫vie65t ", "việt "), ("ab ←x ", "abx  "),
+                               ("d9a38ng, vie65t.", "đẳng, việt."), ("HD9 d9c ND9-CP Ba81c Ka5n i18n ", "HĐ đc NĐ-CP Bắc Kạn i18n "),
+                               ("a⌫b ", "b "), ("a⌫ b ", " b "), ("a⌫←b", "b"), ("vie65t\nnam", "việt\nnam")] {
+            for drops in [false, true] {
+                for rebuild in [false, true] {
+                    let f = EguiField(dropsMarked: drops, rebuild: rebuild)
+                    f.type(keys)
+                    f.type("←→")       // phím không ra chữ: chốt phần đang soạn
+                    print("egui mô hình \(drops ? "mất" : "giữ") marked, \(rebuild ? "soạn tiếp" : "cách cũ"): \(keys.debugDescription) → \(f.text.debugDescription) \(f.text == expect ? "✓" : "✗ mong \(expect.debugDescription)")")
+                }
+            }
         }
     }
 
