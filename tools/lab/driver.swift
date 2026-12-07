@@ -52,6 +52,8 @@ let special: [String: (CGKeyCode, CGEventFlags, String?)] = [
     "CMDSHIFTM": (46, [.maskCommand, .maskShift], "M"),
     "CMDS": (1, .maskCommand, "s"),
     "CMDC": (8, .maskCommand, "c"),
+    // ⌘K: bảng chuyển nhanh của RustCord (mở một kênh mà không cần chuột).
+    "CMDK": (40, .maskCommand, "k"),
 ]
 
 // Biến môi trường để dò cách phím giả đi qua bộ gõ: DRIVER_SOURCE=hid|combined|private,

@@ -212,6 +212,9 @@ public final class Session {
     private var combinedCommit = false
     /// Gạch chân: ô báo đúng `hasMarkedText` ngay từ đầu (GTK, winit) — không cần chờ thấy nó báo một lần (`markedReported`).
     private var trustMarked = false
+    /// Gạch chân: ô có thể làm mất marked text của chính nó giữa hai phím trong khi phần đang soạn vẫn nằm trong văn bản của ứng
+    /// dụng (xem `handle(rebuildMarked:)`).
+    private var rebuildMarked = false
     /// Phím gần nhất được xử lý theo đường của ô web Chromium (`handleWeb`).
     private var inWeb = false
     /// Ô web đang gõ là terminal xterm.js (`TextClient.isWebTerminal`): gõ kiểu terminal, không đọc màn hình. Quyết định ở đầu
@@ -510,8 +513,8 @@ public final class Session {
                        qtApp: Bool = false, terminal: TerminalStyle? = nil, repeatDelay: Double? = nil,
                        earlyCommit: Bool = false, gap: KeyGap = .none, legacy: String? = nil,
                        combinedCommit: Bool = false, clearAfterCommit: Bool = false,
-                       trustMarked: Bool = false, keyText: String? = nil, web: Bool = false,
-                       webTerminalStyle: TerminalStyle? = nil) -> Bool {
+                       trustMarked: Bool = false, rebuildMarked: Bool = false, keyText: String? = nil,
+                       web: Bool = false, webTerminalStyle: TerminalStyle? = nil) -> Bool {
         if blindLatched, terminal == nil, !web, engine.isEmpty, !marked, case .char = key {
             let sel = client.selectedRange()
             if sel?.location != blindSel?.location || sel?.length != blindSel?.length {
@@ -557,6 +560,7 @@ public final class Session {
         self.qtApp = qtApp
         self.combinedCommit = combinedCommit
         self.trustMarked = trustMarked
+        self.rebuildMarked = rebuildMarked
         self.earlyCommit = earlyCommit
         inTerminal = terminal != nil
         if let terminal {
@@ -567,6 +571,9 @@ public final class Session {
         if marked, !preedit.isEmpty {
             if client.hasMarkedText() {
                 markedReported = true
+            } else if rebuildMarked {
+                // Phần đang soạn vẫn nằm trong văn bản của ứng dụng: lần đặt marked text kế tiếp thay đúng phần đó.
+                log?("marked text của ô đã mất, phần đang soạn còn trong văn bản: soạn tiếp \(engine.displayed.debugDescription)")
             } else if markedReported || trustMarked {
                 // Ứng dụng đã tự chốt / bỏ phần gạch chân mà bộ gõ không thấy (JetBrains Runtime tự chốt khi click, ứng dụng
                 // đổi ô hay đổi chữ bằng chương trình…): phần đó không còn để sửa. Dựng lại cả từ ở chỗ mới sẽ thành chữ
@@ -987,7 +994,7 @@ public final class Session {
 
     /// Ô đã tự chốt / bỏ phần gạch chân của bộ gõ (ô vốn báo đúng `hasMarkedText`): chốt lại sẽ chèn chữ lần hai.
     private func markedTextLost(_ client: TextClient) -> Bool {
-        (markedReported || trustMarked) && !preedit.isEmpty && !client.hasMarkedText()
+        !rebuildMarked && (markedReported || trustMarked) && !preedit.isEmpty && !client.hasMarkedText()
     }
 
     // MARK: - Chế độ gạch chân
@@ -1040,7 +1047,15 @@ public final class Session {
     /// Chốt phần chưa chốt của từ (`text`: chữ cuối cùng của cả từ).
     private func insertMarkedTail(_ text: String, _ client: TextClient) {
         let tail = String(text.dropFirst(committed.count))
-        if !tail.isEmpty || !preedit.isEmpty { client.insertText(tail) }
+        if !tail.isEmpty || !preedit.isEmpty { commitMarked(tail, shown: tail, client) }
+    }
+
+    /// Chốt phần đang gạch chân bằng `text` (`shown`: phần của từ trong đó, không kèm chữ của phím kết thúc từ).
+    /// `rebuildMarked`: ô chỉ nhận lần chốt khi chính nó đang có marked text, mà marked text ấy có thể đã mất giữa hai phím —
+    /// đặt lại ngay trước lần chốt, trong cùng phím.
+    private func commitMarked(_ text: String, shown: String, _ client: TextClient) {
+        if rebuildMarked, !shown.isEmpty { client.setMarkedText(shown) }
+        client.insertText(text)
     }
 
     // MARK: - Terminal
@@ -1704,6 +1719,7 @@ public final class Session {
     private func backspace(_ client: TextClient) -> Bool {
         guard !engine.isEmpty else { return false }
         if marked {
+            let shown = preedit
             _ = engine.backspace()
             if preedit.isEmpty {
                 // Chữ trước con trỏ đã chốt (phụ âm đầu): ô nhập liệu tự xoá.
@@ -1712,6 +1728,15 @@ public final class Session {
                 return false
             }
             preedit = String(engine.displayed.dropFirst(committed.count))
+            if rebuildMarked, preedit.isEmpty {
+                // ⌫ xoá hết phần đang soạn. Marked text rỗng không làm ô xoá phần đó (egui giữ nó lại như một vùng chọn): chốt
+                // đúng chữ đang hiện rồi để chính ô xoá ký tự cuối bằng phím ⌫ này, như mọi chữ thường.
+                commitMarked(shown, shown: shown, client)
+                client.setMarkedText("")
+                committed = engine.displayed
+                if engine.isEmpty { endMarkedWord() }
+                return false
+            }
             client.setMarkedText(preedit)
             if engine.isEmpty { endMarkedWord() }
             return true
@@ -1759,10 +1784,10 @@ public final class Session {
         let hadPreedit = !preedit.isEmpty
         endMarkedWord()
         if let text, !text.isEmpty {
-            client.insertText(tail + text)
+            commitMarked(tail + text, shown: tail, client)
             return true
         }
-        if !tail.isEmpty || hadPreedit { client.insertText(tail) }
+        if !tail.isEmpty || hadPreedit { commitMarked(tail, shown: tail, client) }
         if clear { client.setMarkedText("") }
         return false
     }

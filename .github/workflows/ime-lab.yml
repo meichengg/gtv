@@ -236,6 +236,24 @@ jobs:
             defaults read "/Applications/Zen.app/Contents/Info.plist" CFBundleShortVersionString || true
           fi
 
+      # RustCord thật (winit + egui; chạy --demo, không cần tài khoản) — chỉ khi lab.env có "rustcord" trong APPS. Đúng bản
+      # người dùng báo lỗi, trừ khi lab.env đặt RUSTCORD_VERSION.
+      - name: Install RustCord
+        if: env.MODE == 'full'
+        run: |
+          if grep -qE '^APPS=.*rustcord' tools/lab/lab.env 2>/dev/null; then
+            v="$(grep -E '^RUSTCORD_VERSION=' tools/lab/lab.env | tail -1 | cut -d= -f2-)"; v="${v:-0.4.45}"
+            base="https://github.com/VRonGitHub/RustCord/releases/download/v$v/RustCord-$v-macos-universal.dmg"
+            d="$(mktemp -d)"
+            curl -sfL --retry 6 --retry-all-errors --retry-delay 15 "$base" -o "$d/RustCord-$v-macos-universal.dmg" \
+              && curl -sfL --retry 6 --retry-all-errors --retry-delay 15 "$base.sha256" -o "$d/sum" \
+              && (cd "$d" && shasum -a 256 -c sum) && {
+                m="$(mktemp -d)"; hdiutil attach -nobrowse -quiet -mountpoint "$m" "$d/RustCord-$v-macos-universal.dmg" \
+                  && cp -R "$m"/RustCord.app /Applications/ && hdiutil detach -quiet "$m"; } || echo "::warning::không cài được RustCord"
+            xattr -dr com.apple.quarantine /Applications/RustCord.app 2>/dev/null || true
+            defaults read /Applications/RustCord.app/Contents/Info.plist CFBundleShortVersionString || true
+          fi
+
       - name: Run lab
         if: env.MODE == 'full'
         env:
