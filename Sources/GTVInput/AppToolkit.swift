@@ -14,11 +14,6 @@ import AppKit
 ///   marked text nếu không phải terminal đã kiểm chứng (bản mới khai báo thuộc tính như ô văn bản: xem `swiftTermView`).
 /// - Flutter: ô văn bản thay đúng vùng, con trỏ thật (FlutterTextInputPlugin là NSTextView) nhưng không khai báo thuộc tính
 ///   marked text nào — không gõ từ đầu ở ô trống bằng marked text (flutter#194199); terminal xterm.dart thì có.
-/// - Electron có terminal xterm.js (Orca, VS Code, Cursor, Hyper, Tabby…): terminal là một ô web (textarea ẩn của xterm.js)
-///   không giữ chữ đã gõ — chữ đi thẳng xuống shell; thay chữ như ô web thì shell nhận thêm chữ mới mà không xoá chữ cũ
-///   ("dđ"). Không nhận ra được từ gói ứng dụng, cũng không từ dấu hiệu "ô không có con trỏ trên màn hình" (ô chat thường
-///   của ZCode cũng vậy): chỉ Orca, nơi trang báo từng lần nhận, được gõ kiểu terminal — theo mã ứng dụng, ở
-///   `InputController` (`ClientAdapter.xtermForwards`).
 /// Đọc mã nguồn từng bộ (IME toolkit audit 2026-11-05).
 ///
 /// Dấu hiệu: framework / thư viện trong gói, hoặc chuỗi trong file chạy (Qt liên kết tĩnh như Telegram: tên lớp "QNSView";

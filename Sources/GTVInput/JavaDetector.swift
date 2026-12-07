@@ -72,20 +72,6 @@ enum JavaDetector {
         return JavaHelper.state(pid: p.pid, start: p.start / 1_000_000)
     }
 
-    /// Tự nạp trợ thủ GTV vào máy ảo (JDK gốc) của tiến trình có ô nhập liệu, nếu nó chưa có — xem `JavaHelper.autoLoad`.
-    /// Lần đầu thấy tiến trình thì `finish` đã làm; gọi lại ở các phím sau là để thử lại khi lần trước chưa tới được máy ảo
-    /// (đang bận), hoặc khi người dùng vừa bật lại việc tự nạp.
-    static func loadHelper(_ bundleID: String) {
-        guard let p = process(for: bundleID), cache[p] == .stock else { return }
-        JavaHelper.autoLoad(pid: p.pid, start: p.start)
-    }
-
-    /// Vì sao GTV không tự nạp được trợ thủ vào tiến trình có ô nhập liệu; nil: chưa thử hay không có gì hỏng.
-    static func helperLoadFailure(_ bundleID: String) -> String? {
-        guard let p = process(for: bundleID) else { return nil }
-        return JavaHelper.loadFailure(pid: p.pid, start: p.start)
-    }
-
     @discardableResult
     private static func start(_ p: Process) -> Check {
         let check = Check()
@@ -107,10 +93,7 @@ enum JavaDetector {
         waited.remove(p)
         switch check.result {
         case .none: break
-        case .stock:
-            DebugLog.event("tiến trình \(p.pid) chạy Java (JDK gốc): gõ thẳng khi máy ảo có trợ thủ GTV, không thì soạn bằng marked text")
-            // Ngay khi biết (thường là lúc ô vừa nhận focus): trợ thủ vào trước phím đầu tiên.
-            JavaHelper.autoLoad(pid: p.pid, start: p.start)
+        case .stock: DebugLog.event("tiến trình \(p.pid) chạy Java (JDK gốc): ô không khai báo thuộc tính văn bản soạn bằng marked text")
         case .replacing: DebugLog.event("tiến trình \(p.pid) chạy Java (JetBrains Runtime): gõ trực tiếp")
         }
         return check.result

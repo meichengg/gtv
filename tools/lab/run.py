@@ -646,6 +646,159 @@ def orca_new_terminal():
     return rows
 
 
+RUSTCORD = "/Applications/RustCord.app"
+RUSTCORD_ID = "dev.RustCord.RustCord"
+# RustCord (winit 0.30 + egui 0.29, cửa sổ tự vẽ): người dùng báo 2026-12-07 — gõ "đẳng cấp" ở ô soạn tin ra "938 c" (chữ cái
+# mất, phím dấu ra số). (tên, kiểu gõ, phím, mong đợi, ms giữa 2 phím)
+RUSTCORD_TESTS = [
+    ("vni-user", "vni", "d9a38ng ca61p", "đẳng cấp", 60),
+    ("vni-words", "vni", "Vie65t Nam, d9a5i ho5c d9a38ng ", "Việt Nam, đại học đẳng ", 45),
+    ("vni-fast", "vni", "Vie65t Nam, d9a5i ho5c d9a38ng ", "Việt Nam, đại học đẳng ", 12),
+    ("vni-fast3", "vni", "d9a38ng ca61p tuye65t d9o61i ", "đẳng cấp tuyệt đối ", 3),
+    ("telex-words", "telex", "Vieetj Nam, ddaij hocj ", "Việt Nam, đại học ", 45),
+    ("vni-plain", "vni", "xin chao the gioi", "xin chao the gioi", 45),
+    ("vni-punct", "vni", "d9a38ng, vie65t.", "đẳng, việt.", 45),
+    ("vni-backspace", "vni", "tie61ng{BS}{BS}{BS}e65t ", "tiệt ", 45),
+    # Xoá hết từ đang soạn rồi bấm phím không ra chữ: không chữ nào của từ đã xoá được nằm lại.
+    ("vni-bs-all", "vni", "xin ab{BS}{BS}{LEFT}{RIGHT}cd ", "xin cd ", 45),
+    ("vni-bs-word", "vni", "d9a{BS}{BS}{BS}vie65t ", "việt ", 45),
+    ("vni-arrow", "vni", "vie65t{LEFT}x ", "việx t", 45),
+    ("vni-arrow-plain", "vni", "ab {LEFT}x ", "abx  ", 45),
+    ("vni-shortcut", "vni", "vie65t{CMDA}{BS}xyz ", "xyz ", 45),
+    ("vni-optbs", "vni", "tie61ng vie65t{OPTBS}d9a38ng ca61p ", "tiếng đẳng cấp ", 45),
+    ("vni-abbrev", "vni", "HD9 d9c ND9-CP Ba81c Ka5n i18n ", "HĐ đc NĐ-CP Bắc Kạn i18n ", 45),
+    ("telex-abbrev", "telex", "HDD ddc keeper Kanj ", "HĐ đc keeper Kạn ", 45),
+    # ⏎ gửi tin: từ đang soạn phải nằm trong tin đã gửi (xem ảnh chụp), ô soạn chỉ còn phần gõ sau đó.
+    ("vni-enter-send", "vni", "d9a38ng ca61p{RET}tuye65t d9o61i", "tuyệt đối", 45),
+]
+
+
+def rustcord_read(bid):
+    """Chữ đang có trong ô đang giữ focus của RustCord: ⌘A ⌘C rồi đọc bảng nhớ tạm."""
+    utf8 = {**os.environ, "LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8"}
+    subprocess.run(["pbcopy"], input=b"", check=False)
+    drv(bid, "{CMDA}{WAIT300}{CMDC}", 30)
+    time.sleep(0.7)
+    got = subprocess.run(["pbpaste"], capture_output=True, env=utf8, check=False).stdout.decode("utf-8", "replace")
+    subprocess.run(["pbcopy"], input=PASTE, text=True, check=False)
+    return got
+
+
+def run_rustcord(only=None, tag=None):
+    """RustCord chạy --demo (Discord giả lập, không cần tài khoản): mở thẳng kênh #general, ô soạn tin tự nhận focus. Gõ từng
+    bài rồi đọc lại ô bằng ⌘A ⌘C. Thêm một bài ở ô tìm của bảng chuyển nhanh (⌘K — ô một dòng). Không đổi chế độ Anh/Việt
+    trong các bài này: lab 47779589636 — sau một lần đổi chế độ ở RustCord, bộ gõ không còn nhận phím nào của nó (bài
+    `mode-toggle` ở cuối ghi lại riêng chuyện đó)."""
+    if not pathlib.Path(RUSTCORD).exists():
+        raise RuntimeError("RustCord chưa cài")
+    bid = RUSTCORD_ID
+    label = "rustcord" + (f"-{tag}" if tag else "")
+    sh(["pkill", "-x", "rustcord"])
+    time.sleep(1)
+    dismiss_dialogs()
+    if not current_source().endswith(".vi"):       # (lượt trước để lại chế độ tiếng Anh: chọn lại trước khi mở ứng dụng)
+        sh([str(L / "is"), "select", "com.gtv.inputmethod.GTV.vi"])
+        time.sleep(1)
+    sh(["open", "-na", RUSTCORD, "--args", "--demo"])
+    for _ in range(300):
+        if front() == bid:
+            break
+        time.sleep(0.1)
+    else:
+        raise RuntimeError(f"RustCord không lên phía trước (front={front()})")
+    time.sleep(10)
+    shot(f"{label}-opened")
+    dismiss_dialogs()
+    rows = []
+    try:
+        configure("vni", "auto")
+        if not current_source().endswith(".vi"):
+            raise RuntimeError(f"RustCord: bộ gõ không ở chế độ tiếng Việt lúc mở ({current_source()})")
+        for name, method, keys, expect, ms in RUSTCORD_TESTS:
+            if only and name not in only:
+                continue
+            r = {"terminal": label, "style": "-", "test": name, "expect": expect}
+            try:
+                dismiss_dialogs()
+                configure(method, "auto")
+                drv(bid, "{CMDA}{WAIT200}{BS}", 30)
+                time.sleep(0.5)
+                mark = log_mark()
+                drv(bid, keys, ms)
+                time.sleep(1.2)
+                r["shot"] = shot(f"{label}-{name}")
+                typed = log_since(mark)
+                got = rustcord_read(bid)
+                lines = [l for l in typed.splitlines() if " phím " in l and "đo marked" not in l]
+                r.update({"final": got, "pass": got == expect, "ime_keys": len(lines),
+                          "ime_handled": sum("bộ gõ xử lý" in l for l in lines),
+                          "route": sorted({m.group(1) for l in lines for m in [re.search(r"\[([^\]]*)\]", l)] if m}),
+                          # Ô để mất marked text giữa hai phím (bộ gõ bỏ từ / soạn tiếp).
+                          "marked_lost": typed.count("marked text đã mất") + typed.count("marked text của ô đã mất")})
+                (OUT / "logs" / f"{label}-{name}.log").write_text(typed)
+            except Exception as e:  # noqa: BLE001
+                r["error"] = str(e)
+                shot(f"{label}-{name}-error")
+            rows.append(r)
+            print(f"{label}/{name}", json.dumps(r, ensure_ascii=False), flush=True)
+        # Ô tìm của bảng chuyển nhanh (TextEdit một dòng của egui).
+        if not only or "switcher" in only:
+            r = {"terminal": label, "style": "-", "test": "switcher", "expect": "đẳng cấp"}
+            try:
+                configure("vni", "auto")
+                drv(bid, "{CMDA}{WAIT200}{BS}{WAIT200}{CMDK}", 30)
+                time.sleep(1.5)
+                mark = log_mark()
+                drv(bid, "d9a38ng ca61p", 60)
+                time.sleep(1.0)
+                r["shot"] = shot(f"{label}-switcher-typed")
+                typed = log_since(mark)
+                got = rustcord_read(bid)
+                r.update({"final": got, "pass": got == "đẳng cấp"})
+                (OUT / "logs" / f"{label}-switcher.log").write_text(typed)
+                drv(bid, "{ESC}", 30)
+                time.sleep(0.8)
+            except Exception as e:  # noqa: BLE001
+                r["error"] = str(e)
+                shot(f"{label}-switcher-error")
+            rows.append(r)
+            print(f"{label}/switcher", json.dumps(r, ensure_ascii=False), flush=True)
+        # Chỉ ghi lại (không chấm): đổi sang tiếng Anh rồi về tiếng Việt bằng phím tắt ngay trong RustCord, sau đó gõ.
+        if not only or "mode-toggle" in only:
+            r = {"terminal": label, "style": "-", "test": "mode-toggle", "expect": None, "expect_final": "ab đẳng", "control": True}
+            try:
+                configure("vni", "auto")
+                drv(bid, "{CMDA}{WAIT200}{BS}", 30)
+                time.sleep(0.5)
+                mark = log_mark()
+                drv(bid, "{TOGGLE}", 20)
+                time.sleep(0.8)
+                r["after_first"] = current_source()
+                drv(bid, "ab ", 60)
+                time.sleep(0.4)
+                for _ in range(3):
+                    if current_source().endswith(".vi"):
+                        break
+                    drv(bid, "{TOGGLE}", 20)
+                    time.sleep(0.6)
+                r["after_back"] = current_source()
+                drv(bid, "d9a38ng", 60)
+                time.sleep(1.0)
+                r["shot"] = shot(f"{label}-mode-toggle")
+                typed = log_since(mark)
+                r["final"] = rustcord_read(bid)
+                r["ime_keys"] = sum(" phím " in l and "đo marked" not in l for l in typed.splitlines())
+                (OUT / "logs" / f"{label}-mode-toggle.log").write_text(typed)
+            except Exception as e:  # noqa: BLE001
+                r["error"] = str(e)
+            rows.append(r)
+            print(f"{label}/mode-toggle", json.dumps(r, ensure_ascii=False), flush=True)
+    finally:
+        sh(["pkill", "-x", "rustcord"])
+        time.sleep(1)
+    return rows
+
+
 def ime_seen(mark, bid):
     """Số phím GTV thấy (và tự xử lý) ở ứng dụng `bid` kể từ `mark`: bài nào GTV không thấy phím nào là lỗi hạ
     tầng (phím đi vòng bộ gõ, sai chế độ…), không phải PASS/FAIL của GTV."""
@@ -1503,7 +1656,11 @@ def main():
                      ("labXtermForwards", os.environ.get("XTERM_FORWARDS") == "1"),
                      # XTERM_KEEP_PROOF=1: phím tắt ⌘ / click không bỏ bằng chứng "ô không giữ chữ" — đo riêng lớp "hỏi trang
                      # trước lần sửa đầu của từ" khi bằng chứng cũ của terminal còn nguyên lúc focus đã sang ô thường.
-                     ("labKeepProof", os.environ.get("XTERM_KEEP_PROOF") == "1")):
+                     ("labKeepProof", os.environ.get("XTERM_KEEP_PROOF") == "1"),
+                     # MARKED_PROBE=1: lượt đo — ô soạn bằng marked text còn báo marked text không, ở từng mốc sau mỗi phím.
+                     ("labMarkedProbe", os.environ.get("MARKED_PROBE") == "1"),
+                     # WINIT_REBUILD=1: ô winit làm mất marked text giữa hai phím thì soạn tiếp từ đang gõ (bản thử).
+                     ("labWinitRebuild", os.environ.get("WINIT_REBUILD") == "1")):
         sh(["defaults", "write", "com.gtv.inputmethod.GTV", flag, "-bool", "true"] if on
            else ["defaults", "delete", "com.gtv.inputmethod.GTV", flag])
     (L / "fd" / "suoddms-quickstart-6.0.23.tar").mkdir(parents=True, exist_ok=True)
@@ -1574,7 +1731,7 @@ def main():
         suffix = set_counter_mode(counter_mode)
         for app in os.environ.get("APPS", "field blind swing swingattach chrome").split():
             try:
-                part = run_vscode() if app == "vscode" else run_app_suite(app)
+                part = run_vscode() if app == "vscode" else run_rustcord() if app == "rustcord" else run_app_suite(app)
             except Exception as e:  # noqa: BLE001
                 part = [{"terminal": app, "test": "-", "error": str(e)}]
                 shot(f"{app}{suffix}-fatal")
