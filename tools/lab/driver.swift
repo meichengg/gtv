@@ -4,6 +4,8 @@
 // Lệnh: {WAIT<ms>}  {IS:vi} {IS:en} {IS:abc} (chọn input source)  {MS:<ms>} (đổi khoảng cách giữa 2 phím)
 //       {TOGGLE} (nhấn-nhả ⌘⇧)  {TAPCTRL} (nhấn-nhả ⌃: người dùng đổi bộ gõ, như ⌃Space)  {TAPSHIFT} (nhấn-nhả ⇧: không phải thao tác chọn bộ gõ)
 //       {SECURE:on} {SECURE:off} (bật/tắt secure input như ô mật khẩu; tự tắt khi driver thoát)
+//       {CLICK:x,y} (click chuột trái tại điểm màn hình, gốc trên-trái)  {MODLEAD:<ms>} (⌘ / ⌃ / ⌥ nhấn trước phím bao lâu;
+//       mặc định 4 ms — người thật nhấn trước vài chục ms)
 // Dừng ngay (mã 3) nếu ứng dụng phía trước không phải <bundleID> ("-" = không kiểm tra).
 import Carbon
 import Cocoa
@@ -52,6 +54,8 @@ let special: [String: (CGKeyCode, CGEventFlags, String?)] = [
     "CMDSHIFTM": (46, [.maskCommand, .maskShift], "M"),
     "CMDS": (1, .maskCommand, "s"),
     "CMDC": (8, .maskCommand, "c"),
+    // ⌘K: bảng chuyển nhanh của RustCord (mở một kênh mà không cần chuột).
+    "CMDK": (40, .maskCommand, "k"),
 ]
 
 // Biến môi trường để dò cách phím giả đi qua bộ gõ: DRIVER_SOURCE=hid|combined|private,
@@ -76,12 +80,25 @@ func check() {
 /// Phím bổ trợ (mã phím, cờ) theo thứ tự nhấn, như bàn phím thật: nhấn ⌃ / ⌘ / ⌥ (flagsChanged) trước phím, nhả sau.
 let modifierKeys: [(CGEventFlags, CGKeyCode)] = [(.maskControl, 59), (.maskAlternate, 58), (.maskCommand, 55), (.maskShift, 56)]
 
+/// Phím bổ trợ được nhấn trước phím chính bao lâu (µs).
+var modifierLead: useconds_t = 4000
+
 func postFlags(_ code: CGKeyCode, _ flags: CGEventFlags) {
     guard let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true) else { return }
     e.type = .flagsChanged
     e.flags = flags
     e.post(tap: tapLocation)
-    usleep(4000)
+    usleep(modifierLead)
+}
+
+/// Click chuột trái tại `point` (toạ độ màn hình, gốc trên-trái): dời con trỏ tới đó, nhấn, nhả.
+func click(_ point: CGPoint) {
+    check()
+    for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+        guard let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left) else { continue }
+        e.post(tap: tapLocation)
+        usleep(40_000)
+    }
 }
 
 func post(_ code: CGKeyCode, _ flags: CGEventFlags, _ text: String?) {
@@ -182,6 +199,13 @@ while let c = s.first {
         if name == "TAPCTRL" { tapControl(); continue }
         if name == "SECURE:on" { _ = EnableSecureEventInput(); usleep(100_000); continue }
         if name == "SECURE:off" { _ = DisableSecureEventInput(); usleep(100_000); continue }
+        if name.hasPrefix("MODLEAD:") { modifierLead = useconds_t((Int(name.dropFirst(8)) ?? 4) * 1000); continue }
+        if name.hasPrefix("CLICK:") {
+            let xy = name.dropFirst(6).split(separator: ",").compactMap { Double($0) }
+            guard xy.count == 2 else { print("CLICK cần x,y: \(name)"); exit(2) }
+            click(CGPoint(x: xy[0], y: xy[1]))
+            continue
+        }
         guard let (k, f, t) = special[name] else { print("phím lạ: \(name)"); exit(2) }
         post(k, f, t)
     } else {
