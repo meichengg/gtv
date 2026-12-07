@@ -1495,10 +1495,11 @@ def main():
         sh(["defaults", "write", "com.gtv.inputmethod.GTV", "labRectProbe", "-bool", "true"])
     else:
         sh(["defaults", "delete", "com.gtv.inputmethod.GTV", "labRectProbe"])
-    # XTERM=off: lượt đối chứng — bộ gõ không nhận ra terminal xterm.js trong ô web (đường ô web như 1.14.1).
-    # XTERM_ALL=1: coi mọi ô web như ô của ứng dụng có xterm.js — các bài ở ô web thường phải ra y như cũ.
-    # XTERM_FORWARDS=1: coi mọi ô web như ô của ứng dụng có lớp nhận chữ riêng (Orca) — ô thường không được nhận ký tự xoá.
-    for flag, on in (("labNoXterm", os.environ.get("XTERM") == "off"), ("labXtermAll", os.environ.get("XTERM_ALL") == "1"),
+    # XTERM=off: lượt đối chứng — bộ gõ không nhận ra terminal trong ô web ở ứng dụng nào (đường ô web như 1.14.1).
+    # XTERM_FORWARDS=1: coi mọi ô web như ô của Orca (ứng dụng duy nhất còn được gõ kiểu terminal trong ô web) — ô thường
+    # không được nhận ký tự xoá. (Từ 1.14.4 terminal xterm.js nguyên bản — `vscodeterm` — không còn được nhận ra: dấu hiệu
+    # "ô không có con trỏ trên màn hình" cũng có ở ô chat thường của ZCode.)
+    for flag, on in (("labNoXterm", os.environ.get("XTERM") == "off"),
                      ("labXtermForwards", os.environ.get("XTERM_FORWARDS") == "1"),
                      # XTERM_KEEP_PROOF=1: phím tắt ⌘ / click không bỏ bằng chứng "ô không giữ chữ" — đo riêng lớp "hỏi trang
                      # trước lần sửa đầu của từ" khi bằng chứng cũ của terminal còn nguyên lúc focus đã sang ô thường.

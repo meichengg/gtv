@@ -4,6 +4,43 @@ Mỗi phiên bản là một mục `## <phiên bản> — <ngày>`. Nội dung c
 note trên trang GitHub Releases (workflow `Release`). Phiên bản phải khớp `MARKETING_VERSION` trong
 `project.yml`.
 
+## 1.14.4 — 2026-12-07
+
+### Sửa lỗi
+- **Ô chat của ZCode (và có thể của mọi ứng dụng Electron có kèm xterm.js: VS Code, Cursor, Claude desktop, T3 Code…) nhận
+  kiểu gõ terminal** — `lỗi này` ra `loi6␡␡ôi4␡␡ỗi na2␡␡ày`. Lỗi có từ 1.14.2: ở các ứng dụng đó GTV coi ô web "không có con
+  trỏ trên màn hình" là terminal xterm.js. Ô chat của ZCode — một ô thường — cũng trả lời y như vậy. Dấu hiệu đó không đủ để
+  gửi ký tự xoá vào một ô, và ở terminal xterm.js nguyên bản không có bằng chứng nào khác (bộ đệm của Chromium ở đó chỉ là
+  chữ nó tự đoán), nên **GTV thôi nhận terminal xterm.js nguyên bản**. Ở mọi ứng dụng trừ Orca, ô web lại chỉ đi đường ô web
+  như 1.14.1 — không ô nào có thể nhận ký tự xoá nữa. GTV cũng thôi dò xterm.js trong gói ứng dụng (đọc file `.asar` lần
+  đầu gõ ở mỗi ứng dụng Electron).
+- **Terminal mới của Orca (⌘T) ngay sau khi gõ ở ô chat: từ đầu tiên ra chữ đôi** (`đẳng cấp` → `dđaảng cấp`) — lỗi của
+  1.14.3. Bản đó nhớ kết luận "ô này giữ chữ" của ô chat, và ⌘T chỉ bỏ kết luận "là terminal" chứ không bỏ kết luận ấy; Orca
+  lại không gắn lại bộ gõ khi mở tab mới, nên từ đầu ở terminal mới đi đường ô thường. Cũng vậy khi focus về terminal bằng
+  ⏎ / ⎋ đóng một hộp nhập. Nay ở Orca GTV **không dựa vào kết luận có từ trước nữa**: mỗi lần phải quyết định, nó xem thứ
+  trang báo về chính ô đang gõ, sau ký tự vừa gõ vào ô đó.
+  - Nội dung có sẵn trong bộ đệm của Chromium không còn được coi là bằng chứng: focus sang một ô rỗng thì bộ đệm còn nguyên
+    nội dung của ô trước.
+  - Kết luận cũ chỉ còn dùng khi trang chưa kịp trả lời về ký tự vừa gõ (gõ nhanh hơn một nhịp hỏi) — hai ký tự gõ liền
+    nhau thì focus không đổi được ở giữa.
+  - Phím tắt ⌘, click bộ gõ không thấy, chuột dời chỗ, ⏎ / ⇥ / ⎋ / mũi tên: từ kế tiếp xem lại ô từ đầu.
+
+### Thay đổi
+- **Terminal trong VS Code, Cursor, ZCode và các ứng dụng Electron khác (xterm.js nguyên bản) trở lại như trước 1.14.2**:
+  GTV không gõ kiểu terminal ở đó nữa, nên gõ tiếng Việt trong các terminal ấy lại ra chữ đôi (`dđ`). Chỉ terminal của Orca
+  còn được hỗ trợ: ở đó trang báo từng lần nhận, có bằng chứng thật rằng ô không giữ chữ.
+
+### Lưu ý
+- Terminal Orca, từ đầu tiên sau khi focus đổi (terminal vừa nhận focus, mở tab mới, phím tắt ⌘, click, ⏎ / ⎋ đóng một hộp
+  nhập) mà phím thứ hai đã là phím dấu (`d9…`, `a1…`): phím dấu ấy hiện nguyên văn tới phím kế tiếp rồi cả từ được sửa lại.
+  Chưa có cách nào biết một ô vừa nhận focus là terminal trước khi gõ hai ký tự vào nó mà không đoán — và đoán sai là ký tự
+  xoá nằm trong một ô thường (1.14.2), hay chữ đôi ở terminal (1.14.3).
+- Ô `textarea` / `input` thường của Orca đang rỗng cũng vậy sau các phím đó: phím dấu đầu hiện nguyên văn một nhịp rồi được
+  sửa. Ô chat và ghi chú của Orca (TipTap) thì không — trang báo ngay rằng ô đang giữ nội dung.
+- Telex ở Orca: từ mà phím ĐẦU đã phải sửa (`w` → `ư`) gõ ngay sau một phím không ra chữ hiện `w` tới phím kế tiếp.
+- Ở các ô của Orca, sau mỗi phím ra chữ GTV hỏi trang một câu đồng bộ (vài mili giây, sau khi phím đã xong). Ứng dụng khác
+  không có gì thêm so với 1.14.1.
+
 ## 1.14.3 — 2026-11-30
 
 ### Sửa lỗi

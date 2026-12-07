@@ -15,17 +15,21 @@ private final class ClientAdapter: TextClient {
     /// Ô trả lời được câu hỏi đồng bộ (`settle`): ô web của Chromium. Gecko trả lời mọi câu hỏi từ bộ đệm ở tiến trình cha — câu
     /// trả lời có về cũng không nói được gì về trang.
     var canSettle = false
-    /// Ô web của một ứng dụng Electron có xterm.js (`AppToolkit.Profile.xterm`): có thể là terminal — xem `webTerminal`.
-    var xtermApp = false
-    /// Ứng dụng có lớp nhận chữ riêng cho terminal (Orca): xem `ForwardingTerminalWatch`.
+    /// Ô web của ứng dụng có terminal mà bộ gõ nhận ra được bằng BẰNG CHỨNG (Orca: terminal có lớp nhận chữ riêng, trang báo
+    /// từng lần nhận rồi xoá trắng ô — xem `ForwardingTerminalWatch`). Chỉ ở các ứng dụng này ô web mới có thể được gõ kiểu
+    /// terminal.
+    ///
+    /// Terminal xterm.js nguyên bản (VS Code, Cursor, ZCode…) KHÔNG còn được nhận ra (1.14.2–1.14.3 nhận bằng dấu hiệu "ô
+    /// không có con trỏ trên màn hình"): ô chat của ZCode — một ô thường — cũng trả lời y như vậy, và nhận ký tự xoá của
+    /// kiểu gõ terminal ("loi6␡␡ôi4␡␡ỗi": người dùng báo 2026-12-07, nhật ký máy họ: 62 phím ở ô đó đi đường terminal).
+    /// Bộ đệm của Chromium ở terminal xterm.js nguyên bản chỉ là chữ nó tự đoán (trang không báo gì), nên không có bằng
+    /// chứng nào kiểu của Orca để thay cho dấu hiệu đó.
     var xtermForwards = false
     var forwarding = ForwardingTerminalWatch()
     /// Chỗ con trỏ chuột lúc phím trước (toạ độ màn hình): chuột đã dời thì có thể vừa có click sang ô khác.
     var pointerAtLastKey: NSPoint?
     /// Chuỗi bộ gõ đưa cho ô trong phím đang xử lý.
     var given = ""
-    /// Tiến trình của ứng dụng có ô (để xem khung cửa sổ của nó).
-    var appPID: pid_t = 0
 
     /// Bộ đệm của ô: con trỏ, và chữ từ đầu ô tới con trỏ nếu ngắn.
     func cacheHead() -> (caret: Int, text: String?)? {
@@ -38,31 +42,11 @@ private final class ClientAdapter: TextClient {
     }
 
     func webTerminal(typedBefore: Bool, atWordStart: Bool) -> Bool? {
-        guard let client, xtermApp else { return false }
+        guard client != nil, xtermForwards else { return false }
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "labNoXterm") { return false }       // lượt đối chứng của IME Lab
         #endif
-        let sel = client.selectedRange()
-        guard sel.location != NSNotFound else { return false }
-        // xterm.js nguyên bản: ô không có con trỏ trên màn hình. Hỏi hai lần, cả hai phải trả lời như vậy — một lần trả lời
-        // thoáng qua ở ô thường (ô vừa nhận focus, trang đang bận) không được biến nó thành terminal. (Vị trí 0 trả lời khác
-        // các vị trí còn lại — có khi là hình chữ nhật cũ ứng dụng còn nhớ: hỏi vị trí ≥ 1; ở IME Lab ô terminal trả lời
-        // "không có" 1 400 / 1 400 lần, ô thường 0 / hơn 10 000 lần.)
-        var rects: [NSRect] = []
-        for _ in 0..<2 {
-            var r = NSRect.zero
-            _ = client.attributes(forCharacterIndex: max(1, sel.location), lineHeightRectangle: &r)
-            rects.append(r)
-            if !WebTerminal.caretMissing(r, pid: appPID) { break }
-        }
-        if rects.count == 2, WebTerminal.caretMissing(rects[1], pid: appPID) {
-            DebugLog.write("ô web: không có con trỏ trên màn hình \(rects[1]) — terminal xterm.js")
-            return true
-        }
-        guard xtermForwards, let head = cacheHead() else {
-            DebugLog.write("ô web: con trỏ trên màn hình \(rects) — ô thường")
-            return false
-        }
+        guard let head = cacheHead() else { return false }
         // Ô có chữ sau con trỏ: ô giữ nội dung — ô thường, dù bằng chứng cũ nói gì (bằng chứng ấy có thể là của terminal mà
         // focus vừa rời đi; bộ gõ không được gắn lại, bộ đệm trước con trỏ trông y hệt).
         var asked = ""
@@ -629,7 +613,7 @@ final class GTVInputController: IMKInputController {
         adapter.client = client
         adapter.javaHelper = false
         adapter.canSettle = false
-        adapter.xtermApp = false
+        adapter.xtermForwards = false
         defer {
             adapter.client = nil
             adapter.remembersSelection = false
@@ -693,23 +677,13 @@ final class GTVInputController: IMKInputController {
         #endif
         session.webGuessFree = web && toolkit.gecko
         adapter.canSettle = web && !toolkit.gecko
-        // Ứng dụng Electron có xterm.js (Orca, VS Code, Cursor…): ô web nào là terminal thì gõ kiểu terminal (`Session` hỏi
-        // `isWebTerminal` ở đầu mỗi từ).
-        adapter.xtermApp = web && toolkit.xterm
+        // Orca: terminal của nó là một ô web không giữ chữ — ô nào có bằng chứng như vậy thì gõ kiểu terminal (`Session` hỏi
+        // `webTerminal` ở đầu mỗi từ và ở lần sửa đầu của từ). Ở mọi ứng dụng khác ô web chỉ đi đường ô web, như 1.14.1.
+        adapter.xtermForwards = web && bundleID.hasPrefix("com.stablyai.orca")
         #if DEBUG
-        // IME Lab: coi mọi ô web như ô của ứng dụng có xterm.js — các bài gõ ở ô web thường phải ra y như cũ.
-        if web, UserDefaults.standard.bool(forKey: "labXtermAll") { adapter.xtermApp = true }
+        // IME Lab: coi mọi ô web như ô của Orca — ô thường nào cũng phải gõ y như cũ, không phím nào đi đường terminal.
+        if web, UserDefaults.standard.bool(forKey: "labXtermForwards") { adapter.xtermForwards = true }
         #endif
-        adapter.xtermForwards = adapter.xtermApp && bundleID.hasPrefix("com.stablyai.orca")
-        #if DEBUG
-        // IME Lab: coi mọi ô web như ô của ứng dụng có lớp nhận chữ riêng (Orca) — ô thường nào cũng phải gõ y như cũ, không
-        // phím nào đi đường terminal.
-        if web, UserDefaults.standard.bool(forKey: "labXtermForwards") {
-            adapter.xtermApp = true
-            adapter.xtermForwards = true
-        }
-        #endif
-        adapter.appPID = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
         adapter.given = ""
         if adapter.xtermForwards {
             beginForwardingKey(event, unseen: gap == .interrupted || gap == .bypassed)
@@ -755,7 +729,7 @@ final class GTVInputController: IMKInputController {
                                      earlyCommit: earlyCommit, gap: gap, legacy: Self.legacyBytes(event, flags),
                                      combinedCommit: toolkit.combinedCommit,
                                      clearAfterCommit: toolkit.clearAfterCommit, trustMarked: toolkit.trustMarked,
-                                     keyText: keyText, web: web, webTerminalStyle: adapter.xtermApp ? .inlineKeyed : nil)
+                                     keyText: keyText, web: web, webTerminalStyle: adapter.xtermForwards ? .inlineKeyed : nil)
         if adapter.xtermForwards {
             noteForwardingKey(event, flags: flags, given: adapter.given, handled: handled,
                               sessionSettles: session.webTerminalIsUndecided)

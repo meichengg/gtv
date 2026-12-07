@@ -16,7 +16,9 @@ import AppKit
 ///   marked text nào — không gõ từ đầu ở ô trống bằng marked text (flutter#194199); terminal xterm.dart thì có.
 /// - Electron có terminal xterm.js (Orca, VS Code, Cursor, Hyper, Tabby…): terminal là một ô web (textarea ẩn của xterm.js)
 ///   không giữ chữ đã gõ — chữ đi thẳng xuống shell; thay chữ như ô web thì shell nhận thêm chữ mới mà không xoá chữ cũ
-///   ("dđ"). Ứng dụng có xterm.js thì ô web nào không giữ chữ được gõ kiểu terminal (`Session`: ô web không giữ chữ).
+///   ("dđ"). Không nhận ra được từ gói ứng dụng, cũng không từ dấu hiệu "ô không có con trỏ trên màn hình" (ô chat thường
+///   của ZCode cũng vậy): chỉ Orca, nơi trang báo từng lần nhận, được gõ kiểu terminal — theo mã ứng dụng, ở
+///   `InputController` (`ClientAdapter.xtermForwards`).
 /// Đọc mã nguồn từng bộ (IME toolkit audit 2026-11-05).
 ///
 /// Dấu hiệu: framework / thư viện trong gói, hoặc chuỗi trong file chạy (Qt liên kết tĩnh như Telegram: tên lớp "QNSView";
@@ -42,11 +44,9 @@ enum AppToolkit {
         /// Firefox, Zen, LibreWolf, Thunderbird (Gecko, XUL): ô web khai báo đúng 4 thuộc tính như Chromium và cũng trả lời bộ gõ
         /// từ một bộ đệm phía trình duyệt — đi đường `Session.handleWeb` với các khác biệt của Gecko (`Session.webGuessFree`).
         var gecko = false
-        /// Ứng dụng Electron có xterm.js trong gói: ô web của nó có thể là terminal (xem `xtermMarker`).
-        var xterm = false
 
         var description: String {
-            "qt=\(qt) gtk=\(gtk) winit=\(winit) gecko=\(gecko) xterm=\(xterm) markedOnly=\(markedOnly) combined=\(combinedCommit) flutter=\(flutter)/\(flutterTerminal) swiftTerm=\(swiftTerm)"
+            "qt=\(qt) gtk=\(gtk) winit=\(winit) gecko=\(gecko) markedOnly=\(markedOnly) combined=\(combinedCommit) flutter=\(flutter)/\(flutterTerminal) swiftTerm=\(swiftTerm)"
         }
     }
 
@@ -111,48 +111,7 @@ enum AppToolkit {
             p.combinedCommit = true
             p.trustMarked = true
         }
-        // Họ VS Code để xterm.js nguyên thư mục trong gói: thấy ngay, không phải đọc file nào.
-        if fm.fileExists(atPath: frameworks + "Electron Framework.framework"),
-           xtermPackageDirectories.contains(where: { fm.fileExists(atPath: contents + "Resources/" + $0) }) {
-            p.xterm = true
-        }
         return p
-    }
-
-    /// Nơi họ VS Code (VS Code, Cursor, Windsurf, VSCodium…) đặt gói xterm.js.
-    private static let xtermPackageDirectories = ["app/node_modules/@xterm/xterm", "app/node_modules/xterm"]
-    /// Tên lớp CSS của textarea ẩn mà xterm.js nhận phím: có trong mã xterm.js dù đã gộp / rút gọn.
-    private static let xtermMarker = "xterm-helper-textarea"
-    /// Giới hạn đọc khi tìm xterm.js trong gói Electron (mã JavaScript của ứng dụng: file .asar và các file .js).
-    private static let xtermScanBudget = 768 << 20
-
-    /// Gói Electron có xterm.js không: tìm `xtermMarker` trong các file .asar / .js / .mjs / .cjs dưới Contents/Resources
-    /// (không vào thư mục ngôn ngữ .lproj), tới khi thấy hoặc hết `xtermScanBudget`.
-    private static func hasXterm(resources: String) -> Bool {
-        let fm = FileManager.default
-        guard let walker = fm.enumerator(at: URL(fileURLWithPath: resources),
-                                         includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
-                                         options: [.skipsHiddenFiles]) else { return false }
-        var budget = xtermScanBudget
-        for case let url as URL in walker {
-            let ext = url.pathExtension.lowercased()
-            if ext == "lproj" || ext == "app" || ext == "framework" {
-                walker.skipDescendants()
-                continue
-            }
-            // Gói xterm.js để nguyên thư mục (…/node_modules/@xterm/xterm, …/node_modules/xterm).
-            if url.lastPathComponent == "xterm", url.deletingLastPathComponent().lastPathComponent == "@xterm"
-                || url.deletingLastPathComponent().lastPathComponent == "node_modules" {
-                return true
-            }
-            guard ["asar", "js", "mjs", "cjs"].contains(ext),
-                  let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
-                  values.isRegularFile == true, let size = values.fileSize, size >= xtermMarker.utf8.count else { continue }
-            if !search(url, for: [xtermMarker]).isEmpty { return true }
-            budget -= size
-            if budget <= 0 { return false }
-        }
-        return false
     }
 
     private static func detect(_ app: URL, bundleID: String) -> Profile {
@@ -197,10 +156,6 @@ enum AppToolkit {
             p.trustMarked = true
         }
         if p.winit { p.clearAfterCommit = true }
-        if fm.fileExists(atPath: frameworks + "Electron Framework.framework") {
-            p.xterm = xtermPackageDirectories.contains(where: { fm.fileExists(atPath: contents + "Resources/" + $0) })
-                || hasXterm(resources: contents + "Resources")
-        }
         // xterm.dart: mỗi lần insertText là một lần cập nhật gửi lên Dart, ô chỉ đặt lại về rỗng sau đó (bất đồng bộ) — chốt từ
         // rồi để AppKit chèn dấu cách là hai lần cập nhật cùng gốc rỗng: shell nhận cả từ hai lần ("việtviệt").
         if p.flutterTerminal { p.combinedCommit = true }
