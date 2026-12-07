@@ -4,6 +4,41 @@ Mỗi phiên bản là một mục `## <phiên bản> — <ngày>`. Nội dung c
 note trên trang GitHub Releases (workflow `Release`). Phiên bản phải khớp `MARKETING_VERSION` trong
 `project.yml`.
 
+## 1.14.5 — 2026-12-07
+
+### Sửa lỗi
+- **Ứng dụng viết bằng winit (RustCord — egui; các ứng dụng egui / iced khác): mọi từ có dấu ra chữ rác** — ở ô soạn tin của
+  RustCord `đẳng cấp` ra `938 c`: chữ cái mất, phím dấu ra số. Lỗi có từ 1.12, bản đầu tiên nhận ra winit — không phải từ các
+  bản 1.14.x (bản 1.14 chạy cùng bài thử ra y hệt). Ở các ứng dụng này GTV soạn từ bằng marked text và, từ 1.12, tin câu trả
+  lời "ô còn marked text không" của chúng. View của winit không cho biết con trỏ, và InputMethodKit trả lời vùng marked text
+  của nó là `{NSNotFound, độ dài}`; GTV đọc thành "không còn" — nên ở phím thứ hai của **mọi** từ nó bỏ từ đang soạn rồi cho
+  phím đi nguyên văn, đè lên chữ vừa soạn. Nay GTV không suy gì từ câu trả lời đó ở ứng dụng winit.
+- Ứng dụng winit: **phím tắt bấm ngay sau một từ đang soạn (⌘A, ⌘V, ⌘⌫, ⌥⌫…) bị ứng dụng nuốt** — view coi mọi phím tới
+  lúc đang soạn là của bộ gõ. Nay từ đang soạn được chốt ngay khi ⌘ / ⌃ / ⌥ được nhấn, phím tắt tới ứng dụng như thường.
+- Ứng dụng winit: sau lần chốt ngoài lúc xử lý phím (đổi chế độ Anh / Việt bằng phím tắt, bộ gõ bị gỡ khỏi ô…), phím kế
+  tiếp bị nuốt — GTV nay gỡ marked text sau mọi lần chốt, không chỉ lần chốt bằng phím.
+- Ứng dụng winit: **click sang chỗ khác lúc đang soạn dở một từ rồi gõ tiếp thì từ cũ bị chèn lại ở chỗ mới** (`xin chao`,
+  click về đầu ô, `đi` → `chaod9i xin chao`) — click ở các ứng dụng này không tới bộ gõ. Nay khi sổ phím báo có click (hay
+  phím bộ gõ không thấy) từ phím trước, GTV chốt từ đang soạn trước khi xử lý phím mới.
+- Ứng dụng winit: chữ của phím không thuộc từ nào (dấu cách, dấu câu, số) nay cũng vào ô bằng một lần chốt của bộ gõ,
+  không để phím đi thẳng. egui xử lý các sự kiện của bộ gõ trước chữ của phím đi thẳng trong cùng một khung hình: gõ nhanh
+  `Nam, đại` đúng lúc ứng dụng khựng một nhịp thì dấu cách bị xếp sau phần đang soạn của từ kế tiếp và cả từ đó mất
+  (`Việt Nam, đại học` ra `Việt Nam, học`).
+
+### Thay đổi
+- Ứng dụng winit: từ đang soạn được **chốt sau 1 giây không gõ** (như ở ô Java soạn từng từ). Mũi tên, ⌫ bấm sau đó tới ứng
+  dụng như thường. Đổi lại, dấu gõ sau khi đã dừng hơn 1 giây giữa một từ không còn thêm được vào từ đó.
+
+### Lưu ý
+- RustCord (egui 0.29) hiện từ đang soạn như một **vùng chọn (bôi nền)** cho tới khi từ được chốt — bằng dấu cách, dấu câu,
+  ⏎, phím tắt, hay 1 giây không gõ. Đó là cách egui vẽ phần đang soạn; winit bỏ mọi lần thay chữ trực tiếp của bộ gõ, nên
+  không có cách gõ nào khác ở đó.
+- RustCord: mũi tên bấm **ngay** sau chữ cuối của một từ đang soạn (chưa gõ dấu cách, chưa quá 1 giây) bị egui bỏ một lần —
+  từ vẫn được chốt đúng, bấm lại là được. ⌫ xoá tới chữ cuối cùng của từ đang soạn thì chữ đó còn bôi nền: gõ tiếp, dấu
+  cách hay ⌫ lần nữa thay / xoá đúng nó; bấm mũi tên hay ⏎ lúc đó thì chữ ấy nằm lại.
+- Mới kiểm chứng trên RustCord 0.4.45 (winit 0.30.13, egui 0.29.1), chạy `--demo` trong IME Lab. Các ứng dụng winit khác
+  (egui bản khác, iced…) đi cùng đường đã sửa nhưng chưa được thử trên ứng dụng thật.
+
 ## 1.14.4 — 2026-12-07
 
 ### Sửa lỗi
