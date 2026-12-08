@@ -750,7 +750,7 @@ def run_rustcord(only=None, tag=None):
                 r["shot"] = shot(f"{label}-{name}")
                 typed = log_since(mark)
                 got = rustcord_read(bid)
-                lines = [l for l in typed.splitlines() if " phím " in l and "đo marked" not in l]
+                lines = [l for l in typed.splitlines() if " phím " in l and "đo marked" not in l and "đường phím: " not in l]
                 if name in RUSTCORD_RECORD:
                     r.update({"control": True, "expect": None, "expect_final": expect})
                 r.update({"final": got, "pass": got == expect, "ime_keys": len(lines),
@@ -759,7 +759,14 @@ def run_rustcord(only=None, tag=None):
                           # Bộ gõ bỏ từ đang soạn vì tưởng ô đã mất marked text (lỗi của 1.12 – 1.14.4 ở ô winit).
                           "marked_lost": typed.count("marked text đã mất"),
                           "idle_commits": typed.count("không gõ"), "modifier_commits": typed.count("phím bổ trợ được nhấn"),
-                          "clicks_seen": typed.count("click: "), "click_commits": typed.count("có click / phím")})
+                          "clicks_seen": typed.count("click: "), "click_commits": typed.count("có click / phím"),
+                          # Đường phím (bộ gõ có quyền gửi phím): số lần gửi ⌫ + chữ, số lần hoãn vì ứng dụng chậm, phím của
+                          # bộ gõ quay lại, độ trễ giao phím lớn nhất (ms), và số lần bộ gõ soạn từ (phải là 0 trên đường phím).
+                          "key_posts": typed.count("đường phím: gửi"), "key_deferred": typed.count("hoãn (ứng dụng chậm)"),
+                          "own_bs": typed.count("phím của bộ gõ tới (backspace)"),
+                          "own_text": typed.count("phím của bộ gõ tới (text)"),
+                          "lag_max": max([float(m) for m in re.findall(r"trễ ([0-9.]+) ms", typed)] or [0]),
+                          "composed": sum("[soạn (marked)" in l for l in lines)})
                 if name in RUSTCORD_RECORD:
                     r.pop("pass", None)
                 (OUT / "logs" / f"{label}-{name}.log").write_text(typed)

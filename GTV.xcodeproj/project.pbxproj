@@ -34,6 +34,7 @@
 		85FD4EC9B339DDF645008C36 /* TerminalScreenTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBD9DE142A7C26D8E0595822 /* TerminalScreenTests.swift */; };
 		895FE5A06609E7222E5D90E1 /* InputMethodKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D20BB3D8C69F6C5A30753353 /* InputMethodKit.framework */; };
 		8AC9242AC6506D3D3D52F561 /* Engine.swift in Sources */ = {isa = PBXBuildFile; fileRef = C942C41A08257D1C27DEDCBF /* Engine.swift */; };
+		93B5D61AC29F549165047D87 /* KeyField.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6289F979242AC25DFA564897 /* KeyField.swift */; };
 		97E905D9A7D26EF5D3A50FFA /* AppMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7BE67B802A8FA7F5580AC3A7 /* AppMenu.swift */; };
 		98BD6F049A72532A01E2D9D8 /* GTVInput.app in Embed Dependencies */ = {isa = PBXBuildFile; fileRef = 5113B87895D95941D7323D26 /* GTVInput.app */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		AB3EED20EBB4462FEECDEE1D /* SignalsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6E79A11DD17464ADC8C7062 /* SignalsTests.swift */; };
@@ -46,8 +47,10 @@
 		CB0E1FC622D4A30F178B12ED /* AppToolkit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8176DD8F6742152C7D40E1AF /* AppToolkit.swift */; };
 		CCE6AED1AD68BA08CFE2E4D6 /* Settings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E3C504A1435BA73CE275369 /* Settings.swift */; };
 		CDBD08879CFA21A2E6D6C462 /* DebugLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05AC7C50B20F8ED398081259 /* DebugLog.swift */; };
+		D4462FEAC83962A9E80F02E2 /* KeyFieldTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7CA0FFA9E8477A5F9682457 /* KeyFieldTests.swift */; };
 		D5BF06365DB391007B5D5B98 /* JavaAttach.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A5A7D5E05EF27656CB3CEED /* JavaAttach.swift */; };
 		D75477C469A22CF7F93067FB /* Session.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36ECC934EBB2131DFC903D8E /* Session.swift */; };
+		DA59E7F55A0670BA505ACEAE /* KeyPoster.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8ED3D05233FB80EEEE39A101 /* KeyPoster.swift */; };
 		EBD731229A701CED0C86F787 /* LiveInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D099114FBF9D6AB3C21D5A4 /* LiveInput.swift */; };
 		F2B1FFB4240C5A87E97D16C4 /* JavaDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7201BBDBA5BB66CE17F0318 /* JavaDetector.swift */; };
 		F7B98D9A82DBF7C05A174797 /* KeyWatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1ADA60B811868C2A49D79172 /* KeyWatch.swift */; };
@@ -108,6 +111,7 @@
 		52FF0AC8F47708857274EAA6 /* Updater.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Updater.swift; sourceTree = "<group>"; };
 		5E3C504A1435BA73CE275369 /* Settings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Settings.swift; sourceTree = "<group>"; };
 		61AA7C5CC11AC3862C10B7D5 /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = AppIcon.icns; sourceTree = "<group>"; };
+		6289F979242AC25DFA564897 /* KeyField.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyField.swift; sourceTree = "<group>"; };
 		651D73CBF80DB9EFE28F6BF4 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		661C0580E5E6B5E582BAD3D4 /* InputSources.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InputSources.swift; sourceTree = "<group>"; };
 		66F9980CA8AFA8219C3D2DA6 /* JavaWire.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JavaWire.swift; sourceTree = "<group>"; };
@@ -120,6 +124,7 @@
 		8AE1317FEFE440998EEC6D1D /* Carbon.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Carbon.framework; path = System/Library/Frameworks/Carbon.framework; sourceTree = SDKROOT; };
 		8C4829B78686F5EEDAAE4D2B /* InputController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InputController.swift; sourceTree = "<group>"; };
 		8DCC5FFA32B815F886682598 /* GTV.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = GTV.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		8ED3D05233FB80EEEE39A101 /* KeyPoster.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyPoster.swift; sourceTree = "<group>"; };
 		92A46C139EFA1902702308B9 /* SessionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionTests.swift; sourceTree = "<group>"; };
 		9E0AD2333CEFBE4AC1B693A6 /* EngineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EngineTests.swift; sourceTree = "<group>"; };
 		A7201BBDBA5BB66CE17F0318 /* JavaDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JavaDetector.swift; sourceTree = "<group>"; };
@@ -129,6 +134,7 @@
 		BAD40F1C897E90A79DF03B71 /* Tables.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tables.swift; sourceTree = "<group>"; };
 		C4A49584758611EDCD2A781A /* ForwardingTerminalWatchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ForwardingTerminalWatchTests.swift; sourceTree = "<group>"; };
 		C5FD2BD5169653BA694708AC /* StatusController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusController.swift; sourceTree = "<group>"; };
+		C7CA0FFA9E8477A5F9682457 /* KeyFieldTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyFieldTests.swift; sourceTree = "<group>"; };
 		C942C41A08257D1C27DEDCBF /* Engine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Engine.swift; sourceTree = "<group>"; };
 		D20BB3D8C69F6C5A30753353 /* InputMethodKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = InputMethodKit.framework; path = System/Library/Frameworks/InputMethodKit.framework; sourceTree = SDKROOT; };
 		D5FA6E566D772D44163306F7 /* JavaHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JavaHelper.swift; sourceTree = "<group>"; };
@@ -176,6 +182,7 @@
 				C942C41A08257D1C27DEDCBF /* Engine.swift */,
 				DE81AAF72880E93EC37D4CD8 /* ForwardingTerminalWatch.swift */,
 				66F9980CA8AFA8219C3D2DA6 /* JavaWire.swift */,
+				6289F979242AC25DFA564897 /* KeyField.swift */,
 				36ECC934EBB2131DFC903D8E /* Session.swift */,
 				6E550A019747430540301D38 /* Signals.swift */,
 				BAD40F1C897E90A79DF03B71 /* Tables.swift */,
@@ -215,6 +222,7 @@
 				0A5A7D5E05EF27656CB3CEED /* JavaAttach.swift */,
 				A7201BBDBA5BB66CE17F0318 /* JavaDetector.swift */,
 				D5FA6E566D772D44163306F7 /* JavaHelper.swift */,
+				8ED3D05233FB80EEEE39A101 /* KeyPoster.swift */,
 				1ADA60B811868C2A49D79172 /* KeyWatch.swift */,
 				0D099114FBF9D6AB3C21D5A4 /* LiveInput.swift */,
 				6A683909FBBF4463C94CF640 /* main.swift */,
@@ -253,6 +261,7 @@
 				9E0AD2333CEFBE4AC1B693A6 /* EngineTests.swift */,
 				C4A49584758611EDCD2A781A /* ForwardingTerminalWatchTests.swift */,
 				2B00FE665B91F1FC71BDCAE6 /* JavaWireTests.swift */,
+				C7CA0FFA9E8477A5F9682457 /* KeyFieldTests.swift */,
 				92A46C139EFA1902702308B9 /* SessionTests.swift */,
 				B6E79A11DD17464ADC8C7062 /* SignalsTests.swift */,
 				EBD9DE142A7C26D8E0595822 /* TerminalScreenTests.swift */,
@@ -502,6 +511,7 @@
 				B7731BE6BCB9AEDAED4111D5 /* EngineTests.swift in Sources */,
 				839C24892F589550B57AE333 /* ForwardingTerminalWatchTests.swift in Sources */,
 				59562F7FCFFC064ECA9A5B8C /* JavaWireTests.swift in Sources */,
+				D4462FEAC83962A9E80F02E2 /* KeyFieldTests.swift in Sources */,
 				75A385E61452BF063D50685B /* SessionTests.swift in Sources */,
 				AB3EED20EBB4462FEECDEE1D /* SignalsTests.swift in Sources */,
 				85FD4EC9B339DDF645008C36 /* TerminalScreenTests.swift in Sources */,
@@ -521,6 +531,7 @@
 				D5BF06365DB391007B5D5B98 /* JavaAttach.swift in Sources */,
 				F2B1FFB4240C5A87E97D16C4 /* JavaDetector.swift in Sources */,
 				53231721D75349BD346B3B45 /* JavaHelper.swift in Sources */,
+				DA59E7F55A0670BA505ACEAE /* KeyPoster.swift in Sources */,
 				F7B98D9A82DBF7C05A174797 /* KeyWatch.swift in Sources */,
 				EBD731229A701CED0C86F787 /* LiveInput.swift in Sources */,
 				27E517B3F7827B5E51EA4349 /* Modes.swift in Sources */,
@@ -546,6 +557,7 @@
 				8AC9242AC6506D3D3D52F561 /* Engine.swift in Sources */,
 				C1AA3D28C16D83E9B3712DF9 /* ForwardingTerminalWatch.swift in Sources */,
 				C7392605C7027CF2F916A195 /* JavaWire.swift in Sources */,
+				93B5D61AC29F549165047D87 /* KeyField.swift in Sources */,
 				D75477C469A22CF7F93067FB /* Session.swift in Sources */,
 				635A30639264B1338906C7F6 /* Signals.swift in Sources */,
 				79C7FA9AAB3F6EEB7F81CEE2 /* Tables.swift in Sources */,
