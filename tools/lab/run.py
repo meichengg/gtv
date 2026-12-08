@@ -713,6 +713,49 @@ def rustcord_read(bid):
     return got
 
 
+def rustcord_frames(bid, label):
+    """Người gõ THẤY gì giữa hai phím: quay màn hình lúc gõ "d9a38ng ca61p tuye65t d9o61i" từng phím một, rồi đọc chữ ở ô soạn
+    tin trong từng khung hình (tools/lab/frames.swift). Khung hình nào hiện phím dấu nguyên văn (một chữ số) là chữ giật —
+    bản 1.15 trên đường phím hiện "đa3", "viêt5"… một khung hình ở mọi phím dấu rồi mới sửa. Chỉ ghi lại: `raw_frames` là số
+    khung hình khác nhau có chữ số 3 5 6 8 9 (không tính 0, 1: dễ đọc nhầm từ o, i, l)."""
+    r = {"terminal": label, "style": "-", "test": "frames", "expect": None, "control": True,
+         "expect_final": "đẳng cấp tuyệt đối"}
+    mov = OUT / "shots" / f"{label}-frames.mov"
+    try:
+        configure("vni", "auto")
+        drv(bid, "{CMDA}{WAIT200}{BS}", 30)
+        time.sleep(0.8)
+        mark = log_mark()
+        rec = subprocess.Popen(["screencapture", "-v", "-x", "-V", "14", str(mov)],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        time.sleep(2.5)
+        drv(bid, "d9a38ng ca61p tuye65t d9o61i", 180)
+        try:
+            rec.wait(timeout=40)
+        except subprocess.TimeoutExpired:
+            rec.terminate()
+        time.sleep(0.5)
+        typed = log_since(mark)
+        got = rustcord_read(bid)
+        if not mov.exists() or mov.stat().st_size < 10_000:
+            err = (rec.stderr.read() or b"").decode("utf-8", "replace")[:200] if rec.stderr else ""
+            raise RuntimeError(f"không quay được màn hình: {err}")
+        # Ô soạn tin của RustCord trên màn hình 1024×768 của máy lab: dòng chữ ở y ≈ 655–685, từ x ≈ 440.
+        out = subprocess.run([str(L / "frames"), str(mov), "440", "652", "340", "34"],
+                             capture_output=True, text=True, check=False)
+        data = json.loads(out.stdout) if out.stdout.strip().startswith("{") else {"frames": 0, "changes": []}
+        texts = [c["text"] for c in data["changes"]]
+        raw = [t for t in texts if re.search(r"[35689]", t)]
+        r.update({"final": got, "frames": data["frames"], "changes": len(texts), "seen": texts[:120],
+                  "raw_frames": len(raw), "raw_seen": raw[:12], "keys_held": typed.count("giữ phím, sửa"),
+                  "key_posts": typed.count("đường phím: gửi"), "frames_error": out.stderr[:200]})
+        (OUT / "logs" / f"{label}-frames.log").write_text(typed)
+    except Exception as e:  # noqa: BLE001
+        r["error"] = str(e)
+    print(f"{label}/frames", json.dumps(r, ensure_ascii=False), flush=True)
+    return r
+
+
 def run_rustcord(only=None, tag=None):
     """RustCord chạy --demo (Discord giả lập, không cần tài khoản): mở thẳng kênh #general, ô soạn tin tự nhận focus. Gõ từng
     bài rồi đọc lại ô bằng ⌘A ⌘C. Thêm một bài ở ô tìm của bảng chuyển nhanh (⌘K — ô một dòng). Không đổi chế độ Anh/Việt
@@ -773,7 +816,13 @@ def run_rustcord(only=None, tag=None):
                           "key_posts": typed.count("đường phím: gửi"), "key_deferred": typed.count("hoãn (ứng dụng chậm)"),
                           "own_bs": typed.count("⌫ của bộ gõ tới"), "own_commits": typed.count("⌫ mang chữ tới"),
                           "lag_max": max([float(m) for m in re.findall(r"trễ ([0-9.]+) ms", typed)] or [0]),
-                          "composed": sum("[soạn (marked)" in l for l in lines)})
+                          "composed": sum("[soạn (marked)" in l for l in lines),
+                          # Mỗi lần sửa: phím đầu của nó quay lại bộ gõ sau bao lâu kể từ lúc bộ gõ trả lời ứng dụng (ms),
+                          # khoảng hở lớn nhất giữa hai phím liền nhau của nó (ms), số lần sửa có loạt phím tới rời rạc (ứng
+                          # dụng kịp vẽ một khung hình giữa chừng), số phím của người dùng bộ gõ giữ lại.
+                          "edit_waits": [float(m) for m in re.findall(r"lần sửa tới sau ([0-9.]+) ms", typed)],
+                          "edit_gaps": [float(m) for m in re.findall(r"lần sửa tới sau [0-9.]+ ms, hở ([0-9.]+) ms", typed)],
+                          "edits_split": typed.count("RỜI"), "keys_held": typed.count("giữ phím, sửa")})
                 if name in RUSTCORD_RECORD:
                     r.pop("pass", None)
                 (OUT / "logs" / f"{label}-{name}.log").write_text(typed)
@@ -782,6 +831,8 @@ def run_rustcord(only=None, tag=None):
                 shot(f"{label}-{name}-error")
             rows.append(r)
             print(f"{label}/{name}", json.dumps(r, ensure_ascii=False), flush=True)
+        if not only or "frames" in only:
+            rows.append(rustcord_frames(bid, label))
         # Ô tìm của bảng chuyển nhanh (TextEdit một dòng của egui).
         if not only or "switcher" in only:
             r = {"terminal": label, "style": "-", "test": "switcher", "expect": "đẳng cấp"}
