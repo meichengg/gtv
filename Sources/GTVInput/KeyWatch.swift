@@ -112,6 +112,9 @@ final class KeyWatch {
     }
     #endif
 
+    /// Bộ gõ vừa gửi `n` phím chữ (đường phím) có thể không quay lại bộ gõ: bộ đếm của hệ thống vẫn tính chúng.
+    func expectUnseen(_ n: Int) { ledger.expectUnseen(n) }
+
     /// Bộ gõ vừa gắn vào một ô nhập liệu, hoặc vừa có click: những gì xảy ra trước đó không còn liên quan.
     func rebase() {
         detectCounterMode()
