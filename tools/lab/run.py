@@ -196,6 +196,19 @@ WEB_FLASH_TESTS = [
     ("flash-first-tone", "vni", "{WAIT1300}d9i a1 o6ng d9a38ng ", "đi á ông đẳng ", 120),
 ]
 FLASH_NAMES = {t[0] for t in WEB_FLASH_TESTS}
+# Ô soạn thảo Slate thật (ô soạn tin của Discord: Dorion — WebKit, Discord desktop — Electron). Ô rỗng của Slate giữ một ký tự
+# không hiện gì trong trang và báo con trỏ ở SAU nó; chữ đầu tiên gõ vào thay chỗ ký tự đó, con trỏ vẫn ở 1. Người dùng báo
+# 2026-12-08 ở Dorion: từ đầu tiên ra "d9ẳng" (gõ thong thả) / "d9a38ng" (gõ nhanh, và sau "đẳng" ⌘⌫ gõ lại). Mỗi bài bắt đầu
+# từ ô rỗng, nên từ đầu của mọi bài đều qua chỗ đó.
+SLATE_TESTS = [
+    ("slate-first-slow", "vni", "d9a38ng", "đẳng", 190),
+    ("slate-first-fast", "vni", "d9a38ng", "đẳng", 45),
+    ("slate-first-telex", "telex", "ddawngr", "đẳng", 120),
+    ("slate-cmdbs-retype", "vni", "d9a38ng{CMDBS}{WAIT400}d9a38ng", "đẳng", 110),
+    ("slate-cmdbs-retype-slow", "vni", "d9a38ng{CMDBS}{WAIT700}d9a38ng ca61p", "đẳng cấp", 190),
+    ("slate-bs-all-retype", "vni", "d9a{BS}{BS}{BS}{WAIT300}d9a38ng ", "đẳng ", 120),
+    ("slate-one-letter", "vni", "a1 o6ng ", "á ông ", 150),
+]
 # Ô chat kiểu Telegram (field --chat): ứng dụng tự xử lý ⏎ trước bộ gõ rồi xoá trắng ô — bộ gõ còn giữ từ cuối của tin vừa gửi
 # mà con trỏ đã về 0. Nhật ký máy người dùng 2026-11-26: từ đầu của tin kế tiếp đi nguyên văn ("d9a38ng"), rồi xoá gõ lại ở đầu ô
 # thì bị soạn có gạch chân. Kết quả: các tin đã gửi cách nhau bằng "⏎", rồi chữ còn trong ô.
@@ -258,8 +271,11 @@ BROWSERS = {
     # Gecko (Firefox, Zen): trả lời bộ gõ từ một bộ đệm chỉ cập nhật khi trang báo về, không hỏi đồng bộ sang trang được.
     "firefox": ("/Applications/Firefox.app", "org.mozilla.firefox"),
     "zen": ("/Applications/Zen.app", "app.zen-browser.zen"),
+    # WebKit (Safari; cùng lõi với WKWebView của các ứng dụng Tauri như Dorion).
+    "safari": ("/Applications/Safari.app", "com.apple.Safari"),
 }
-PAGE_KINDS = {"": "", "slow": "?slow=100", "ec": "?ec=1", "ce": "?ce=1", "ac": "?ac=1"}
+# "slate": ô soạn thảo Slate thật (thư viện của ô soạn tin Discord — Dorion, Serein web…), nạp từ unpkg.
+PAGE_KINDS = {"": "", "slow": "?slow=100", "ec": "?ec=1", "ce": "?ce=1", "ac": "?ac=1", "slate": "?slate=1"}
 FIREFOX_PREFS = {
     "browser.shell.checkDefaultBrowser": False, "browser.aboutwelcome.enabled": False,
     "browser.startup.homepage_override.mstone": "ignore", "startup.homepage_welcome_url": "",
@@ -289,6 +305,9 @@ def browser_of(app):
 
 def open_browser(name, url):
     path, _ = BROWSERS[name]
+    if name == "safari":
+        sh(["open", "-a", path, url])
+        return
     # Cài bằng Homebrew cask có cờ quarantine: hộp thoại Gatekeeper "downloaded from the Internet" chặn lab.
     if sh(["xattr", "-dr", "com.apple.quarantine", path]).returncode:
         sh(["sudo", "-n", "xattr", "-dr", "com.apple.quarantine", path])
@@ -304,6 +323,9 @@ def open_browser(name, url):
 
 
 def close_browser(name):
+    if name == "safari":
+        sh(["pkill", "-x", "Safari"])
+        return
     sh(["pkill", "-f", f"{name}-profile"])
 FIELD_APP = L / "GTVField.app"
 FIELD_ID = "com.gtv.lab.field"
@@ -1117,6 +1139,7 @@ const send = () => fetch('/t', {method: 'POST', body: value()});
 // ?slow=N: trang bận N ms ở mỗi phím (như VS Code / Zalo lúc nặng) — bộ đệm của Chromium chậm vài phím.
 const slow = +(q.get('slow') || 0);
 const box = 'width:640px;height:160px;font:18px monospace;border:1px solid #888;white-space:pre-wrap;outline:none';
+let deferReady = false;
 if (q.get('ec')) {
   // ?ec=1: ô dùng EditContext như VS Code (từ 1.101): trang tự giữ chữ + con trỏ, tự xử lý ⌫ / ⌥⌫ / ⌘⌫ / ⏎ ở keydown, rồi
   // đặt lại chữ và vùng chọn của EditContext theo mô hình. Chromium chỉ báo lại cho phía trình duyệt khi vùng chọn đổi:
@@ -1165,6 +1188,38 @@ if (q.get('ec')) {
   value = () => text;
   clear = () => { text = ''; caret = 0; sync(); };
   focus = () => e.focus();
+} else if (q.get('slate')) {
+  // ?slate=1: ô soạn thảo Slate thật (React + slate-react), như ô soạn tin của Discord. Ô rỗng của Slate giữ một ký tự
+  // không hiện gì (U+FEFF) trong trang; chữ đầu tiên gõ vào thay chỗ nó.
+  deferReady = true;
+  const host = document.createElement('div');
+  host.style = box;
+  t.replaceWith(host);
+  let editor = null;
+  const load = src => new Promise((ok, bad) => {
+    const s = document.createElement('script');
+    s.src = src; s.onload = ok; s.onerror = bad;
+    document.head.appendChild(s);
+  });
+  value = () => editor ? editor.children.map(n => Slate.Node.string(n)).join('\\n') : '';
+  clear = () => {
+    if (!editor) return;
+    Slate.Transforms.select(editor, {anchor: Slate.Editor.start(editor, []), focus: Slate.Editor.end(editor, [])});
+    Slate.Transforms.delete(editor);
+  };
+  focus = () => { if (editor) { try { SlateReact.ReactEditor.focus(editor); } catch (e) {} } };
+  (async () => {
+    await load('https://unpkg.com/react@18.3.1/umd/react.production.min.js');
+    await load('https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js');
+    await load('https://unpkg.com/slate@0.103.0/dist/slate.js');
+    await load('https://unpkg.com/slate-react@0.102.0/dist/slate-react.js');
+    editor = SlateReact.withReact(Slate.createEditor());
+    const app = React.createElement(SlateReact.Slate,
+      {editor, initialValue: [{type: 'paragraph', children: [{text: ''}]}], onChange: send},
+      React.createElement(SlateReact.Editable, {spellCheck: false, style: {minHeight: '140px', outline: 'none'}}));
+    ReactDOM.createRoot(host).render(app);
+    setTimeout(() => { focus(); fetch('/ready', {method: 'POST', body: '1'}); }, 600);
+  })().catch(err => { document.title = 'slate: ' + err; });
 } else if (q.get('ce')) {
   // ?ce=1: ô contenteditable như ô chat của Zalo / Claude / Slack.
   const e = document.createElement('div');
@@ -1202,7 +1257,7 @@ setInterval(async () => {
   const c = await (await fetch('/cmd')).text();
   if (c === 'clear') { clear(); send(); }
 }, 100);
-fetch('/ready', {method: 'POST', body: '1'});
+if (!deferReady) fetch('/ready', {method: 'POST', body: '1'});
 </script>"""
 
     def __init__(self, out_file, ready):
@@ -1277,7 +1332,8 @@ def run_app_suite(app, only=None, tag=None):
             if not pathlib.Path(BROWSERS[name][0]).exists():
                 return [{"terminal": app, "test": "-", "error": f"chưa cài {name}"}]
             web = _Web(out_file, ready)
-            tests = {"": CHROME_TESTS, "slow": CHROME_SLOW_TESTS, "ac": WEB_AC_TESTS}.get(kind, WEB_EDIT_TESTS)
+            tests = {"": CHROME_TESTS, "slow": CHROME_SLOW_TESTS, "ac": WEB_AC_TESTS,
+                     "slate": SLATE_TESTS + WEB_EDIT_TESTS}.get(kind, WEB_EDIT_TESTS)
             open_browser(name, f"http://127.0.0.1:{web.port}/{PAGE_KINDS[kind]}")
             bid, pid = BROWSERS[name][1], None
         else:
