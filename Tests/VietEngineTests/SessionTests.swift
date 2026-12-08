@@ -93,6 +93,73 @@ private final class Field: TextClient {
     }
 }
 
+/// Ô soạn thảo kiểu Slate trong WebKit (ô soạn tin của Discord ở Dorion): lúc rỗng, trang giữ một ký tự không hiện gì (U+FEFF)
+/// và báo con trỏ ở SAU nó (vị trí 1). Chữ đầu tiên gõ vào thay chỗ ký tự đó — con trỏ vẫn báo 1. Xoá hết chữ thì ký tự đó
+/// trở lại. Mọi câu trả lời đều tức thời (ô không chậm).
+private final class SlateLikeField: TextClient {
+    private static let hole: [UInt16] = [0xFEFF]
+    /// Chữ thật của ô (không tính ký tự giữ chỗ).
+    var units: [UInt16] = []
+    private var caret = 0
+    let session = Session()
+    var options = EngineOptions()
+    var now = 0.0
+
+    var text: String { String(decoding: units, as: UTF16.self) }
+    private var shown: [UInt16] { units.isEmpty ? Self.hole : units }
+
+    func currentTime() -> Double { now }
+    func selectedRange() -> (location: Int, length: Int)? { (units.isEmpty ? 1 : caret, 0) }
+    func text(location: Int, length: Int) -> String? {
+        let all = shown
+        guard location >= 0, length >= 0, location + length <= all.count else { return nil }
+        return String(decoding: all[location..<location + length], as: UTF16.self)
+    }
+    func replaceText(location: Int, length: Int, with s: String) {
+        if units.isEmpty {
+            units = Array(s.utf16)          // chữ thay chỗ ký tự giữ chỗ, bất kể vùng bộ gõ đưa
+            caret = units.count
+            return
+        }
+        let from = min(max(0, location), units.count)
+        let to = min(units.count, from + max(0, length))
+        units.replaceSubrange(from..<to, with: Array(s.utf16))
+        caret = from + s.utf16.count
+    }
+    func setMarkedText(_ text: String) {}
+    func insertText(_ text: String) { replaceText(location: caret, length: 0, with: text) }
+    func replaceViaMarkedText(location: Int, length: Int, with text: String) { replaceText(location: location, length: length, with: text) }
+
+    /// Gõ `keys` ("\u{8}": ⌫), mỗi phím cách phím trước `gap` giây.
+    func type(_ keys: String, gap: Double = 0.12) {
+        for k in keys {
+            now += gap
+            if k == "\u{8}" {
+                if !session.handle(.backspace, self, options: options, forceMarked: false), caret > 0, !units.isEmpty {
+                    units.remove(at: caret - 1)
+                    caret -= 1
+                }
+            } else if !session.handle(.char(k), self, options: options, forceMarked: false) {
+                insertText(String(k))
+            }
+        }
+    }
+
+    /// Trang tự xoá ô (JavaScript): bộ gõ không thấy gì.
+    func clearedByPage() {
+        units = []
+        caret = 0
+    }
+
+    /// ⌘⌫: ứng dụng xoá cả dòng; bộ gõ chỉ thấy một phím tắt.
+    func deleteLine() {
+        now += 0.2
+        _ = session.handle(.other, self, options: options, forceMarked: false)
+        units = []
+        caret = 0
+    }
+}
+
 /// Ô có bộ đệm chậm như Chromium / Electron: bộ gõ đọc vị trí con trỏ và chữ từ một bản chụp chỉ cập nhật khi `flush()`
 /// (trang báo lại), còn phím và lần sửa của bộ gõ áp dụng ngay, theo thứ tự, lên văn bản thật. `backspaceAlways`: ⌫ luôn
 /// chạy cả khi bộ gõ trả lời đã xử lý (Chromium).
@@ -2875,6 +2942,60 @@ final class SessionTests: XCTestCase {
 
     /// RustCord (egui trên winit): người dùng báo 2026-12-07 — gõ "đẳng cấp" ra "938 c", chữ "c" còn bôi nền. Bộ gõ tin câu
     /// trả lời "ô không còn marked text" (luôn như vậy ở view của winit) nên bỏ từ đang soạn ở phím thứ hai của mọi từ.
+    /// Dorion (Discord trong WebKit, ô soạn thảo Slate): người dùng báo từ đầu tiên của tin ra "d9ẳng", và gõ "đẳng", ⌘⌫ rồi gõ
+    /// lại thì ra "d9a38ng". Ô rỗng báo con trỏ ở 1 và chữ đầu tiên không làm con trỏ "nhích".
+    func testSlateLikeFieldFirstWord() {
+        let f = SlateLikeField()
+        f.options.method = .vni
+        f.type("d9a38ng ca61p ")
+        XCTAssertEqual(f.text, "đẳng cấp ")
+        f.deleteLine()
+        f.type("d9a38ng")
+        XCTAssertEqual(f.text, "đẳng")
+        f.deleteLine()
+        f.type("d9a38ng tuye65t d9o61i")
+        XCTAssertEqual(f.text, "đẳng tuyệt đối")
+    }
+
+    func testSlateLikeFieldFastAndTelex() {
+        for gap in [0.03, 0.12, 0.4] {
+            let f = SlateLikeField()
+            f.options.method = .vni
+            f.type("d9a38ng", gap: gap)
+            XCTAssertEqual(f.text, "đẳng", "nhịp \(gap)")
+            let t = SlateLikeField()
+            t.options.method = .telex
+            t.type("ddawngr caaps", gap: gap)
+            XCTAssertEqual(t.text, "đẳng cấp", "nhịp \(gap)")
+        }
+    }
+
+    /// Ô tự xoá chữ (trang xoá bằng JavaScript) lúc bộ gõ còn nhớ một từ, rồi người dùng đổi VNI → Telex: từ gõ sau đó bắt đầu
+    /// bằng một lần đọc lại ô — phải gõ theo Telex, không theo kiểu gõ của từ cũ.
+    func testSlateLikeFieldOptionsAfterFieldClearedItself() {
+        let f = SlateLikeField()
+        f.options.method = .vni
+        f.type("d9a38ng")
+        XCTAssertEqual(f.text, "đẳng")
+        f.clearedByPage()
+        f.options.method = .telex
+        f.now += 1.2
+        f.type("ddawngr caaps")
+        XCTAssertEqual(f.text, "đẳng cấp")
+    }
+
+    /// Xoá lùi hết chữ (ký tự giữ chỗ trở lại) rồi gõ tiếp.
+    func testSlateLikeFieldBackspaceToEmpty() {
+        let f = SlateLikeField()
+        f.options.method = .vni
+        f.type("d9\u{8}d9a38ng")
+        XCTAssertEqual(f.text, "đẳng")
+        let g = SlateLikeField()
+        g.options.method = .vni
+        g.type("vie65t\u{8}\u{8}\u{8}\u{8}tie61ng ")
+        XCTAssertEqual(g.text, "tiếng ")
+    }
+
     func testEguiOnWinitUserReport() {
         let old = EguiField(trust: true, rawPlain: true)
         old.type("d9a38ng c")
