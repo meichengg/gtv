@@ -159,7 +159,10 @@ final class KeyWatch {
     /// mà bộ gõ thấy và phím này có phím / click nào bộ gõ không thấy không.
     /// `terminal`: ô nhập liệu của app terminal (chỉ ở đó các tín hiệu này được dùng: đọc trạng thái liên tục, hẹn kiểm tra).
     /// `throughIME`: ô mà mọi phím đặc biệt (⌫, mũi tên, ⏎) đều qua bộ gõ (ô web Chromium) — chỉ click mới đi vòng.
-    func observe(_ event: NSEvent, terminal: Bool, throughIME: Bool = false) -> KeyGap {
+    /// `everyKeyArrives`: ô mà MỌI phím đều qua bộ gõ, và bộ gõ tự gửi phím vào đó (đường phím của ứng dụng winit): phím hệ
+    /// thống đã đếm mà bộ gõ chưa thấy chỉ là phím còn trên đường (của người dùng, hay ⌫ bộ gõ vừa gửi) — không phải phím đi
+    /// vòng, không phải lý do để ngừng sửa chữ. Chỉ click và phím tắt (⌘ / ⌃ / ⌥) mới là ngắt.
+    func observe(_ event: NSEvent, terminal: Bool, throughIME: Bool = false, everyKeyArrives: Bool = false) -> KeyGap {
         if !counterModeKnown {
             let before = counterMode
             detectCounterMode()
@@ -283,7 +286,8 @@ final class KeyWatch {
             }
             #endif
         case .exact:
-            let exact = exactGap(event, modifier: modifier, keyModifier: keyModifier, quietChecks: terminal)
+            let exact = exactGap(event, modifier: modifier, keyModifier: keyModifier, quietChecks: terminal,
+                                 everyKeyArrives: everyKeyArrives)
             gap = lostClicks > 0 ? .bypassed : exact        // click bỏ khỏi sổ mà chưa báo (sổ đầy)
         }
         return gap
@@ -299,7 +303,8 @@ final class KeyWatch {
     /// Độ trễ lớn nhất từ lúc bấm tới lúc ứng dụng nhận phím (IME Lab: 1–60 ms), cộng một chu kỳ đọc trạng thái.
     private static let maxDelivery = 0.06 + LiveInput.interval
 
-    private func exactGap(_ event: NSEvent, modifier: Bool, keyModifier: Bool, quietChecks: Bool) -> KeyGap {
+    private func exactGap(_ event: NSEvent, modifier: Bool, keyModifier: Bool, quietChecks: Bool,
+                          everyKeyArrives: Bool = false) -> KeyGap {
         let since = Self.secondsSinceKeyDown()           // trước bộ đếm
         let count = Self.keyDownCount()
         let verdict = ledger.observe(KeyReading(keyDownCount: count, timestamp: event.timestamp, keyCode: event.keyCode,
@@ -315,7 +320,8 @@ final class KeyWatch {
             var take: [PressLog.Press] = []
             if var acc = accounted {
                 let ordered = log.pending.sorted { self.ledger.unwrapped($0.count) < self.ledger.unwrapped($1.count) }
-                for press in ordered where press.key != nil && self.ledger.unwrapped(press.count) <= acc {
+                // (Ô mà mọi phím đều tới bộ gõ: lần nhấn phím chưa tới chỉ là phím còn trên đường — để nguyên, lúc tới sẽ khớp.)
+                for press in ordered where !everyKeyArrives && press.key != nil && self.ledger.unwrapped(press.count) <= acc {
                     take.append(press)
                     acc += 1
                 }
@@ -348,6 +354,12 @@ final class KeyWatch {
         DebugLog.write("sổ phím: \(verdict)\(pointerMoved ? ", có click" : "")\(modifier ? ", có ⌘/⌃/⌥" : "")\(missedKeys > 0 ? ", lỡ \(missedKeys) phím đặc biệt" : "")\(missedClick ? ", click" : "") phím \(event.keyCode)\(event.isARepeat ? " (lặp)" : "") đếm \(count), tới sau \(String(format: "%.2f", delivery)) ms")
         #endif
         if missedKeys > 0 || missedClick { return .bypassed }
+        if everyKeyArrives {
+            // Sổ phím không nói gì ở đây: phím đã đếm mà chưa thấy là phím còn trên đường, kể cả khi ứng dụng khựng lâu hơn
+            // khoảng chờ của sổ (IME Lab 47995521744: bảng chuyển nhanh của RustCord trên máy lab lấy phím ra từng đợt cách
+            // nhau 330 ms — sổ kết luận "có phím đi vòng" và từ đang gõ bị bỏ oan). Chỉ click và phím tắt là ngắt.
+            return pointerMoved || (modifier && !keyModifier) ? .interrupted : .none
+        }
         return pointerMoved ? .interrupted : verdict.gap(modifierPressed: modifier && !keyModifier)
     }
 
