@@ -906,7 +906,7 @@ final class GTVInputController: IMKInputController {
         if late, Self.keySettle < 6_000 {
             Self.keySettle = min(6_000, max(Self.keySettle, Settings.shared.keySettleMicros) * 2)
         }
-        DebugLog.event("đường phím: lần sửa tới sau \(String(format: "%.1f", wait * 1000)) ms, hở \(String(format: "%.1f", edit.maxGap * 1000)) ms\(late ? " — RỜI, có thể đã nháy" : ""), nán \(max(Self.keySettle, Settings.shared.keySettleMicros)) µs")
+        DebugLog.event("đường phím: lần sửa tới sau \(String(format: "%.1f", wait * 1000)) ms, hở \(String(format: "%.1f", edit.maxGap * 1000)) ms\(late ? " — RỜI, có thể đã nháy" : ""), nán \(max(Self.keySettle, Settings.shared.keySettleMicros)) µs, nấc \(KeyPoster.shared.tap.rawValue)")
     }
 
     private func leaveKeyRoute() {
@@ -953,6 +953,7 @@ final class GTVInputController: IMKInputController {
         }
         if keyField.expired() {
             DebugLog.event("đường phím: phím đã gửi không tới, bỏ từ đang gõ (\(bundleID))")
+            KeyPoster.shared.demote()
             session.reset()
             keyField.reset()
         } else if gap.drops {
