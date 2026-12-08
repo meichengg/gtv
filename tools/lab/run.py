@@ -681,14 +681,20 @@ RUSTCORD_TESTS = [
     ("vni-enter-send", "vni", "d9a38ng ca61p{RET}{WAIT300}tuye65t d9o61i", "tuyệt đối", 45),
     # Click vào đầu ô soạn (x=449, y=668 trên màn hình 1024×768 của máy lab) rồi gõ tiếp ở đó: sau khi ngừng gõ hơn 1 s, và
     # ngay lúc từ còn đang soạn (click ở RustCord không tới bộ gõ; bản chưa sửa dựng lại từ cũ ở chỗ mới: "chaod9i xin chao").
-    ("click-idle", "vni", "xin chao{WAIT2000}{CLICK:449,668}{WAIT400}d9i ", "đi xin chao", 45),
+    # (Phím đầu sau click cách phím kế tiếp 80 ms như tay người: trình gõ của lab gõ từng cặp phím cách nhau 2 ms, và trên
+    # macOS 27 phím tới trong vòng 5 ms sau một phím có click xen trước thì không biết được nó bấm trước hay sau click.)
+    ("click-idle", "vni", "xin chao{WAIT2000}{CLICK:449,668}{WAIT400}d{WAIT80}9i ", "đi xin chao", 45),
     # (300 ms giữa chữ cuối và click: máy lab vẽ chậm tới mức click tới cùng khung hình với chữ cuối, egui xử lý click trước
     # chữ đó — lab 47788043247: "chaođi xin cha". Tay người không click được trong vòng một khung hình sau phím.)
-    ("click-now", "vni", "xin chao{WAIT300}{CLICK:449,668}{WAIT400}d9i ", "đi xin chao", 45),
+    ("click-now", "vni", "xin chao{WAIT300}{CLICK:449,668}{WAIT400}d{WAIT80}9i ", "đi xin chao", 45),
 ]
 # Chỉ ghi lại, không chấm: mũi tên bấm NGAY sau từ đang soạn — egui 0.29 bỏ phím đó một lần (từ vẫn được chốt đúng); ⌫ xoá
 # hết từ đang soạn rồi mũi tên — chữ cuối của từ còn lại.
 RUSTCORD_RECORD = {
+    # Hai phím đầu sau click cách nhau 2 ms (nhịp của trình gõ, không phải tay người): chỉ ghi lại.
+    "click-burst": ("vni", "xin chao{WAIT2000}{CLICK:449,668}{WAIT400}d9i ", "đi xin chao", 45),
+    # ⏎ ngay sau một từ Telex phải trả lại phím đã gõ: xem ảnh chụp — tin gửi đi phải là "xin user".
+    "telex-enter-restore": ("telex", "xin user{RET}{WAIT600}ok", "ok", 45),
     "vni-arrow-now": ("vni", "vie65t{LEFT}x ", "việx t", 45),
     "vni-bs-all-now": ("vni", "xin ab{BS}{BS}{LEFT}{RIGHT}cd ", "xin cd ", 45),
 }
@@ -750,7 +756,7 @@ def run_rustcord(only=None, tag=None):
                 r["shot"] = shot(f"{label}-{name}")
                 typed = log_since(mark)
                 got = rustcord_read(bid)
-                lines = [l for l in typed.splitlines() if " phím " in l and "đo marked" not in l]
+                lines = [l for l in typed.splitlines() if " phím " in l and "đo marked" not in l and "đường phím: " not in l]
                 if name in RUSTCORD_RECORD:
                     r.update({"control": True, "expect": None, "expect_final": expect})
                 r.update({"final": got, "pass": got == expect, "ime_keys": len(lines),
@@ -759,7 +765,13 @@ def run_rustcord(only=None, tag=None):
                           # Bộ gõ bỏ từ đang soạn vì tưởng ô đã mất marked text (lỗi của 1.12 – 1.14.4 ở ô winit).
                           "marked_lost": typed.count("marked text đã mất"),
                           "idle_commits": typed.count("không gõ"), "modifier_commits": typed.count("phím bổ trợ được nhấn"),
-                          "clicks_seen": typed.count("click: "), "click_commits": typed.count("có click / phím")})
+                          "clicks_seen": typed.count("click: "), "click_commits": typed.count("có click / phím"),
+                          # Đường phím (bộ gõ có quyền gửi phím): số lần gửi ⌫ + chữ, số lần hoãn vì ứng dụng chậm, phím của
+                          # bộ gõ quay lại, độ trễ giao phím lớn nhất (ms), và số lần bộ gõ soạn từ (phải là 0 trên đường phím).
+                          "key_posts": typed.count("đường phím: gửi"), "key_deferred": typed.count("hoãn (ứng dụng chậm)"),
+                          "own_bs": typed.count("⌫ của bộ gõ tới"), "own_commits": typed.count("⌫ mang chữ tới"),
+                          "lag_max": max([float(m) for m in re.findall(r"trễ ([0-9.]+) ms", typed)] or [0]),
+                          "composed": sum("[soạn (marked)" in l for l in lines)})
                 if name in RUSTCORD_RECORD:
                     r.pop("pass", None)
                 (OUT / "logs" / f"{label}-{name}.log").write_text(typed)
