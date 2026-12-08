@@ -54,6 +54,17 @@ final class Settings {
         didSet { defaults.set(hotkey.rawValue, forKey: "hotkey"); changed() }
     }
     private(set) var markedApps: Set<String>
+    /// Ứng dụng winit (RustCord, Serein…): khi đã có quyền gửi phím thì gõ không soạn từ, sửa chữ bằng phím ⌫ + chữ. Tắt (hoặc
+    /// không có quyền): soạn từng từ như trước.
+    var winitKeys: Bool {
+        get { defaults.object(forKey: "winitKeyRoute") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "winitKeyRoute") }
+    }
+    /// Đường phím: nán lại bấy nhiêu micro giây sau khi gửi phím sửa (xem `InputController.postKeyEdit`).
+    var keySettleMicros: UInt32 {
+        let v = defaults.integer(forKey: "keySettleMicros")
+        return v > 0 ? UInt32(min(v, 20_000)) : 1_500
+    }
     /// Phát âm báo của hệ thống khi người dùng chuyển Anh/Việt (phím tắt, menu).
     var playSwitchSound: Bool {
         didSet { defaults.set(playSwitchSound, forKey: "playSwitchSound") }
