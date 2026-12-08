@@ -14,6 +14,13 @@ note trên trang GitHub Releases (workflow `Release`). Phiên bản phải khớ
   phím — winit chỉ không chuyển phím cho ứng dụng khi bộ gõ vừa chốt chữ — rồi gửi lần sửa xoá ký tự đó cùng phần chữ khác
   và chốt chữ mới. Khung hình ứng dụng vẽ ở giữa (nếu có) trông y như trước khi gõ phím; khung kế tiếp là chữ đã sửa xong.
   Chữ thường vẫn đi thẳng vào ô, không qua bước nào.
+- **Đường phím: các phím ⌫ của một lần sửa tới ứng dụng rời rạc, chữ co lại từng nấc rồi mới hiện chữ mới.** 1.15 đưa phím
+  vào đầu luồng sự kiện của hệ thống (tầng HID), nên từng phím phải đi qua mọi event tap của các ứng dụng khác — mỗi cái là
+  một lượt hỏi sang tiến trình của nó. Trên máy có nhiều ứng dụng đặt event tap (bộ gõ khác, trình quản lý cửa sổ, trình
+  chạy lệnh…; máy báo lỗi có 21 cái, khoảng 10 cái chặn phím) các phím tới ứng dụng cách nhau đủ lâu để nó vẽ một khung
+  hình giữa chừng. Nay GTV đưa phím vào điểm cuối cùng trước khi sự kiện tới ứng dụng (sau các event tap đó): loạt phím tới
+  liền một mạch, và các ứng dụng kia không còn thấy phím ⌫ của GTV. Phím gửi ở điểm đó mà không tới thì GTV tự lùi về tầng
+  phiên, rồi tầng HID.
 - Đường phím: sau khi gửi lần sửa GTV nán 2,5 ms (trước 1,5 ms) cho cả loạt phím kịp vào hàng đợi của ứng dụng trước khi nó
   chạy tiếp, và tự nán lâu hơn (tối đa 6 ms) khi đo thấy loạt phím tới rời rạc.
 

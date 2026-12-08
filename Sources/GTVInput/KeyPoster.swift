@@ -27,6 +27,34 @@ final class KeyPoster {
 
     private static let limit = 2.0
 
+    /// Chỗ đưa phím vào luồng sự kiện của hệ thống. Mặc định: điểm cuối cùng trước khi sự kiện tới ứng dụng — sau mọi event
+    /// tap ở tầng HID và tầng phiên của các ứng dụng khác. Mỗi event tap chặn được phím là một lượt hỏi đồng bộ sang tiến
+    /// trình của nó cho TỪNG phím (máy người dùng báo chữ giật có 21 event tap, khoảng 10 cái chặn phím — bộ gõ khác, trình
+    /// quản lý cửa sổ, Raycast…): phím đi từ tầng HID tới ứng dụng rời rạc, ứng dụng kịp vẽ một khung hình giữa hai phím ⌫
+    /// của cùng một lần sửa — chữ co lại từng nấc rồi mới hiện chữ mới. Phím đưa vào điểm cuối thì tới ứng dụng liền một
+    /// mạch, và các ứng dụng kia cũng không thấy phím ⌫ của GTV. Lần gửi không quay lại bộ gõ thì lùi một nấc (`demote`).
+    enum Tap: String {
+        case annotated, session, hid
+
+        var location: CGEventTapLocation {
+            switch self {
+            case .annotated: return .cgAnnotatedSessionEventTap
+            case .session: return .cgSessionEventTap
+            case .hid: return .cghidEventTap
+            }
+        }
+    }
+
+    private(set) var tap: Tap = UserDefaults.standard.string(forKey: "keyPostTap").flatMap(Tap.init) ?? .annotated
+
+    /// Phím gửi ở nấc hiện tại không tới ứng dụng: lùi về nấc sớm hơn trong luồng sự kiện (chậm hơn nhưng chắc tới).
+    func demote() {
+        let next: Tap = tap == .annotated ? .session : .hid
+        guard next != tap else { return }
+        DebugLog.event("đường phím: phím gửi ở nấc \(tap.rawValue) không tới, chuyển sang nấc \(next.rawValue)")
+        tap = next
+    }
+
     private let source = CGEventSource(stateID: .privateState)
     private var expected: [Expected] = []
     private var permission: (value: Bool, at: Double)?
@@ -85,7 +113,7 @@ final class KeyPoster {
         guard !events.isEmpty else { return false }
         expire()
         expected += entries
-        for e in events { e.post(tap: .cghidEventTap) }
+        for e in events { e.post(tap: tap.location) }
         return true
     }
 
