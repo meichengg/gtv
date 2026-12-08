@@ -203,6 +203,7 @@ jobs:
           mkdir -p /tmp/l "$OUT/shots"
           swiftc -O -o /tmp/l/is tools/lab/is.swift
           swiftc -O -o /tmp/l/drv tools/lab/driver.swift
+          swiftc -O -o /tmp/l/frames tools/lab/frames.swift || echo "::warning::không dựng được tools/lab/frames.swift"
           defaults write com.gtv.inputmethod.GTV method -int 1
           cp -R build/dd/Build/Products/Debug/GTV.app /Applications/
           open /Applications/GTV.app
