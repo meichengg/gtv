@@ -720,6 +720,7 @@ public final class Session {
             } else if !marked {
                 sel = client.selectedRange()
                 if let sel, sel.location > 0 { sighted = true }
+                if let sel { reanchor(sel, client) }
                 if let (reason, lag) = lostTrack(sel, now: client.currentTime()) {
                     if lag { laggyUntil = client.currentTime() + Self.lagEpisode }
                     guard Self.continuesWord(ch) else {
@@ -1720,6 +1721,33 @@ public final class Session {
         return sel.location == anchor + engine.displayed.utf16.count
     }
 
+    /// Gõ trực tiếp, giữa từ: con trỏ ô báo không khớp mốc đầu từ đã đọc, nhưng CHỮ ngay trước con trỏ đúng là từ đang gõ — ô
+    /// chỉ đánh số lại vị trí, không chậm và con trỏ không bị dời khỏi từ. Lấy lại mốc đầu từ theo con trỏ.
+    /// Ô soạn thảo Slate (ô soạn tin của Discord trong WebKit: Dorion): lúc rỗng nó giữ một ký tự không hiện gì trong trang và
+    /// báo con trỏ ở 1; chữ đầu tiên gõ vào thay chỗ ký tự đó, con trỏ vẫn báo 1. Bộ gõ đọc mốc đầu từ là 1, phím sau thấy
+    /// con trỏ "chưa nhích" nên cho là ô báo chậm và bỏ từ: từ đầu tiên của mọi tin (và từ gõ lại sau ⌘⌫) ra "d9ẳng" /
+    /// "d9a38ng" — nhật ký máy người dùng: cả 8 lần bỏ từ ở Dorion đều ở con trỏ 1. Ô báo chậm thật thì chữ ngay trước con
+    /// trỏ chưa phải là từ đang gõ (thiếu chữ vừa gõ), không qua được phép so này.
+    /// Không bao giờ làm bộ gõ sửa ở chỗ nó chưa đọc thấy đúng từ đang gõ: lần sửa sau đó thay đúng đoạn chữ vừa so.
+    @discardableResult
+    private func reanchor(_ sel: (location: Int, length: Int), _ client: TextClient) -> Bool {
+        let word = engine.displayed
+        let n = word.utf16.count
+        guard sel.length == 0, n > 0, sel.location >= n, sel.location != anchor + n,
+              let shown = client.text(location: sel.location - n, length: n), Self.same(shown, word) else { return false }
+        // Chỉ khi từ đứng trọn ở đó (đầu văn bản, hoặc ngay sau một ký tự không phải chữ) — như `resync` đọc lại từ. Chữ giống từ
+        // đang gõ mà dính liền sau một chữ khác thì không chắc là từ này: để các phép kiểm tra cũ quyết định.
+        let start = sel.location - n
+        if start > 0 {
+            guard let before = client.text(location: start - 1, length: 1), before.last?.isLetter != true else { return false }
+        }
+        log?("gõ trực tiếp: ô đánh số lại vị trí (đầu từ \(anchor) → \(sel.location - n)), từ \(word.debugDescription) vẫn nằm ngay trước con trỏ")
+        trace?("gõ trực tiếp: ô đánh số lại vị trí, từ vẫn nằm ngay trước con trỏ")
+        anchor = sel.location - n
+        passedAt = nil
+        return true
+    }
+
     private func backspace(_ client: TextClient) -> Bool {
         guard !engine.isEmpty else { return false }
         if marked {
@@ -1736,7 +1764,7 @@ public final class Session {
             return true
         }
         let sel = client.selectedRange()
-        guard let sel, inSync(sel) else {
+        guard let sel, inSync(sel) || reanchor(sel, client) else {
             engine.reset()          // văn bản đã đổi ngoài tầm bộ gõ (vd. Cmd+A): bỏ từ đang gõ
             return false
         }
