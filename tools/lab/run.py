@@ -773,7 +773,13 @@ def run_rustcord(only=None, tag=None):
                           "key_posts": typed.count("đường phím: gửi"), "key_deferred": typed.count("hoãn (ứng dụng chậm)"),
                           "own_bs": typed.count("⌫ của bộ gõ tới"), "own_commits": typed.count("⌫ mang chữ tới"),
                           "lag_max": max([float(m) for m in re.findall(r"trễ ([0-9.]+) ms", typed)] or [0]),
-                          "composed": sum("[soạn (marked)" in l for l in lines)})
+                          "composed": sum("[soạn (marked)" in l for l in lines),
+                          # Mỗi lần sửa: phím đầu của nó quay lại bộ gõ sau bao lâu kể từ lúc bộ gõ trả lời ứng dụng (ms),
+                          # khoảng hở lớn nhất giữa hai phím liền nhau của nó (ms), số lần sửa có loạt phím tới rời rạc (ứng
+                          # dụng kịp vẽ một khung hình giữa chừng), số phím của người dùng bộ gõ giữ lại.
+                          "edit_waits": [float(m) for m in re.findall(r"lần sửa tới sau ([0-9.]+) ms", typed)],
+                          "edit_gaps": [float(m) for m in re.findall(r"lần sửa tới sau [0-9.]+ ms, hở ([0-9.]+) ms", typed)],
+                          "edits_split": typed.count("RỜI"), "keys_held": typed.count("giữ phím, sửa")})
                 if name in RUSTCORD_RECORD:
                     r.pop("pass", None)
                 (OUT / "logs" / f"{label}-{name}.log").write_text(typed)
