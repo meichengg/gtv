@@ -47,6 +47,11 @@ TERMINALS = {
                                          if pathlib.Path(a).exists()), "/Applications/Rex.app")),
     "muxy": ("com.muxy.app", "/Applications/Muxy.app"),
     "herdr": ("dev.herdr.app", "/Applications/Herdr.app"),
+    # Terminal xterm.js trong ứng dụng Electron: ô nhập liệu là ô web của Chromium (textarea ẩn của xterm.js), không phải view
+    # terminal riêng. Orca: xterm.js có lớp nhận chữ riêng (chữ gõ vào được gửi xuống shell rồi ô bị xoá trắng); VS Code:
+    # xterm.js nguyên bản (phím thường không bao giờ vào ô).
+    "orca": ("com.stablyai.orca", "/Applications/Orca.app"),
+    "vscodeterm": ("com.microsoft.VSCode", "/Applications/Visual Studio Code.app"),
 }
 
 # (tên, kiểu gõ, phím, mong đợi, ms giữa 2 phím)
@@ -55,6 +60,8 @@ TERMINAL_IDS = ["com.apple.Terminal", "com.googlecode.iterm2", "net.kovidgoyal.k
                 "com.muxy.app", "dev.herdr.app"]
 
 CAPTURE = [
+    # Từ đầu tiên mà phím thứ hai đã là phím dấu: terminal trong ô web (Orca) vừa nhận focus chưa có bằng chứng nó là terminal.
+    ("vni-first", "vni", "d9a5i ho5c d9i a1 o6ng", "đại học đi á ông", 45),
     ("vni-words", "vni", "Vie65t Nam, to6i ye6u tie61ng Vie65t d9a5i ho5c.", "Việt Nam, tôi yêu tiếng Việt đại học.", 45),
     ("vni-fast", "vni", "Vie65t Nam, to6i ye6u tie61ng Vie65t d9a5i ho5c.", "Việt Nam, tôi yêu tiếng Việt đại học.", 12),
     ("vni-backspace", "vni", "tie61ng{BS}{BS}{BS}e65t ", "tiệt ", 45),
@@ -189,6 +196,19 @@ WEB_FLASH_TESTS = [
     ("flash-first-tone", "vni", "{WAIT1300}d9i a1 o6ng d9a38ng ", "đi á ông đẳng ", 120),
 ]
 FLASH_NAMES = {t[0] for t in WEB_FLASH_TESTS}
+# Ô soạn thảo Slate thật (ô soạn tin của Discord: Dorion — WebKit, Discord desktop — Electron). Ô rỗng của Slate giữ một ký tự
+# không hiện gì trong trang và báo con trỏ ở SAU nó; chữ đầu tiên gõ vào thay chỗ ký tự đó, con trỏ vẫn ở 1. Người dùng báo
+# 2026-12-08 ở Dorion: từ đầu tiên ra "d9ẳng" (gõ thong thả) / "d9a38ng" (gõ nhanh, và sau "đẳng" ⌘⌫ gõ lại). Mỗi bài bắt đầu
+# từ ô rỗng, nên từ đầu của mọi bài đều qua chỗ đó.
+SLATE_TESTS = [
+    ("slate-first-slow", "vni", "d9a38ng", "đẳng", 190),
+    ("slate-first-fast", "vni", "d9a38ng", "đẳng", 45),
+    ("slate-first-telex", "telex", "ddawngr", "đẳng", 120),
+    ("slate-cmdbs-retype", "vni", "d9a38ng{CMDBS}{WAIT400}d9a38ng", "đẳng", 110),
+    ("slate-cmdbs-retype-slow", "vni", "d9a38ng{CMDBS}{WAIT700}d9a38ng ca61p", "đẳng cấp", 190),
+    ("slate-bs-all-retype", "vni", "d9a{BS}{BS}{BS}{WAIT300}d9a38ng ", "đẳng ", 120),
+    ("slate-one-letter", "vni", "a1 o6ng ", "á ông ", 150),
+]
 # Ô chat kiểu Telegram (field --chat): ứng dụng tự xử lý ⏎ trước bộ gõ rồi xoá trắng ô — bộ gõ còn giữ từ cuối của tin vừa gửi
 # mà con trỏ đã về 0. Nhật ký máy người dùng 2026-11-26: từ đầu của tin kế tiếp đi nguyên văn ("d9a38ng"), rồi xoá gõ lại ở đầu ô
 # thì bị soạn có gạch chân. Kết quả: các tin đã gửi cách nhau bằng "⏎", rồi chữ còn trong ô.
@@ -251,8 +271,11 @@ BROWSERS = {
     # Gecko (Firefox, Zen): trả lời bộ gõ từ một bộ đệm chỉ cập nhật khi trang báo về, không hỏi đồng bộ sang trang được.
     "firefox": ("/Applications/Firefox.app", "org.mozilla.firefox"),
     "zen": ("/Applications/Zen.app", "app.zen-browser.zen"),
+    # WebKit (Safari; cùng lõi với WKWebView của các ứng dụng Tauri như Dorion).
+    "safari": ("/Applications/Safari.app", "com.apple.Safari"),
 }
-PAGE_KINDS = {"": "", "slow": "?slow=100", "ec": "?ec=1", "ce": "?ce=1", "ac": "?ac=1"}
+# "slate": ô soạn thảo Slate thật (thư viện của ô soạn tin Discord — Dorion, Serein web…), nạp từ unpkg.
+PAGE_KINDS = {"": "", "slow": "?slow=100", "ec": "?ec=1", "ce": "?ce=1", "ac": "?ac=1", "slate": "?slate=1"}
 FIREFOX_PREFS = {
     "browser.shell.checkDefaultBrowser": False, "browser.aboutwelcome.enabled": False,
     "browser.startup.homepage_override.mstone": "ignore", "startup.homepage_welcome_url": "",
@@ -282,6 +305,9 @@ def browser_of(app):
 
 def open_browser(name, url):
     path, _ = BROWSERS[name]
+    if name == "safari":
+        sh(["open", "-a", path, url])
+        return
     # Cài bằng Homebrew cask có cờ quarantine: hộp thoại Gatekeeper "downloaded from the Internet" chặn lab.
     if sh(["xattr", "-dr", "com.apple.quarantine", path]).returncode:
         sh(["sudo", "-n", "xattr", "-dr", "com.apple.quarantine", path])
@@ -297,6 +323,9 @@ def open_browser(name, url):
 
 
 def close_browser(name):
+    if name == "safari":
+        sh(["pkill", "-x", "Safari"])
+        return
     sh(["pkill", "-f", f"{name}-profile"])
 FIELD_APP = L / "GTVField.app"
 FIELD_ID = "com.gtv.lab.field"
@@ -372,7 +401,24 @@ def dismiss_dialogs():
 def open_terminal(key):
     bid, path = TERMINALS[key]
     dismiss_dialogs()
-    sh(["open", "-a", path])
+    if key == "vscodeterm":
+        # Hồ sơ riêng, không tiện ích, không trang chào; terminal tích hợp mở bằng ⌃` sau khi cửa sổ lên.
+        profile = L / "vscodeterm-profile"
+        (profile / "User").mkdir(parents=True, exist_ok=True)
+        (profile / "User" / "settings.json").write_text(json.dumps({
+            "workbench.startupEditor": "none", "security.workspace.trust.enabled": False,
+            "telemetry.telemetryLevel": "off", "update.mode": "none", "window.restoreWindows": "none",
+            "workbench.tips.enabled": False, "extensions.ignoreRecommendations": True, "chat.commandCenter.enabled": False,
+            "window.commandCenter": False, "workbench.secondarySideBar.defaultVisibility": "hidden",
+            "terminal.integrated.enablePersistentSessions": False, "terminal.integrated.shellIntegration.enabled": False,
+            "terminal.integrated.suggest.enabled": False, "terminal.integrated.stickyScroll.enabled": False,
+            "terminal.integrated.initialHint": False,
+        }))
+        sh(["xattr", "-dr", "com.apple.quarantine", path])
+        sh(["open", "-na", path, "--args", f"--user-data-dir={profile}", "--disable-extensions", "--skip-welcome",
+            "--skip-release-notes", "--disable-workspace-trust", "--new-window", str(L / "fd")])
+    else:
+        sh(["open", "-a", path])
     for _ in range(150):
         if front() == bid:
             break
@@ -385,6 +431,19 @@ def open_terminal(key):
             sh([DRV, bid, "10", "{RET}"]); time.sleep(0.6)
         sh([DRV, bid, "10", "{CMDN}"]); time.sleep(2.5)
         shot("rex-after-onboarding")
+    if key == "orca":      # hồ sơ đã xong phần chào (ime-lab.yml đặt sẵn orca-data.json), chưa có dự án nào: mở terminal nổi
+        time.sleep(12)     # (⌘⌥A — shell ở thư mục nhà, không cần dự án hay tài khoản)
+        shot("orca-opened")
+        dismiss_dialogs()
+        sh([DRV, bid, "10", "{CMDOPTA}"]); time.sleep(5)
+        shot("orca-floating-panel")
+        sh([DRV, bid, "10", "{CMDT}"]); time.sleep(8)       # bảng nổi còn trống: "New Terminal ⌘T"
+        shot("orca-floating-terminal")
+    if key == "vscodeterm":
+        time.sleep(12)
+        shot("vscodeterm-opened")
+        sh([DRV, bid, "10", "{CTRLBT}"]); time.sleep(6)
+        shot("vscodeterm-terminal")
     if key == "muxy":      # cửa sổ dự án "No tabs": mở tab terminal
         sh([DRV, bid, "10", "{CMDT}"]); time.sleep(3)
         shot("muxy-after-new-tab")
@@ -397,7 +456,7 @@ def open_terminal(key):
         sh([DRV, bid, "10", "{CMDT}"]); time.sleep(3)
         shot("herdr-after-new-tab")
     dismiss_dialogs()
-    if front() != bid:
+    if front() != bid and key != "vscodeterm":
         sh(["open", "-a", path])
         time.sleep(1)
     return bid
@@ -474,6 +533,311 @@ def set_gecko_direct(on):
         sh(["defaults", "delete", d, "labGeckoDirect"])
     sh(["notifyutil", "-p", "com.gtv.lab.reload"])
     time.sleep(0.6)
+
+
+def set_java_auto(on):
+    """Bộ gõ tự nạp trợ thủ Java vào máy ảo đang chạy (`javaAutoHelper`, mặc định bật). Tắt cho app "swing": đường soạn từng
+    từ khi máy ảo không có trợ thủ — cũng là lượt đối chứng của "swingattach"."""
+    d = "com.gtv.inputmethod.GTV"
+    if on:
+        sh(["defaults", "delete", d, "javaAutoHelper"])
+    else:
+        sh(["defaults", "write", d, "javaAutoHelper", "-bool", "false"])
+    sh(["notifyutil", "-p", "com.gtv.lab.reload"])
+    time.sleep(0.6)
+
+
+ORCA_NOTE_TESTS = [
+    # Lỗi người dùng báo ở 1.14.2: ô web thường của Orca đang RỖNG (ô chat, TipTap), từ đầu tiên mà phím thứ hai đã là phím
+    # dấu — bộ gõ coi ô rỗng là terminal, gửi ký tự xoá vào ô ("d9 đa3 ả8 ẳn").
+    ("note-first-word", "d9a83ng ca61p tuye65t d9o61i", "đẳng cấp tuyệt đối"),
+    ("note-vowel-first", "a1 d9i o6ng a61y", "á đi ông ấy"),
+    ("note-plain-start", "xin chao d9a5i ho5c tie61ng Vie65t", "xin chao đại học tiếng Việt"),
+]
+
+
+def orca_plain_field():
+    """Ô web thường của Orca: ghi chú Markdown mới trong bảng nổi (⌘⇧M — trình soạn TipTap, cùng loại với ô chat). Mỗi bài:
+    mở một terminal mới (⌘T), gõ vài ký tự thường ở đó — bộ gõ có bằng chứng "ô không giữ chữ" — rồi mở ghi chú mới, rỗng,
+    và gõ ngay: đúng tình huống người dùng báo (đang ở terminal, sang ô chat rỗng mà bộ gõ không được gắn lại). Đọc lại bằng
+    ⌘A ⌘C (⌘S ở ghi chú chưa lưu mở hộp "Save as": lab 46404865242). Ô thường trong ứng dụng có terminal xterm.js không bao
+    giờ được nhận ký tự xoá của kiểu gõ terminal."""
+    bid = TERMINALS["orca"][0]
+    utf8 = {**os.environ, "LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8"}
+    rows = []
+    for name, keys, expect in ORCA_NOTE_TESTS:
+        r = {"terminal": "orcanote", "style": "-", "test": name, "expect": expect}
+        try:
+            dismiss_dialogs()
+            configure("vni", "auto")
+            ensure_mode(bid, "vi")
+            drv(bid, "{CMDT}", 30)
+            time.sleep(4)
+            drv(bid, "echo ab", 80)
+            time.sleep(0.8)
+            drv(bid, "{CMDSHIFTM}", 30)
+            time.sleep(5)
+            mark = log_mark()
+            drv(bid, keys, 60)
+            time.sleep(1.2)
+            r["shot"] = shot(f"orca-{name}")
+            typed = log_since(mark)
+            subprocess.run(["pbcopy"], input=b"", check=False)
+            drv(bid, "{CMDA}{WAIT300}{CMDC}", 30)
+            time.sleep(0.8)
+            got = subprocess.run(["pbpaste"], capture_output=True, env=utf8, check=False).stdout.decode("utf-8", "replace")
+            subprocess.run(["pbcopy"], input=PASTE, text=True, check=False)
+            got = got.strip("\n")
+            lines = [l for l in typed.splitlines() if " phím " in l]
+            r.update({"final": got, "pass": got == expect, "ime_keys": len(lines),
+                      "terminal_keys": sum("terminal trong ô web" in l for l in lines),
+                      # Từ tạm đi nguyên văn vì ô chưa nói được nó là gì (rồi được sửa): chữ thô thoáng hiện trên trang.
+                      "raw_first": typed.count("phím đi nguyên văn"),
+                      "page_says_text": typed.count("có chữ sau con trỏ"),
+                      "stale_proof": "không giữ: true" in typed})
+            if "\x7f" in got:
+                r["info"] = "có ký tự xoá trong ô"
+            (OUT / "logs" / f"orca-{name}.log").write_text(typed)
+        except Exception as e:  # noqa: BLE001
+            r["error"] = str(e)
+            shot(f"orca-{name}-error")
+        rows.append(r)
+        print(f"orcanote/{name}", json.dumps(r, ensure_ascii=False), flush=True)
+    return rows
+
+
+ORCA_NEWTERM_TESTS = [
+    # Lỗi người dùng báo ở 1.14.3 (2026-12-01): gõ ở ô chat của Orca, ⌘A ⌫, rồi ⌘T mở tab terminal mới và gõ ngay — từ đầu
+    # ra "dđaảng": bộ gõ còn coi ô là ô thường (Orca không gắn lại bộ gõ khi mở tab mới). (tên, ô trước, phím, mong)
+    ("newterm-after-field-cleared", "clear", "d9a83ng ca61p tuye65t d9o61i", "đẳng cấp tuyệt đối"),
+    ("newterm-after-field-content", "keep", "d9a83ng ca61p tuye65t d9o61i", "đẳng cấp tuyệt đối"),
+    ("newterm-vowel-first", "clear", "a1 d9i o6ng a61y", "á đi ông ấy"),
+    ("newterm-after-terminal", "terminal", "d9a5i ho5c d9i", "đại học đi"),
+]
+
+
+def orca_new_terminal():
+    """Terminal mới của Orca (⌘T) ngay sau khi gõ ở một ô thường (ghi chú TipTap, cùng loại ô chat) hay ở một terminal khác:
+    từ ĐẦU TIÊN gõ ở terminal mới phải ra đúng. Đọc lại dòng lệnh bằng cách thêm "echo " vào đầu dòng (⌃A), " > tệp" vào
+    cuối (⌃E) ở chế độ tiếng Anh rồi ⏎."""
+    bid = TERMINALS["orca"][0]
+    rows = []
+    for name, before, keys, expect in ORCA_NEWTERM_TESTS:
+        r = {"terminal": "orcanewterm", "style": "-", "test": name, "expect": expect}
+        out = L / f"orca-{name}.txt"
+        try:
+            out.unlink(missing_ok=True)
+            dismiss_dialogs()
+            configure("vni", "auto")
+            ensure_mode(bid, "vi")
+            if before == "terminal":
+                drv(bid, "{CMDT}", 30)
+                time.sleep(4)
+                drv(bid, "echo ab{RET}", 80)
+                time.sleep(1)
+            else:
+                drv(bid, "{CMDSHIFTM}", 30)
+                time.sleep(5)
+                drv(bid, "xin chao d9a5i ho5c", 60)
+                time.sleep(0.6)
+                if before == "clear":
+                    drv(bid, "{CMDA}{WAIT300}{BS}", 30)
+                    time.sleep(0.5)
+            mark = log_mark()
+            drv(bid, "{CMDT}", 30)
+            time.sleep(4)
+            drv(bid, keys, 60)
+            time.sleep(0.8)
+            r["shot"] = shot(f"orca-{name}")
+            typed = log_since(mark)
+            ensure_mode(bid, "en")
+            drv(bid, "{CA}{WAIT300}echo {CE}{WAIT300} > " + str(out) + "{RET}", 40)
+            time.sleep(1.5)
+            got = out.read_text(encoding="utf-8", errors="replace").rstrip("\n") if out.exists() else None
+            lines = [l for l in typed.splitlines() if " phím " in l]
+            r.update({"final": got, "pass": got == expect, "ime_keys": len(lines),
+                      "terminal_keys": sum("terminal trong ô web" in l for l in lines),
+                      "attached": typed.count("activateServer")})
+            (OUT / "logs" / f"orca-{name}.log").write_text(typed)
+        except Exception as e:  # noqa: BLE001
+            r["error"] = str(e)
+            shot(f"orca-{name}-error")
+        rows.append(r)
+        print(f"orcanewterm/{name}", json.dumps(r, ensure_ascii=False), flush=True)
+    ensure_mode(bid, "vi")
+    return rows
+
+
+RUSTCORD = "/Applications/RustCord.app"
+RUSTCORD_ID = "dev.RustCord.RustCord"
+# RustCord (winit 0.30 + egui 0.29, cửa sổ tự vẽ): người dùng báo 2026-12-07 — gõ "đẳng cấp" ở ô soạn tin ra "938 c" (chữ cái
+# mất, phím dấu ra số). (tên, kiểu gõ, phím, mong đợi, ms giữa 2 phím)
+RUSTCORD_TESTS = [
+    ("vni-user", "vni", "d9a38ng ca61p", "đẳng cấp", 60),
+    ("vni-words", "vni", "Vie65t Nam, d9a5i ho5c d9a38ng ", "Việt Nam, đại học đẳng ", 45),
+    ("vni-fast", "vni", "Vie65t Nam, d9a5i ho5c d9a38ng ", "Việt Nam, đại học đẳng ", 12),
+    ("vni-fast3", "vni", "d9a38ng ca61p tuye65t d9o61i ", "đẳng cấp tuyệt đối ", 3),
+    ("telex-words", "telex", "Vieetj Nam, ddaij hocj ", "Việt Nam, đại học ", 45),
+    ("telex-user", "telex", "ddawngr caaps tuyeetj ddoois", "đẳng cấp tuyệt đối", 45),
+    ("vni-plain", "vni", "xin chao the gioi", "xin chao the gioi", 45),
+    ("vni-punct", "vni", "d9a38ng, vie65t.", "đẳng, việt.", 45),
+    ("vni-backspace", "vni", "tie61ng{BS}{BS}{BS}e65t ", "tiệt ", 45),
+    ("vni-abbrev", "vni", "HD9 d9c ND9-CP Ba81c Ka5n i18n ", "HĐ đc NĐ-CP Bắc Kạn i18n ", 45),
+    ("telex-abbrev", "telex", "HDD ddc keeper Kanj ", "HĐ đc keeper Kạn ", 45),
+    # Xoá hết từ đang soạn bằng ⌫ rồi gõ lại (chữ cuối của từ cũ không được nằm lại).
+    ("vni-bs-retype", "vni", "xin ca{BS}{BS}vie65t ", "xin việt ", 45),
+    ("vni-bs-space", "vni", "xin ca{BS}{BS} vie65t ", "xin  việt ", 45),
+    # Phím tắt ngay sau từ đang soạn: từ được chốt lúc ⌘ / ⌥ được nhấn. Phím bổ trợ nhấn trước phím 400 ms — máy lab vẽ
+    # RustCord rất chậm (không có GPU), và egui 0.29 bỏ ⌫ / mũi tên tới cùng khung hình với lần chốt (lab 47785162034: ⌘⌫ sau
+    # 120 ms có lượt còn bị bỏ). (⌥⌫ sau một từ không dấu: egui chỉ coi chữ ASCII là chữ của từ — "việt" ⌥⌫ còn "vi".)
+    ("vni-shortcut", "vni", "{MODLEAD:400}vie65t{CMDA}{BS}xyz ", "xyz ", 45),
+    ("vni-optbs", "vni", "{MODLEAD:400}tie61ng viet{OPTBS}d9a38ng ca61p ", "tiếng đẳng cấp ", 45),
+    ("vni-cmdbs", "vni", "{MODLEAD:400}tuye65t vo72i{CMDBS}d9a38ng ca61p ", "đẳng cấp ", 45),
+    # Mũi tên / ⌫ sau khi ngừng gõ (từ được chốt sau 1 s; chờ thêm 1 s cho máy lab vẽ xong), và mũi tên khi không có từ nào
+    # đang soạn.
+    ("vni-arrow", "vni", "vie65t{WAIT2000}{LEFT}x ", "việx t", 45),
+    ("vni-arrow-plain", "vni", "ab {WAIT600}{LEFT}x ", "abx  ", 45),
+    ("vni-bs-idle", "vni", "xin vie65t{WAIT2000}{BS}{BS}a ", "xin via ", 45),
+    # ⏎ gửi tin: từ đang soạn phải nằm trong tin đã gửi (xem ảnh chụp), ô soạn chỉ còn phần gõ sau đó. (Chờ 300 ms sau ⏎:
+    # RustCord gửi cả những gì tới cùng khung hình với ⏎ — kể cả khi gõ không qua bộ gõ.)
+    ("vni-enter-send", "vni", "d9a38ng ca61p{RET}{WAIT300}tuye65t d9o61i", "tuyệt đối", 45),
+    # Click vào đầu ô soạn (x=449, y=668 trên màn hình 1024×768 của máy lab) rồi gõ tiếp ở đó: sau khi ngừng gõ hơn 1 s, và
+    # ngay lúc từ còn đang soạn (click ở RustCord không tới bộ gõ; bản chưa sửa dựng lại từ cũ ở chỗ mới: "chaod9i xin chao").
+    # (Phím đầu sau click cách phím kế tiếp 80 ms như tay người: trình gõ của lab gõ từng cặp phím cách nhau 2 ms, và trên
+    # macOS 27 phím tới trong vòng 5 ms sau một phím có click xen trước thì không biết được nó bấm trước hay sau click.)
+    ("click-idle", "vni", "xin chao{WAIT2000}{CLICK:449,668}{WAIT1000}d{WAIT80}9i ", "đi xin chao", 45),
+    # (300 ms giữa chữ cuối và click: máy lab vẽ chậm tới mức click tới cùng khung hình với chữ cuối, egui xử lý click trước
+    # chữ đó — lab 47788043247: "chaođi xin cha". Tay người không click được trong vòng một khung hình sau phím.)
+    # (Chờ 1 s sau click: máy lab vẽ RustCord chậm tới mức hai phím đầu sau click được ứng dụng lấy ra cùng lúc dù gõ cách
+    # nhau 80 ms — lab 47993096808 — và khi đó macOS 27 không cho biết phím thứ hai bấm trước hay sau click.)
+    ("click-now", "vni", "xin chao{WAIT300}{CLICK:449,668}{WAIT1000}d{WAIT80}9i ", "đi xin chao", 45),
+]
+# Chỉ ghi lại, không chấm: mũi tên bấm NGAY sau từ đang soạn — egui 0.29 bỏ phím đó một lần (từ vẫn được chốt đúng); ⌫ xoá
+# hết từ đang soạn rồi mũi tên — chữ cuối của từ còn lại.
+RUSTCORD_RECORD = {
+    # Hai phím đầu sau click cách nhau 2 ms (nhịp của trình gõ, không phải tay người): chỉ ghi lại.
+    "click-burst": ("vni", "xin chao{WAIT2000}{CLICK:449,668}{WAIT400}d9i ", "đi xin chao", 45),
+    # ⏎ ngay sau một từ Telex phải trả lại phím đã gõ: xem ảnh chụp — tin gửi đi phải là "xin user".
+    "telex-enter-restore": ("telex", "xin user{RET}{WAIT600}ok", "ok", 45),
+    "vni-arrow-now": ("vni", "vie65t{LEFT}x ", "việx t", 45),
+    "vni-bs-all-now": ("vni", "xin ab{BS}{BS}{LEFT}{RIGHT}cd ", "xin cd ", 45),
+}
+
+
+def rustcord_read(bid):
+    """Chữ đang có trong ô đang giữ focus của RustCord: ⌘A ⌘C rồi đọc bảng nhớ tạm."""
+    utf8 = {**os.environ, "LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8"}
+    subprocess.run(["pbcopy"], input=b"", check=False)
+    drv(bid, "{CMDA}{WAIT300}{CMDC}", 30)
+    time.sleep(0.7)
+    got = subprocess.run(["pbpaste"], capture_output=True, env=utf8, check=False).stdout.decode("utf-8", "replace")
+    subprocess.run(["pbcopy"], input=PASTE, text=True, check=False)
+    return got
+
+
+def run_rustcord(only=None, tag=None):
+    """RustCord chạy --demo (Discord giả lập, không cần tài khoản): mở thẳng kênh #general, ô soạn tin tự nhận focus. Gõ từng
+    bài rồi đọc lại ô bằng ⌘A ⌘C. Thêm một bài ở ô tìm của bảng chuyển nhanh (⌘K — ô một dòng). Không đổi chế độ Anh/Việt
+    trong các bài này (việc đổi chế độ trên ảnh máy lab hiện tại vốn không ổn định, xem các bài `modes`)."""
+    if not pathlib.Path(RUSTCORD).exists():
+        raise RuntimeError("RustCord chưa cài")
+    bid = RUSTCORD_ID
+    label = "rustcord" + (f"-{tag}" if tag else "")
+    sh(["pkill", "-x", "rustcord"])
+    time.sleep(1)
+    dismiss_dialogs()
+    if not current_source().endswith(".vi"):       # (lượt trước để lại chế độ tiếng Anh: chọn lại trước khi mở ứng dụng)
+        sh([str(L / "is"), "select", "com.gtv.inputmethod.GTV.vi"])
+        time.sleep(1)
+    sh(["open", "-na", RUSTCORD, "--args", "--demo"])
+    for _ in range(300):
+        if front() == bid:
+            break
+        time.sleep(0.1)
+    else:
+        raise RuntimeError(f"RustCord không lên phía trước (front={front()})")
+    time.sleep(10)
+    shot(f"{label}-opened")
+    dismiss_dialogs()
+    rows = []
+    try:
+        configure("vni", "auto")
+        if not current_source().endswith(".vi"):
+            raise RuntimeError(f"RustCord: bộ gõ không ở chế độ tiếng Việt lúc mở ({current_source()})")
+        tests = RUSTCORD_TESTS + [(n, *t) for n, t in RUSTCORD_RECORD.items()]
+        for name, method, keys, expect, ms in tests:
+            if only and name not in only:
+                continue
+            r = {"terminal": label, "style": "-", "test": name, "expect": expect}
+            try:
+                dismiss_dialogs()
+                configure(method, "auto")
+                drv(bid, "{CMDA}{WAIT200}{BS}", 30)
+                time.sleep(0.5)
+                mark = log_mark()
+                drv(bid, keys, ms)
+                time.sleep(1.2)
+                r["shot"] = shot(f"{label}-{name}")
+                typed = log_since(mark)
+                got = rustcord_read(bid)
+                lines = [l for l in typed.splitlines() if " phím " in l and "đo marked" not in l and "đường phím: " not in l]
+                if name in RUSTCORD_RECORD:
+                    r.update({"control": True, "expect": None, "expect_final": expect})
+                r.update({"final": got, "pass": got == expect, "ime_keys": len(lines),
+                          "ime_handled": sum("bộ gõ xử lý" in l for l in lines),
+                          "route": sorted({m.group(1) for l in lines for m in [re.search(r"\[([^\]]*)\]", l)] if m}),
+                          # Bộ gõ bỏ từ đang soạn vì tưởng ô đã mất marked text (lỗi của 1.12 – 1.14.4 ở ô winit).
+                          "marked_lost": typed.count("marked text đã mất"),
+                          "idle_commits": typed.count("không gõ"), "modifier_commits": typed.count("phím bổ trợ được nhấn"),
+                          "clicks_seen": typed.count("click: "), "click_commits": typed.count("có click / phím"),
+                          # Đường phím (bộ gõ có quyền gửi phím): số lần gửi ⌫ + chữ, số lần hoãn vì ứng dụng chậm, phím của
+                          # bộ gõ quay lại, độ trễ giao phím lớn nhất (ms), và số lần bộ gõ soạn từ (phải là 0 trên đường phím).
+                          "key_posts": typed.count("đường phím: gửi"), "key_deferred": typed.count("hoãn (ứng dụng chậm)"),
+                          "own_bs": typed.count("⌫ của bộ gõ tới"), "own_commits": typed.count("⌫ mang chữ tới"),
+                          "lag_max": max([float(m) for m in re.findall(r"trễ ([0-9.]+) ms", typed)] or [0]),
+                          "composed": sum("[soạn (marked)" in l for l in lines),
+                          # Mỗi lần sửa: phím đầu của nó quay lại bộ gõ sau bao lâu kể từ lúc bộ gõ trả lời ứng dụng (ms),
+                          # khoảng hở lớn nhất giữa hai phím liền nhau của nó (ms), số lần sửa có loạt phím tới rời rạc (ứng
+                          # dụng kịp vẽ một khung hình giữa chừng), số phím của người dùng bộ gõ giữ lại.
+                          "edit_waits": [float(m) for m in re.findall(r"lần sửa tới sau ([0-9.]+) ms", typed)],
+                          "edit_gaps": [float(m) for m in re.findall(r"lần sửa tới sau [0-9.]+ ms, hở ([0-9.]+) ms", typed)],
+                          "edits_split": typed.count("RỜI"), "keys_held": typed.count("giữ phím, sửa"),
+                          "key_tap": sorted(set(re.findall(r"nấc (\w+)$", typed, re.M))),
+                          "tap_demoted": typed.count("chuyển sang nấc")})
+                if name in RUSTCORD_RECORD:
+                    r.pop("pass", None)
+                (OUT / "logs" / f"{label}-{name}.log").write_text(typed)
+            except Exception as e:  # noqa: BLE001
+                r["error"] = str(e)
+                shot(f"{label}-{name}-error")
+            rows.append(r)
+            print(f"{label}/{name}", json.dumps(r, ensure_ascii=False), flush=True)
+        # Ô tìm của bảng chuyển nhanh (TextEdit một dòng của egui).
+        if not only or "switcher" in only:
+            r = {"terminal": label, "style": "-", "test": "switcher", "expect": "đẳng cấp"}
+            try:
+                configure("vni", "auto")
+                drv(bid, "{CMDA}{WAIT200}{BS}{WAIT200}{CMDK}", 30)
+                time.sleep(1.5)
+                mark = log_mark()
+                drv(bid, "d9a38ng ca61p", 60)
+                time.sleep(1.0)
+                r["shot"] = shot(f"{label}-switcher-typed")
+                typed = log_since(mark)
+                got = rustcord_read(bid)
+                r.update({"final": got, "pass": got == "đẳng cấp"})
+                (OUT / "logs" / f"{label}-switcher.log").write_text(typed)
+                drv(bid, "{ESC}", 30)
+                time.sleep(0.8)
+            except Exception as e:  # noqa: BLE001
+                r["error"] = str(e)
+                shot(f"{label}-switcher-error")
+            rows.append(r)
+            print(f"{label}/switcher", json.dumps(r, ensure_ascii=False), flush=True)
+    finally:
+        sh(["pkill", "-x", "rustcord"])
+        time.sleep(1)
+    return rows
 
 
 def ime_seen(mark, bid):
@@ -775,6 +1139,7 @@ const send = () => fetch('/t', {method: 'POST', body: value()});
 // ?slow=N: trang bận N ms ở mỗi phím (như VS Code / Zalo lúc nặng) — bộ đệm của Chromium chậm vài phím.
 const slow = +(q.get('slow') || 0);
 const box = 'width:640px;height:160px;font:18px monospace;border:1px solid #888;white-space:pre-wrap;outline:none';
+let deferReady = false;
 if (q.get('ec')) {
   // ?ec=1: ô dùng EditContext như VS Code (từ 1.101): trang tự giữ chữ + con trỏ, tự xử lý ⌫ / ⌥⌫ / ⌘⌫ / ⏎ ở keydown, rồi
   // đặt lại chữ và vùng chọn của EditContext theo mô hình. Chromium chỉ báo lại cho phía trình duyệt khi vùng chọn đổi:
@@ -823,6 +1188,38 @@ if (q.get('ec')) {
   value = () => text;
   clear = () => { text = ''; caret = 0; sync(); };
   focus = () => e.focus();
+} else if (q.get('slate')) {
+  // ?slate=1: ô soạn thảo Slate thật (React + slate-react), như ô soạn tin của Discord. Ô rỗng của Slate giữ một ký tự
+  // không hiện gì (U+FEFF) trong trang; chữ đầu tiên gõ vào thay chỗ nó.
+  deferReady = true;
+  const host = document.createElement('div');
+  host.style = box;
+  t.replaceWith(host);
+  let editor = null;
+  const load = src => new Promise((ok, bad) => {
+    const s = document.createElement('script');
+    s.src = src; s.onload = ok; s.onerror = bad;
+    document.head.appendChild(s);
+  });
+  value = () => editor ? editor.children.map(n => Slate.Node.string(n)).join('\\n') : '';
+  clear = () => {
+    if (!editor) return;
+    Slate.Transforms.select(editor, {anchor: Slate.Editor.start(editor, []), focus: Slate.Editor.end(editor, [])});
+    Slate.Transforms.delete(editor);
+  };
+  focus = () => { if (editor) { try { SlateReact.ReactEditor.focus(editor); } catch (e) {} } };
+  (async () => {
+    await load('https://unpkg.com/react@18.3.1/umd/react.production.min.js');
+    await load('https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js');
+    await load('https://unpkg.com/slate@0.103.0/dist/slate.js');
+    await load('https://unpkg.com/slate-react@0.102.0/dist/slate-react.js');
+    editor = SlateReact.withReact(Slate.createEditor());
+    const app = React.createElement(SlateReact.Slate,
+      {editor, initialValue: [{type: 'paragraph', children: [{text: ''}]}], onChange: send},
+      React.createElement(SlateReact.Editable, {spellCheck: false, style: {minHeight: '140px', outline: 'none'}}));
+    ReactDOM.createRoot(host).render(app);
+    setTimeout(() => { focus(); fetch('/ready', {method: 'POST', body: '1'}); }, 600);
+  })().catch(err => { document.title = 'slate: ' + err; });
 } else if (q.get('ce')) {
   // ?ce=1: ô contenteditable như ô chat của Zalo / Claude / Slack.
   const e = document.createElement('div');
@@ -860,7 +1257,7 @@ setInterval(async () => {
   const c = await (await fetch('/cmd')).text();
   if (c === 'clear') { clear(); send(); }
 }, 100);
-fetch('/ready', {method: 'POST', body: '1'});
+if (!deferReady) fetch('/ready', {method: 'POST', body: '1'});
 </script>"""
 
     def __init__(self, out_file, ready):
@@ -906,13 +1303,16 @@ fetch('/ready', {method: 'POST', body: '1'});
 
 def run_app_suite(app, only=None, tag=None):
     """Bài gõ trong ô của ứng dụng thường. `app`: "field" (Cocoa), "blind", "swing" (Java, JDK gốc), "swingjbr" (JetBrains
-    Runtime), "swinghelper" (JDK gốc, máy ảo nạp trợ thủ Java của GTV). `only`: chỉ chạy các bài có tên trong đó; `tag`: hậu tố cho file log (lượt đo cách gắn thuộc tính)."""
+    Runtime), "swinghelper" (JDK gốc, máy ảo nạp trợ thủ Java của GTV bằng -javaagent), "swingattach" (JDK gốc, không có dòng
+    cấu hình nào: bộ gõ tự nạp trợ thủ vào máy ảo đang chạy). `only`: chỉ chạy các bài có tên trong đó; `tag`: hậu tố cho file
+    log (lượt đo cách gắn thuộc tính)."""
     out_file = L / f"{app}.txt"
     ready = pathlib.Path(str(out_file) + ".ready")
     out_file.unlink(missing_ok=True)
     ready.unlink(missing_ok=True)
     proc = None
     results = []
+    dismiss_dialogs()
     try:
         web = None
         tests = APP_TESTS
@@ -932,7 +1332,8 @@ def run_app_suite(app, only=None, tag=None):
             if not pathlib.Path(BROWSERS[name][0]).exists():
                 return [{"terminal": app, "test": "-", "error": f"chưa cài {name}"}]
             web = _Web(out_file, ready)
-            tests = {"": CHROME_TESTS, "slow": CHROME_SLOW_TESTS, "ac": WEB_AC_TESTS}.get(kind, WEB_EDIT_TESTS)
+            tests = {"": CHROME_TESTS, "slow": CHROME_SLOW_TESTS, "ac": WEB_AC_TESTS,
+                     "slate": SLATE_TESTS + WEB_EDIT_TESTS}.get(kind, WEB_EDIT_TESTS)
             open_browser(name, f"http://127.0.0.1:{web.port}/{PAGE_KINDS[kind]}")
             bid, pid = BROWSERS[name][1], None
         else:
@@ -941,7 +1342,11 @@ def run_app_suite(app, only=None, tag=None):
                 return [{"terminal": app, "test": "-", "error": "không có JetBrains Runtime" if app == "swingjbr" else "không có JDK 11+"}]
             print(app, "java:", java, sh([java, "-version"]).stderr.strip().replace("\n", " | "), flush=True)
             cmd = [java]
-            tests = JAVA_COMPOSE_TESTS if app == "swing" else JAVA_HELPER_TESTS if app == "swinghelper" else JAVA_DIRECT_TESTS
+            tests = (JAVA_COMPOSE_TESTS if app == "swing" else JAVA_HELPER_TESTS if app in ("swinghelper", "swingattach")
+                     else JAVA_DIRECT_TESTS)
+            # "swing" là đường soạn từng từ (máy ảo không có trợ thủ): ở đó bộ gõ không được tự nạp.
+            set_java_auto(app != "swing")
+            load_mark = log_mark()
             if app == "swinghelper":
                 # Bản trợ thủ đi kèm chính bộ gõ đang thử (cũng là thử việc đóng gói).
                 jar = IM / "Contents/Resources/gtv-java-helper.jar"
@@ -958,6 +1363,14 @@ def run_app_suite(app, only=None, tag=None):
         if browser:
             # Chrome vừa mở còn ì (phím tới trễ cả giây): gõ nháp rồi xoá trước khi chấm.
             time.sleep(3)
+            # Hộp thoại hệ thống hiện lúc trình duyệt nối tới máy chủ thử ("Python" xin quyền mạng nội bộ): bỏ, rồi đưa trình
+            # duyệt ra trước lại.
+            if front() != BROWSERS[browser[0]][1]:
+                dismiss_dialogs()
+                time.sleep(0.5)
+                if front() != BROWSERS[browser[0]][1]:
+                    sh(["open", "-a", BROWSERS[browser[0]][0]])
+                    time.sleep(1.5)
             configure("vni", "auto")
             ensure_mode(bid, "vi")
             if browser[0] != "chrome":
@@ -973,6 +1386,7 @@ def run_app_suite(app, only=None, tag=None):
         for name, method, keys, expect, ms in tests:
             r = {"terminal": app, "style": "-", "test": name, "expect": expect}
             try:
+                dismiss_dialogs()       # hộp thoại hệ thống hiện muộn (vd. "Python" xin quyền mạng nội bộ) chiếm phía trước
                 if pid is not None and front_pid() != pid:
                     raise RuntimeError(f"ô {app} không ở phía trước (front={front()}, pid={front_pid()})")
                 configure(method, "auto")
@@ -1003,7 +1417,7 @@ def run_app_suite(app, only=None, tag=None):
                     if name in FLASH_NAMES and r["raw_flash"] and tag != "nosettle":
                         r["pass"] = False
                         r["info"] = f"chữ thô ra trang {r['raw_flash']} lần rồi mới được sửa"
-                if app == "swinghelper":
+                if app in ("swinghelper", "swingattach"):
                     # Phím nào cũng phải đi đường thay chữ qua trợ thủ (không phím nào soạn bằng marked text).
                     lines = [l for l in log_since(mark).splitlines() if " phím " in l]
                     r["helper_keys"] = sum("trợ thủ Java" in l for l in lines)
@@ -1035,6 +1449,12 @@ def run_app_suite(app, only=None, tag=None):
             for r in results:
                 r["info"] = "ô nhận: " + " | ".join(seen)[:300]
         if proc:
+            if app.startswith("swing"):
+                # Bộ gõ đã tự nạp trợ thủ vào máy ảo này chưa, mất bao lâu (hay vì sao không).
+                loads = [re.sub(r"^\S+ ", "", l)[:160] for l in log_since(load_mark).splitlines() if "trợ thủ Java:" in l]
+                for r in results:
+                    r["helper_load"] = loads
+                set_java_auto(True)
             proc.terminate()
         elif browser:
             close_browser(browser[0])
@@ -1055,6 +1475,7 @@ def run_vscode(only=None, tag=None):
     app = "vscode"
     if not pathlib.Path(VSCODE).exists():
         return [{"terminal": app, "test": "-", "error": "chưa cài VS Code"}]
+    dismiss_dialogs()
     sh(["xattr", "-dr", "com.apple.quarantine", VSCODE])
     profile = L / "vscode-profile"
     (profile / "User").mkdir(parents=True, exist_ok=True)
@@ -1297,6 +1718,24 @@ def run_suite(key, bid, style, delay, method, repeat):
 
 def main():
     (OUT / "logs").mkdir(parents=True, exist_ok=True)
+    # Lượt đo: ở mỗi phím vào ô web, bản Debug ghi trang trả lời gì về các ký tự quanh con trỏ (`labRectProbe`).
+    if os.environ.get("RECT_PROBE") == "1":
+        sh(["defaults", "write", "com.gtv.inputmethod.GTV", "labRectProbe", "-bool", "true"])
+    else:
+        sh(["defaults", "delete", "com.gtv.inputmethod.GTV", "labRectProbe"])
+    # XTERM=off: lượt đối chứng — bộ gõ không nhận ra terminal trong ô web ở ứng dụng nào (đường ô web như 1.14.1).
+    # XTERM_FORWARDS=1: coi mọi ô web như ô của Orca (ứng dụng duy nhất còn được gõ kiểu terminal trong ô web) — ô thường
+    # không được nhận ký tự xoá. (Từ 1.14.4 terminal xterm.js nguyên bản — `vscodeterm` — không còn được nhận ra: dấu hiệu
+    # "ô không có con trỏ trên màn hình" cũng có ở ô chat thường của ZCode.)
+    for flag, on in (("labNoXterm", os.environ.get("XTERM") == "off"),
+                     ("labXtermForwards", os.environ.get("XTERM_FORWARDS") == "1"),
+                     # XTERM_KEEP_PROOF=1: phím tắt ⌘ / click không bỏ bằng chứng "ô không giữ chữ" — đo riêng lớp "hỏi trang
+                     # trước lần sửa đầu của từ" khi bằng chứng cũ của terminal còn nguyên lúc focus đã sang ô thường.
+                     ("labKeepProof", os.environ.get("XTERM_KEEP_PROOF") == "1"),
+                     # MARKED_PROBE=1: lượt đo — ô soạn bằng marked text còn báo marked text không, ở từng mốc sau mỗi phím.
+                     ("labMarkedProbe", os.environ.get("MARKED_PROBE") == "1")):
+        sh(["defaults", "write", "com.gtv.inputmethod.GTV", flag, "-bool", "true"] if on
+           else ["defaults", "delete", "com.gtv.inputmethod.GTV", flag])
     (L / "fd" / "suoddms-quickstart-6.0.23.tar").mkdir(parents=True, exist_ok=True)
     shutil.copy(HERE / "capture.py", L / "c.py")
     subprocess.run(["pbcopy"], input=PASTE, text=True, check=False)
@@ -1341,6 +1780,13 @@ def main():
                     if os.environ.get("FIELDS", "1") == "1" and counter_mode == counter_modes[0]:
                         configure("vni", styles[0])
                         part += probe_fields(key, bid)
+                    if key == "orca":
+                        part += orca_plain_field()
+                        part += orca_new_terminal()
+                        # Các bài ghi chú để focus ở một ghi chú: mở terminal mới cho lượt kế tiếp (lab 46415463347: lượt
+                        # "coarse" gõ lệnh chạy capture.py vào ghi chú).
+                        drv(bid, "{CMDT}", 30)
+                        time.sleep(4)
                 except Exception as e:  # noqa: BLE001
                     part.append({"terminal": key, "test": "-", "error": str(e)})
                     shot(f"{key}{suffix}-fatal")
@@ -1356,9 +1802,9 @@ def main():
     # Ứng dụng thường cũng chạy từng chế độ bộ đếm: ô web trên macOS 27 khác macOS 26.
     for counter_mode in counter_modes:
         suffix = set_counter_mode(counter_mode)
-        for app in os.environ.get("APPS", "field blind swing chrome").split():
+        for app in os.environ.get("APPS", "field blind swing swingattach chrome").split():
             try:
-                part = run_vscode() if app == "vscode" else run_app_suite(app)
+                part = run_vscode() if app == "vscode" else run_rustcord() if app == "rustcord" else run_app_suite(app)
             except Exception as e:  # noqa: BLE001
                 part = [{"terminal": app, "test": "-", "error": str(e)}]
                 shot(f"{app}{suffix}-fatal")

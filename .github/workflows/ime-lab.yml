@@ -76,6 +76,9 @@ jobs:
           brew install xcodegen fish >/dev/null
           # Lượt chỉ thử ứng dụng thường (TERMS rỗng trong lab.env): không cần cài terminal.
           if [ -z "${TERMS// }" ]; then echo "TERMS rỗng: bỏ qua cài terminal"; exit 0; fi
+          # Lượt chỉ thử terminal xterm.js trong ứng dụng Electron (orca, vscodeterm): bỏ qua các terminal riêng.
+          native="$(printf '%s\n' $TERMS | grep -vxE 'orca|vscodeterm' || true)"
+          if [ -n "$native" ]; then
           for c in iterm2 kitty wezterm; do brew install --cask "$c" >/dev/null || echo "::warning::không cài được $c"; done
           # Ghostty đúng bản người dùng đang dùng (1.4.0; cask có thể cũ hơn, khác hành vi insertText)
           m="$(mktemp -d)"; curl -sfL --retry 6 --retry-all-errors --retry-delay 15 https://release.files.ghostty.org/1.4.0/Ghostty.dmg -o "$RUNNER_TEMP/ghostty.dmg"
@@ -96,18 +99,34 @@ jobs:
           # Herdr (GPUI + libghostty-vt) và herdr-core (chạy các terminal; cài sẵn để app mở thẳng cửa sổ chính)
           brew install --cask herdr-app >/dev/null || echo "::warning::không cài được Herdr"
           curl -fsSL https://releases.herdr.dev/core/install.sh | sh >/dev/null 2>&1 || echo "::warning::không cài được herdr-core"
+          fi
+          # Orca (Electron, terminal xterm.js có lớp nhận chữ riêng) — đúng bản người dùng báo lỗi; hồ sơ đặt sẵn "đã xong phần
+          # chào" như bộ thử e2e của chính Orca, không gửi số liệu sử dụng. VS Code (xterm.js nguyên bản) cho "vscodeterm".
+          case " $TERMS " in *" orca "*)
+            curl -sfL --retry 6 --retry-all-errors --retry-delay 15 "https://github.com/stablyai/orca/releases/download/${ORCA_VERSION:-v1.4.283}/orca-macos-arm64.dmg" -o "$RUNNER_TEMP/orca.dmg" && {
+              m="$(mktemp -d)"; hdiutil attach -nobrowse -quiet -mountpoint "$m" "$RUNNER_TEMP/orca.dmg" && cp -R "$m"/Orca.app /Applications/ && hdiutil detach -quiet "$m"; } || echo "::warning::không cài được Orca"
+            mkdir -p "$HOME/Library/Application Support/orca"
+            cp tools/lab/orca-data.json "$HOME/Library/Application Support/orca/orca-data.json"
+            defaults read /Applications/Orca.app/Contents/Info.plist CFBundleShortVersionString || true ;;
+          esac
+          case " $TERMS " in *" vscodeterm "*)
+            brew install --cask visual-studio-code >/dev/null || echo "::warning::không cài được VS Code"
+            defaults read "/Applications/Visual Studio Code.app/Contents/Info.plist" CFBundleShortVersionString || true ;;
+          esac
           # Bỏ cờ quarantine để lần mở đầu không bị Gatekeeper hỏi (hộp thoại chặn cả lab)
-          for a in /Applications/iTerm.app /Applications/Ghostty.app /Applications/kitty.app /Applications/WezTerm.app "/Applications/Rex Beta.app" /Applications/Rex.app /Applications/Muxy.app /Applications/Herdr.app; do
+          for a in /Applications/iTerm.app /Applications/Ghostty.app /Applications/kitty.app /Applications/WezTerm.app "/Applications/Rex Beta.app" /Applications/Rex.app /Applications/Muxy.app /Applications/Herdr.app /Applications/Orca.app "/Applications/Visual Studio Code.app"; do
             [ -d "$a" ] && xattr -dr com.apple.quarantine "$a" 2>/dev/null || true
           done
           ls -d /Applications/*.app | grep -iE "ghostty|iterm|kitty|wezterm|rex|muxy|herdr" || true
           ls -la ~/.local/share/herdr-core ~/.local/bin 2>/dev/null | head -20 || true
           # kitty / WezTerm không mở cửa sổ trên máy ảo: ghi log khởi động để biết vì sao
           mkdir -p "$OUT"
+          if [ -n "$native" ]; then
           (/Applications/kitty.app/Contents/MacOS/kitty --debug-rendering -o allow_remote_control=no -e /usr/bin/true > "$OUT/kitty-launch.log" 2>&1 &)
           (WEZTERM_LOG=info /Applications/WezTerm.app/Contents/MacOS/wezterm-gui start --always-new-process -- /usr/bin/true > "$OUT/wezterm-launch.log" 2>&1 &)
           sleep 10; screencapture -x "$OUT/launch-diag.png" || true
           pkill -f kitty.app/Contents/MacOS || true; pkill -f WezTerm.app/Contents/MacOS || true
+          fi
 
       # Trợ thủ Java (JavaHelper/): logic thay chữ (không cần màn hình) và đường đi sự kiện thật của AWT, bằng JDK có sẵn trên máy.
       - name: Java helper tests
@@ -118,7 +137,7 @@ jobs:
             if [ -n "$h" ] && [ -x "$h/bin/javac" ]; then javac="$h/bin/javac"; break; fi
           done
           "$javac" -version
-          GTV_JAVAC="$javac" JavaHelper/test.sh --awt | tail -14
+          GTV_JAVAC="$javac" JavaHelper/test.sh --awt | tail -20
 
       - name: Build GTV (Debug)
         run: |
@@ -159,6 +178,28 @@ jobs:
           name: gtv-release-app-${{ github.run_number }}
           path: ${{ runner.temp }}/GTV-release.zip
           retention-days: 14
+
+      # Đường phím của ứng dụng winit: cấp cho bộ gõ quyền gửi phím — chỉ khi lab.env có KEYS_TCC. "post": riêng quyền gửi
+      # phím (kTCCServicePostEvent); "both": thêm cả Trợ năng (kTCCServiceAccessibility). Không có KEYS_TCC: bộ gõ không có
+      # quyền nào (đối chứng — ứng dụng winit soạn từng từ như trước). GTVInput ghi "quyền gửi phím: có / không" lúc khởi động.
+      - name: Grant key posting to GTVInput (KEYS_TCC)
+        continue-on-error: true
+        run: |
+          # KEY_TAP=hid | session | annotated: chỗ bộ gõ đưa phím vào luồng sự kiện (mặc định của bộ gõ: annotated).
+          t="$(grep -E '^KEY_TAP=' tools/lab/lab.env 2>/dev/null | tail -1 | cut -d= -f2-)"
+          if [ -n "$t" ]; then defaults write com.gtv.inputmethod.GTV keyPostTap -string "$t"; echo "keyPostTap=$t"; fi
+          k="$(grep -E '^KEYS_TCC=' tools/lab/lab.env 2>/dev/null | tail -1 | cut -d= -f2-)"
+          if [ -z "$k" ]; then echo "KEYS_TCC trống: không cấp quyền gửi phím"; exit 0; fi
+          csrutil status || true
+          svcs="kTCCServicePostEvent"
+          [ "$k" = both ] && svcs="kTCCServiceAccessibility kTCCServicePostEvent"
+          for db in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do
+            for svc in $svcs; do
+              sudo sqlite3 "$db" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, csreq, flags, last_modified) VALUES ('$svc', 'com.gtv.inputmethod.GTV', 0, 2, 4, 1, NULL, 0, CAST(strftime('%s','now') AS INTEGER));" \
+                && echo "ok: $svc → $db" || echo "::warning::không ghi được $svc vào $db"
+            done
+          done
+          sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "SELECT service, client, auth_value FROM access WHERE client LIKE '%gtv%';" || true
 
       - name: Install GTV
         run: |
@@ -215,6 +256,24 @@ jobs:
             brew install --cask zen >/dev/null || brew install --cask zen-browser >/dev/null || echo "::warning::không cài được Zen"
             xattr -dr com.apple.quarantine "/Applications/Zen.app" 2>/dev/null || true
             defaults read "/Applications/Zen.app/Contents/Info.plist" CFBundleShortVersionString || true
+          fi
+
+      # RustCord thật (winit + egui; chạy --demo, không cần tài khoản) — chỉ khi lab.env có "rustcord" trong APPS. Đúng bản
+      # người dùng báo lỗi, trừ khi lab.env đặt RUSTCORD_VERSION.
+      - name: Install RustCord
+        if: env.MODE == 'full'
+        run: |
+          if grep -qE '^APPS=.*rustcord' tools/lab/lab.env 2>/dev/null; then
+            v="$(grep -E '^RUSTCORD_VERSION=' tools/lab/lab.env | tail -1 | cut -d= -f2-)"; v="${v:-0.4.45}"
+            base="https://github.com/VRonGitHub/RustCord/releases/download/v$v/RustCord-$v-macos-universal.dmg"
+            d="$(mktemp -d)"
+            curl -sfL --retry 6 --retry-all-errors --retry-delay 15 "$base" -o "$d/RustCord-$v-macos-universal.dmg" \
+              && curl -sfL --retry 6 --retry-all-errors --retry-delay 15 "$base.sha256" -o "$d/sum" \
+              && (cd "$d" && shasum -a 256 -c sum) && {
+                m="$(mktemp -d)"; hdiutil attach -nobrowse -quiet -mountpoint "$m" "$d/RustCord-$v-macos-universal.dmg" \
+                  && cp -R "$m"/RustCord.app /Applications/ && hdiutil detach -quiet "$m"; } || echo "::warning::không cài được RustCord"
+            xattr -dr com.apple.quarantine /Applications/RustCord.app 2>/dev/null || true
+            defaults read /Applications/RustCord.app/Contents/Info.plist CFBundleShortVersionString || true
           fi
 
       - name: Run lab
