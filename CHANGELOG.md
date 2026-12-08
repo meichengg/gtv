@@ -4,6 +4,29 @@ Mỗi phiên bản là một mục `## <phiên bản> — <ngày>`. Nội dung c
 note trên trang GitHub Releases (workflow `Release`). Phiên bản phải khớp `MARKETING_VERSION` trong
 `project.yml`.
 
+## 1.15.1 — 2026-12-08
+
+### Sửa lỗi
+- **Ứng dụng winit có quyền gửi phím (RustCord, Serein): chữ giật ở mọi phím dấu.** Bản 1.15 để phím dấu đi nguyên văn vào ô
+  rồi mới gửi lần sửa. Lần sửa chỉ tới ứng dụng sau khi nó xử lý xong phím vừa gõ, nên khi các phím GTV gửi chưa kịp tới
+  hàng đợi của ứng dụng thì nó vẽ một khung hình với phím nguyên văn — `viêt5` nháy lên rồi mới thành `việt` (trên máy lab:
+  84 / 192 lần sửa). Nay GTV **giữ phím dấu lại**: ngay trong phím đó nó chốt một ký tự không hiện gì (U+200B) thay cho
+  phím — winit chỉ không chuyển phím cho ứng dụng khi bộ gõ vừa chốt chữ — rồi gửi lần sửa xoá ký tự đó cùng phần chữ khác
+  và chốt chữ mới. Khung hình ứng dụng vẽ ở giữa (nếu có) trông y như trước khi gõ phím; khung kế tiếp là chữ đã sửa xong.
+  Chữ thường vẫn đi thẳng vào ô, không qua bước nào.
+- Đường phím: sau khi gửi lần sửa GTV nán 2,5 ms (trước 1,5 ms) cho cả loạt phím kịp vào hàng đợi của ứng dụng trước khi nó
+  chạy tiếp, và tự nán lâu hơn (tối đa 6 ms) khi đo thấy loạt phím tới rời rạc.
+
+### Thay đổi
+- Nhật ký (`~/Library/Logs/GTV-trace.log`) ghi số đo của từng lần sửa trên đường phím — phím đầu của lần sửa quay lại sau
+  bao lâu, khoảng hở lớn nhất giữa hai phím liền nhau — không kèm chữ nào.
+
+### Lưu ý
+- Máy lab chỉ quay được màn hình 8 khung hình mỗi giây, không soi được một khung hình nháy. Việc "không còn khung hình nào
+  hiện phím nguyên văn" được bảo đảm bằng cách làm (phím dấu không còn tới ứng dụng) và bằng bài kiểm tra đơn vị mô phỏng
+  từng khung hình; chưa có số đo trên máy thật.
+- Ô lọc theo chữ đang gõ (bảng chuyển nhanh ⌘K…): trong khung hình ở giữa, chuỗi tìm có thêm ký tự không hiện gì ở cuối.
+
 ## 1.15 — 2026-12-08
 
 ### Mới

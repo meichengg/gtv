@@ -63,7 +63,7 @@ final class Settings {
     /// Đường phím: nán lại bấy nhiêu micro giây sau khi gửi phím sửa (xem `InputController.postKeyEdit`).
     var keySettleMicros: UInt32 {
         let v = defaults.integer(forKey: "keySettleMicros")
-        return v > 0 ? UInt32(min(v, 20_000)) : 1_500
+        return v > 0 ? UInt32(min(v, 20_000)) : 2_500
     }
     /// Phát âm báo của hệ thống khi người dùng chuyển Anh/Việt (phím tắt, menu).
     var playSwitchSound: Bool {

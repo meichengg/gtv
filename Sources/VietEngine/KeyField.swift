@@ -90,6 +90,36 @@ public final class KeyField: TextClient {
         trim()
     }
 
+    /// Chỉ riêng phím này đi nguyên văn đã cho đúng chữ (không phải sửa gì): chữ thường của một từ, dấu cách…
+    public func rawSuffices(_ effect: RawEffect, handled: Bool) -> Bool {
+        if case .unknown = effect { return true }
+        var after = predicted
+        // (Phím đi nguyên văn được ứng dụng xử lý NGAY, trước các phím đã gửi còn trên đường.)
+        if !flights.isEmpty {
+            var now = actual
+            Self.apply(effect, to: &now)
+            for f in flights {
+                now.removeLast(min(f.remaining, now.count))
+                now += f.text
+            }
+            after = now
+        } else {
+            Self.apply(effect, to: &after)
+        }
+        var want = ideal
+        if !handled { Self.apply(effect, to: &want) }
+        return after == want
+    }
+
+    /// Phím của người dùng mà bộ gõ GIỮ LẠI (ứng dụng không nhận phím): bộ gõ chốt `placeholder` vào ô thay cho nó — ký tự
+    /// không hiện gì, lần sửa gửi ngay sau đó xoá nó cùng phần chữ khác. Nhờ vậy khung hình ứng dụng vẽ giữa phím này và
+    /// lần sửa trông y như trước khi gõ phím, không có phím nguyên văn nào nháy lên.
+    public func swallowedKey(_ effect: RawEffect, handled: Bool, placeholder: String) {
+        if !flights.isEmpty { surprises += 1 }
+        if !handled { Self.apply(effect, to: &ideal) }
+        actual += Array(placeholder.unicodeScalars)
+    }
+
     /// Một phím ⌫ bộ gõ gửi vừa tới ứng dụng. Trả về chữ phải chốt NGAY ở phím này (phím mang chữ: bộ gõ chốt chữ đó bằng
     /// InputMethodKit, ứng dụng không nhận phím ⌫ này); nil: phím đi thẳng, ứng dụng xoá một ký tự.
     public func ownBackspace() -> String? {
