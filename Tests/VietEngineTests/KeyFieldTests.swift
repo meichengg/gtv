@@ -28,6 +28,11 @@ private final class KeyApp {
     var underflow = false
     /// Các tin đã gửi (chữ trong ô lúc ứng dụng nhận ⏎).
     var sent: [String] = []
+    /// Chữ người dùng thấy ở khung hình ứng dụng vẽ ngay sau mỗi phím của người dùng (winit vẽ lại trước khi lấy các phím
+    /// bộ gõ gửi ra khỏi hàng đợi).
+    var frames: [String] = []
+    /// Ký tự bộ gõ chốt để giữ phím của người dùng lại (không hiện gì).
+    static let hold: Unicode.Scalar = "\u{200B}"
     private var replay = false
 
     init(method: InputMethod) {
@@ -73,13 +78,22 @@ private final class KeyApp {
             let handled = session.handle(key, field, options: options, forceMarked: false, terminal: .inlineBare,
                                          legacy: fixWithReturn ? "\r" : nil)
             if fixWithReturn, handled, field.dropTrailingReturn() {
-                text.append(" ")
-                field.userKey(.text(" "), handled: true)
+                text.append(Self.hold)
+                field.swallowedKey(.unknown, handled: true, placeholder: String(Self.hold))
                 replay = true
                 field.reconcile()
+                frames.append(string)
                 return
             }
             if key == .char("\r") { sent.append(string) }
+            // Phím phải kèm một lần sửa: bộ gõ giữ phím lại (chốt ký tự không hiện gì) rồi gửi lần sửa — trừ lúc ứng dụng chậm.
+            if !(gated && userWaiting), !field.rawSuffices(effect, handled: handled) {
+                text.append(Self.hold)
+                field.swallowedKey(effect, handled: handled, placeholder: String(Self.hold))
+                field.reconcile()
+                frames.append(string)
+                return
+            }
             field.userKey(effect, handled: handled)
             switch effect {
             case let .text(t): text += Array(t.unicodeScalars)
@@ -104,13 +118,18 @@ private final class KeyApp {
         if !gated || !userWaiting { field.reconcile() }
     }
 
+
     func drain() { while !queue.isEmpty { step() } }
 
+    /// Chữ người dùng thấy: ký tự giữ phím không hiện gì.
     var string: String {
         var v = String.UnicodeScalarView()
-        v.append(contentsOf: text)
+        v.append(contentsOf: text.filter { $0 != Self.hold })
         return String(v)
     }
+
+    /// Ô còn sót ký tự giữ phím không.
+    var holdsLeft: Int { text.filter { $0 == Self.hold }.count }
 
     /// Gõ `keys`, ứng dụng xử lý xong mỗi phím (và các phím bộ gõ gửi) trước phím kế tiếp.
     static func typed(_ keys: String, method: InputMethod) -> String {
@@ -137,6 +156,28 @@ final class KeyFieldTests: XCTestCase {
     func testUserReport() {
         XCTAssertEqual(KeyApp.typed("d9a38ng ca61p", method: .vni), "đẳng cấp")
         XCTAssertEqual(KeyApp.typed("ddawngr caaps", method: .telex), "đẳng cấp")
+    }
+
+    /// Khung hình ứng dụng vẽ ngay sau mỗi phím của người dùng chỉ có thể là chữ trước phím đó hoặc chữ sau khi đã sửa xong —
+    /// không bao giờ là phím dấu nguyên văn ("viêt5") hay chữ xoá dở. Bản 1.15 để phím đi nguyên văn rồi mới sửa: khung
+    /// hình đó hiện phím nguyên văn ở mọi phím dấu (người dùng báo "giật nổ mắt").
+    func testFrameAfterEachKeyIsNeverRaw() {
+        for (keys, method) in [("d9a38ng ca61p tuye65t d9o61i ", InputMethod.vni), ("Vie65t Nam, d9a5i ho5c. ", .vni),
+                               ("ddawngr caaps tieesng Vieejt user ", .telex), ("vie65t\u{8}\u{8}n tie61ng\u{8}e ", .vni)] {
+            let app = KeyApp(method: method)
+            var before = ""
+            for ch in keys {
+                app.press(ch)
+                app.step()                       // ứng dụng xử lý phím của người dùng, rồi vẽ một khung hình
+                let frame = app.string
+                app.drain()                      // các phím bộ gõ gửi tới nơi
+                let after = app.string
+                XCTAssertTrue(frame == before || frame == after,
+                              "sau phím \(String(ch).debugDescription) của \(keys.debugDescription): khung hình \(frame.debugDescription), trước \(before.debugDescription), sau \(after.debugDescription)")
+                before = after
+            }
+            XCTAssertEqual(app.holdsLeft, 0, "còn sót ký tự giữ phím: \(keys.debugDescription)")
+        }
     }
 
     func testSentences() {
@@ -178,6 +219,7 @@ final class KeyFieldTests: XCTestCase {
             app.drain()
         }
         XCTAssertEqual(app.string, "việt")
+        // Mỗi lần sửa xoá ký tự giữ phím (thay cho phím dấu) cùng phần chữ khác, rồi chốt phần chữ mới.
         XCTAssertEqual(batches, [KeyField.Batch(deletes: 2, text: "ê"), KeyField.Batch(deletes: 3, text: "ệt")])
         XCTAssertEqual(batches.map(\.backspaces), [3, 4])
     }
@@ -227,6 +269,7 @@ final class KeyFieldTests: XCTestCase {
                     }
                 }
                 XCTAssertEqual(app.string, expected, "\(keys.debugDescription) gated=\(app.gated) xen=\(interleave)")
+                XCTAssertEqual(app.holdsLeft, 0, "còn sót ký tự giữ phím: \(keys.debugDescription)")
                 if app.gated, !interleave {
                     XCTAssertFalse(app.underflow, "xoá quá phần đang theo dõi: \(keys.debugDescription)")
                 }
