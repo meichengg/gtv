@@ -779,7 +779,9 @@ def run_rustcord(only=None, tag=None):
                           # dụng kịp vẽ một khung hình giữa chừng), số phím của người dùng bộ gõ giữ lại.
                           "edit_waits": [float(m) for m in re.findall(r"lần sửa tới sau ([0-9.]+) ms", typed)],
                           "edit_gaps": [float(m) for m in re.findall(r"lần sửa tới sau [0-9.]+ ms, hở ([0-9.]+) ms", typed)],
-                          "edits_split": typed.count("RỜI"), "keys_held": typed.count("giữ phím, sửa")})
+                          "edits_split": typed.count("RỜI"), "keys_held": typed.count("giữ phím, sửa"),
+                          "key_tap": sorted(set(re.findall(r"nấc (\w+)$", typed, re.M))),
+                          "tap_demoted": typed.count("chuyển sang nấc")})
                 if name in RUSTCORD_RECORD:
                     r.pop("pass", None)
                 (OUT / "logs" / f"{label}-{name}.log").write_text(typed)
