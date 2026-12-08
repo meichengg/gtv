@@ -258,8 +258,11 @@ BROWSERS = {
     # Gecko (Firefox, Zen): trả lời bộ gõ từ một bộ đệm chỉ cập nhật khi trang báo về, không hỏi đồng bộ sang trang được.
     "firefox": ("/Applications/Firefox.app", "org.mozilla.firefox"),
     "zen": ("/Applications/Zen.app", "app.zen-browser.zen"),
+    # WebKit (Safari; cùng lõi với WKWebView của các ứng dụng Tauri như Dorion).
+    "safari": ("/Applications/Safari.app", "com.apple.Safari"),
 }
-PAGE_KINDS = {"": "", "slow": "?slow=100", "ec": "?ec=1", "ce": "?ce=1", "ac": "?ac=1"}
+# "slate": ô soạn thảo Slate thật (thư viện của ô soạn tin Discord — Dorion, Serein web…), nạp từ unpkg.
+PAGE_KINDS = {"": "", "slow": "?slow=100", "ec": "?ec=1", "ce": "?ce=1", "ac": "?ac=1", "slate": "?slate=1"}
 FIREFOX_PREFS = {
     "browser.shell.checkDefaultBrowser": False, "browser.aboutwelcome.enabled": False,
     "browser.startup.homepage_override.mstone": "ignore", "startup.homepage_welcome_url": "",
@@ -289,6 +292,9 @@ def browser_of(app):
 
 def open_browser(name, url):
     path, _ = BROWSERS[name]
+    if name == "safari":
+        sh(["open", "-a", path, url])
+        return
     # Cài bằng Homebrew cask có cờ quarantine: hộp thoại Gatekeeper "downloaded from the Internet" chặn lab.
     if sh(["xattr", "-dr", "com.apple.quarantine", path]).returncode:
         sh(["sudo", "-n", "xattr", "-dr", "com.apple.quarantine", path])
@@ -304,6 +310,9 @@ def open_browser(name, url):
 
 
 def close_browser(name):
+    if name == "safari":
+        sh(["pkill", "-x", "Safari"])
+        return
     sh(["pkill", "-f", f"{name}-profile"])
 FIELD_APP = L / "GTVField.app"
 FIELD_ID = "com.gtv.lab.field"
@@ -1117,6 +1126,7 @@ const send = () => fetch('/t', {method: 'POST', body: value()});
 // ?slow=N: trang bận N ms ở mỗi phím (như VS Code / Zalo lúc nặng) — bộ đệm của Chromium chậm vài phím.
 const slow = +(q.get('slow') || 0);
 const box = 'width:640px;height:160px;font:18px monospace;border:1px solid #888;white-space:pre-wrap;outline:none';
+let deferReady = false;
 if (q.get('ec')) {
   // ?ec=1: ô dùng EditContext như VS Code (từ 1.101): trang tự giữ chữ + con trỏ, tự xử lý ⌫ / ⌥⌫ / ⌘⌫ / ⏎ ở keydown, rồi
   // đặt lại chữ và vùng chọn của EditContext theo mô hình. Chromium chỉ báo lại cho phía trình duyệt khi vùng chọn đổi:
@@ -1165,6 +1175,38 @@ if (q.get('ec')) {
   value = () => text;
   clear = () => { text = ''; caret = 0; sync(); };
   focus = () => e.focus();
+} else if (q.get('slate')) {
+  // ?slate=1: ô soạn thảo Slate thật (React + slate-react), như ô soạn tin của Discord. Ô rỗng của Slate giữ một ký tự
+  // không hiện gì (U+FEFF) trong trang; chữ đầu tiên gõ vào thay chỗ nó.
+  deferReady = true;
+  const host = document.createElement('div');
+  host.style = box;
+  t.replaceWith(host);
+  let editor = null;
+  const load = src => new Promise((ok, bad) => {
+    const s = document.createElement('script');
+    s.src = src; s.onload = ok; s.onerror = bad;
+    document.head.appendChild(s);
+  });
+  value = () => editor ? editor.children.map(n => Slate.Node.string(n)).join('\n') : '';
+  clear = () => {
+    if (!editor) return;
+    Slate.Transforms.select(editor, {anchor: Slate.Editor.start(editor, []), focus: Slate.Editor.end(editor, [])});
+    Slate.Transforms.delete(editor);
+  };
+  focus = () => { if (editor) { try { SlateReact.ReactEditor.focus(editor); } catch (e) {} } };
+  (async () => {
+    await load('https://unpkg.com/react@18.3.1/umd/react.production.min.js');
+    await load('https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js');
+    await load('https://unpkg.com/slate@0.103.0/dist/slate.js');
+    await load('https://unpkg.com/slate-react@0.102.0/dist/slate-react.js');
+    editor = SlateReact.withReact(Slate.createEditor());
+    const app = React.createElement(SlateReact.Slate,
+      {editor, initialValue: [{type: 'paragraph', children: [{text: ''}]}], onChange: send},
+      React.createElement(SlateReact.Editable, {spellCheck: false, style: {minHeight: '140px', outline: 'none'}}));
+    ReactDOM.createRoot(host).render(app);
+    setTimeout(() => { focus(); fetch('/ready', {method: 'POST', body: '1'}); }, 600);
+  })().catch(err => { document.title = 'slate: ' + err; });
 } else if (q.get('ce')) {
   // ?ce=1: ô contenteditable như ô chat của Zalo / Claude / Slack.
   const e = document.createElement('div');
@@ -1202,7 +1244,7 @@ setInterval(async () => {
   const c = await (await fetch('/cmd')).text();
   if (c === 'clear') { clear(); send(); }
 }, 100);
-fetch('/ready', {method: 'POST', body: '1'});
+if (!deferReady) fetch('/ready', {method: 'POST', body: '1'});
 </script>"""
 
     def __init__(self, out_file, ready):
