@@ -258,6 +258,8 @@ BROWSERS = {
     # Gecko (Firefox, Zen): trả lời bộ gõ từ một bộ đệm chỉ cập nhật khi trang báo về, không hỏi đồng bộ sang trang được.
     "firefox": ("/Applications/Firefox.app", "org.mozilla.firefox"),
     "zen": ("/Applications/Zen.app", "app.zen-browser.zen"),
+    # WebKit (Safari; cùng lõi với WKWebView của các ứng dụng Tauri như Dorion).
+    "safari": ("/Applications/Safari.app", "com.apple.Safari"),
 }
 PAGE_KINDS = {"": "", "slow": "?slow=100", "ec": "?ec=1", "ce": "?ce=1", "ac": "?ac=1"}
 FIREFOX_PREFS = {
@@ -289,6 +291,9 @@ def browser_of(app):
 
 def open_browser(name, url):
     path, _ = BROWSERS[name]
+    if name == "safari":
+        sh(["open", "-a", path, url])
+        return
     # Cài bằng Homebrew cask có cờ quarantine: hộp thoại Gatekeeper "downloaded from the Internet" chặn lab.
     if sh(["xattr", "-dr", "com.apple.quarantine", path]).returncode:
         sh(["sudo", "-n", "xattr", "-dr", "com.apple.quarantine", path])
@@ -304,6 +309,9 @@ def open_browser(name, url):
 
 
 def close_browser(name):
+    if name == "safari":
+        sh(["pkill", "-x", "Safari"])
+        return
     sh(["pkill", "-f", f"{name}-profile"])
 FIELD_APP = L / "GTVField.app"
 FIELD_ID = "com.gtv.lab.field"
