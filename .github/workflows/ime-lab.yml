@@ -185,6 +185,9 @@ jobs:
       - name: Grant key posting to GTVInput (KEYS_TCC)
         continue-on-error: true
         run: |
+          # KEY_TAP=hid | session | annotated: chỗ bộ gõ đưa phím vào luồng sự kiện (mặc định của bộ gõ: annotated).
+          t="$(grep -E '^KEY_TAP=' tools/lab/lab.env 2>/dev/null | tail -1 | cut -d= -f2-)"
+          if [ -n "$t" ]; then defaults write com.gtv.inputmethod.GTV keyPostTap -string "$t"; echo "keyPostTap=$t"; fi
           k="$(grep -E '^KEYS_TCC=' tools/lab/lab.env 2>/dev/null | tail -1 | cut -d= -f2-)"
           if [ -z "$k" ]; then echo "KEYS_TCC trống: không cấp quyền gửi phím"; exit 0; fi
           csrutil status || true
