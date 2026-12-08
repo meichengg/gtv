@@ -4,6 +4,33 @@ Mỗi phiên bản là một mục `## <phiên bản> — <ngày>`. Nội dung c
 note trên trang GitHub Releases (workflow `Release`). Phiên bản phải khớp `MARKETING_VERSION` trong
 `project.yml`.
 
+## 1.15 — 2026-12-08
+
+### Mới
+- **Ứng dụng viết bằng winit (RustCord, Serein và các ứng dụng egui / iced khác): gõ không gạch chân, không bôi nền** — khi
+  bạn cấp cho GTV quyền gửi phím. Các ứng dụng này bỏ lệnh "thay n chữ cuối" của bộ gõ (winit ghi là việc chưa làm), nên
+  trước giờ GTV phải soạn từng từ, và ứng dụng tự vẽ từ đang soạn: RustCord (egui 0.29) bôi nền, Serein (egui 0.37) gạch
+  chân. InputMethodKit không có lệnh nào khác để sửa chữ đã vào ô. Với quyền gửi phím, GTV gõ ở đó như ở ứng dụng thường:
+  chữ đi thẳng vào ô; khi phải sửa (phím dấu, trả lại từ không phải tiếng Việt), GTV gửi vài phím ⌫ rồi phần chữ mới qua
+  hệ thống — chỉ phần khác nhau (`viêt` + `5`: ⌫ ba lần rồi `ệt`). Không còn các luật riêng của kiểu soạn (chốt sau 1 giây,
+  chốt khi nhấn ⌘ / ⌃ / ⌥).
+  - **Bật:** menu GTV → "Ứng dụng winit: gõ không gạch chân — cấp quyền gửi phím…", rồi tự bật công tắc GTV trong Cài đặt
+    hệ thống → Quyền riêng tư & Bảo mật → Trợ năng. Chưa cấp quyền (hoặc bỏ dấu tích ở mục menu đó) thì mọi thứ như 1.14.5.
+  - **Phạm vi:** chỉ ứng dụng winit không phải terminal. Mọi ứng dụng khác vẫn chỉ dùng InputMethodKit. GTV không đặt event
+    tap, không đọc màn hình hay nội dung của ứng dụng nào; quyền chỉ dùng để gửi phím ⌫ và chữ vào ứng dụng đang gõ.
+  - **Thứ tự phím:** bộ gõ thấy từng phím (của bạn và ⌫ của chính nó) đúng lúc ứng dụng xử lý, và tính lần sửa kế tiếp từ đó.
+    Khi ứng dụng đang xử lý phím chậm hơn tay gõ (phím tới muộn hơn 25 ms), lần sửa được hoãn tới lúc ngừng tay 40 ms —
+    chữ đi nguyên văn trong lúc đó rồi được sửa một lần, không lần xoá nào chạm tới chữ ngoài từ đang gõ.
+  - **⏎ ngay sau một từ phải trả lại phím đã gõ** (`user` gõ bằng Telex): GTV giữ ⏎ lại, sửa từ, rồi gửi lại ⏎ — tin gửi đi
+    đúng chữ.
+
+### Lưu ý
+- Đường gõ này chỉ mới chạy trên RustCord 0.4.45 thật (IME Lab). Serein và các ứng dụng winit khác dùng chung đường đó nhưng
+  chưa được chạy thử: bản phát hành của Serein không có chế độ thử không cần tài khoản.
+- Click sang chỗ khác giữa một từ rồi gõ dấu ngay: GTV thấy click qua trạng thái nút chuột (đọc liên tục trong 5 giây sau
+  mỗi phím) và bỏ từ đang gõ; click mà lần đọc không thấy (chạm rất nhanh trên trackpad) thì trên macOS 27 chỉ được hệ thống
+  báo sau tối đa 0,5 giây — gõ dấu trong khoảng đó có thể xoá nhầm chữ ở chỗ mới.
+
 ## 1.14.5 — 2026-12-07
 
 ### Sửa lỗi

@@ -13,6 +13,7 @@ enum AppMenu {
         case excludeCurrent = 60, addExcluded
         case showStatusIcon = 70, playSwitchSound, selectAtLogin, checkForUpdates, autoCheckUpdates
         case javaHelper = 80, javaAutoHelper
+        case winitKeys = 85
         case quit = 99
         case removeExcluded = 1000   // 1000 + vị trí trong `shownExcluded`
     }
@@ -159,6 +160,12 @@ enum AppMenu {
             }
         }
         add("Luôn soạn từng từ (tương thích tối đa)", .markedAlways, s.alwaysMarked)
+        // Ứng dụng winit (RustCord, Serein…) không cho bộ gõ thay chữ đã gõ: có quyền gửi phím thì gõ không gạch chân / bôi
+        // nền (bộ gõ sửa chữ bằng phím ⌫ + chữ), không thì soạn từng từ. Dấu tích: đang dùng được.
+        add(KeyPoster.shared.available || !s.winitKeys
+                ? "Ứng dụng winit: gõ không gạch chân (gửi phím ⌫)"
+                : "Ứng dụng winit: gõ không gạch chân — cấp quyền gửi phím…",
+            .winitKeys, s.winitKeys && KeyPoster.shared.available)
 
         menu.addItem(.separator())
         // Mục đăng nhập dùng SMAppService (macOS 13+), do GTV.app trong Applications đăng ký.
@@ -209,6 +216,15 @@ enum AppMenu {
         case .autoRestore: s.update { $0.autoRestore.toggle() }
         case .markedApp: s.toggleMarked(for: appBundleID)
         case .markedAlways: s.alwaysMarked.toggle()
+        case .winitKeys:
+            if !s.winitKeys {
+                s.winitKeys = true
+                if !KeyPoster.shared.available { KeyPoster.shared.request() }
+            } else if KeyPoster.shared.available {
+                s.winitKeys = false
+            } else {
+                KeyPoster.shared.request()      // hộp thoại của hệ thống; người dùng tự bật công tắc cho GTV
+            }
         case .hotkey, .removeExcluded: break
         case .excludeCurrent:
             s.setExcluded([appBundleID], !s.excludedApps.contains(appBundleID))
