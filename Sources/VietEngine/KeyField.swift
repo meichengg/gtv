@@ -1,0 +1,198 @@
+import Foundation
+
+/// Ô của ứng dụng không cho bộ gõ thay chữ đã gõ (winit bỏ tham số `replacementRange`) khi người dùng đã cấp quyền gửi phím:
+/// phím thường đi nguyên văn vào ô; khi phải sửa chữ, bộ gõ gửi phím ⌫ qua hệ thống (đường phím): ứng dụng xoá phần chữ
+/// khác đi, và ở phím ⌫ cuối của lần gửi ("phím mang chữ") bộ gõ chốt chữ mới bằng InputMethodKit — ứng dụng nhận lần chốt
+/// thay cho phím ⌫ đó. Không có từ nào ở trạng thái đang soạn giữa hai phím nên ứng dụng không gạch chân / bôi nền gì.
+///
+/// Phiên gõ dùng ô này như một terminal không đọc được màn hình (`Session.handleTerminal`, kiểu `.inlineBare`): mỗi lần sửa
+/// là "n ký tự xoá + chữ mới". Ô giữ hai bản chữ ngay trước con trỏ:
+/// - `ideal`: chữ theo phiên gõ (đích);
+/// - `actual`: chữ sau mọi phím ứng dụng ĐÃ xử lý. Bộ gõ thấy từng phím (của người dùng lẫn ⌫ của chính nó) đúng lúc ứng dụng
+///   lấy phím đó khỏi hàng đợi, và chính bộ gõ quyết định mỗi phím làm gì (đi thẳng, hay nhận lần chốt chữ) — nên bản này
+///   đúng theo thứ tự ứng dụng xử lý, kể cả khi phím của người dùng nằm trước hay xen giữa các phím bộ gõ gửi.
+/// Lần sửa kế tiếp tính từ `predicted` (bản `actual` sau khi các phím đã gửi tới nơi) tới `ideal`: phím tới lệch thứ tự chỉ
+/// làm chữ sai trong chốc lát, lần sửa sau đưa về đúng.
+public final class KeyField: TextClient {
+    /// Một lần sửa: xoá `deletes` ký tự trước con trỏ rồi chèn `text`.
+    public struct Batch: Equatable {
+        public let deletes: Int
+        public let text: String
+        /// Số phím ⌫ phải gửi: mỗi ký tự xoá một phím, thêm một phím mang chữ khi có chữ phải chèn.
+        public var backspaces: Int { deletes + (text.isEmpty ? 0 : 1) }
+    }
+
+    /// Phím của người dùng làm gì với ô khi đi nguyên văn.
+    public enum RawEffect: Equatable {
+        /// Chèn chữ ở con trỏ.
+        case text(String)
+        /// Xoá ký tự trước con trỏ.
+        case backspace
+        /// Không biết (⏎, ⇥, mũi tên, phím tắt…): chữ trước con trỏ không còn là chữ đang theo dõi.
+        case unknown
+    }
+
+    private struct Flight {
+        /// Số phím ⌫ xoá chữ còn chưa tới.
+        var remaining: Int
+        /// Chữ chốt ở phím ⌫ kế tiếp sau đó (rỗng: không có phím mang chữ).
+        let text: [Unicode.Scalar]
+        let postedAt: Double
+    }
+
+    public private(set) var ideal: [Unicode.Scalar] = []
+    public private(set) var actual: [Unicode.Scalar] = []
+    private var flights: [Flight] = []
+
+    /// Gửi phím ra hệ thống. false: không gửi được (mất quyền…).
+    public var post: ((Batch) -> Bool)?
+    public var clock: () -> Double = { ProcessInfo.processInfo.systemUptime }
+    public var scheduler: (Double, @escaping () -> Void) -> Void = { delay, work in
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    /// Số phím của người dùng tới khi phím bộ gõ gửi còn trên đường (ứng dụng khựng) — để ghi nhật ký.
+    public private(set) var surprises = 0
+    /// Phím đã gửi quá hạn này mà chưa tới: coi như mất.
+    public static let flightLimit = 2.0
+    private static let keep = 96
+
+    public init() {}
+
+    /// Còn phím đã gửi mà ứng dụng chưa xử lý.
+    public var inFlight: Bool { !flights.isEmpty }
+
+    /// Bỏ mọi thứ đang theo dõi (click, phím tắt, đổi ô…). Phím đã gửi mà chưa tới vẫn tới ứng dụng; chỉ thôi tính chúng.
+    public func reset() {
+        ideal.removeAll()
+        actual.removeAll()
+        flights.removeAll()
+    }
+
+    /// Có phím đã gửi quá hạn mà chưa tới (ứng dụng mất focus đúng lúc, mất quyền…): chữ trong ô không còn biết chắc.
+    public func expired() -> Bool {
+        guard let first = flights.first else { return false }
+        return clock() - first.postedAt > Self.flightLimit
+    }
+
+    // MARK: - Phím ứng dụng xử lý, theo đúng thứ tự
+
+    /// Phím của người dùng (luôn đi nguyên văn tới ứng dụng). `handled`: phiên gõ đã tự ghi kết quả của phím này vào `ideal`
+    /// (qua `insertText`); không thì phím đi nguyên văn cũng là đích.
+    public func userKey(_ effect: RawEffect, handled: Bool) {
+        if !flights.isEmpty { surprises += 1 }
+        if case .unknown = effect {
+            reset()
+            return
+        }
+        Self.apply(effect, to: &actual)
+        if !handled { Self.apply(effect, to: &ideal) }
+        trim()
+    }
+
+    /// Một phím ⌫ bộ gõ gửi vừa tới ứng dụng. Trả về chữ phải chốt NGAY ở phím này (phím mang chữ: bộ gõ chốt chữ đó bằng
+    /// InputMethodKit, ứng dụng không nhận phím ⌫ này); nil: phím đi thẳng, ứng dụng xoá một ký tự.
+    public func ownBackspace() -> String? {
+        guard !flights.isEmpty else {
+            // Lần gửi đã bị bỏ theo dõi (click, phím tắt…): phím đi thẳng.
+            if !actual.isEmpty { actual.removeLast() }
+            return nil
+        }
+        if flights[0].remaining > 0 {
+            flights[0].remaining -= 1
+            if !actual.isEmpty { actual.removeLast() }
+            if flights[0].remaining == 0, flights[0].text.isEmpty { flights.removeFirst() }
+            return nil
+        }
+        let text = flights.removeFirst().text
+        actual += text
+        trim()
+        var view = String.UnicodeScalarView()
+        view.append(contentsOf: text)
+        return String(view)
+    }
+
+    // MARK: - Đối chiếu
+
+    /// Chữ trước con trỏ sau khi mọi phím đã gửi tới nơi (không có phím nào khác xen vào).
+    public var predicted: [Unicode.Scalar] {
+        var s = actual
+        for f in flights {
+            s.removeLast(min(f.remaining, s.count))
+            s += f.text
+        }
+        return s
+    }
+
+    /// Lần gửi đưa ô về `ideal`; nil: ô đã (sẽ) đúng.
+    public func plan() -> Batch? {
+        let now = predicted
+        guard now != ideal else { return nil }
+        var p = 0
+        while p < now.count, p < ideal.count, now[p] == ideal[p] { p += 1 }
+        var text = String.UnicodeScalarView()
+        text.append(contentsOf: ideal[p...])
+        return Batch(deletes: now.count - p, text: String(text))
+    }
+
+    /// Tính lần sửa còn thiếu và gửi. Trả về lần đã gửi.
+    @discardableResult
+    public func reconcile() -> Batch? {
+        guard let batch = plan(), let post else { return nil }
+        guard post(batch) else {
+            reset()
+            return nil
+        }
+        flights.append(Flight(remaining: batch.deletes, text: Array(batch.text.unicodeScalars), postedAt: clock()))
+        return batch
+    }
+
+    private static func apply(_ effect: RawEffect, to s: inout [Unicode.Scalar]) {
+        switch effect {
+        case let .text(t): s += Array(t.unicodeScalars)
+        case .backspace: if !s.isEmpty { s.removeLast() }
+        case .unknown: s.removeAll()
+        }
+    }
+
+    /// Chỉ giữ phần cuối: phần đầu giống nhau ở cả hai bản và không lần sửa nào còn chạm tới.
+    private func trim() {
+        guard flights.isEmpty, ideal.count > Self.keep, actual.count > Self.keep else { return }
+        var p = 0
+        while p < ideal.count, p < actual.count, ideal[p] == actual[p] { p += 1 }
+        let drop = min(p, min(ideal.count, actual.count) - Self.keep / 2)
+        guard drop > 0 else { return }
+        ideal.removeFirst(drop)
+        actual.removeFirst(drop)
+    }
+
+    // MARK: - TextClient (phiên gõ kiểu terminal không đọc được màn hình)
+
+    public func selectedRange() -> (location: Int, length: Int)? { nil }
+    public func text(location: Int, length: Int) -> String? { nil }
+    public func replaceText(location: Int, length: Int, with text: String) {}
+    public func setMarkedText(_ text: String) {}
+    public func replaceViaMarkedText(location: Int, length: Int, with text: String) {}
+
+    /// Chuỗi kiểu terminal: DEL / BS xoá ký tự trước con trỏ, ký tự khác được chèn.
+    public func insertText(_ text: String) {
+        for u in text.unicodeScalars {
+            if u.value == 0x7f || u.value == 0x08 {
+                if !ideal.isEmpty { ideal.removeLast() }
+            } else {
+                ideal.append(u)
+            }
+        }
+    }
+
+    /// Phiên gõ ghi phím ⏎ ("\r") ngay sau lần sửa cùng phím: ⏎ là phím bộ gõ gửi lại, không phải chữ của ô.
+    @discardableResult
+    public func dropTrailingReturn() -> Bool {
+        guard let last = ideal.last, last.value == 0x0d else { return false }
+        ideal.removeLast()
+        return true
+    }
+
+    public func schedule(after delay: Double, _ work: @escaping () -> Void) { scheduler(delay, work) }
+    public func currentTime() -> Double { clock() }
+}

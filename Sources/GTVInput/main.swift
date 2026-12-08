@@ -7,6 +7,10 @@ let connectionName = Bundle.main.infoDictionary?["InputMethodConnectionName"] as
 let server = IMKServer(name: connectionName, bundleIdentifier: Bundle.main.bundleIdentifier)
 
 DebugLog.event("khởi động, phiên bản \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] ?? "?")")
+_ = KeyPoster.shared.available          // ghi vào nhật ký: có quyền gửi phím (đường phím của ứng dụng winit) không
+#if DEBUG
+DebugLog.write("khởi động: trợ năng=\(AXIsProcessTrusted())")
+#endif
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)   // không hiện trên Dock
