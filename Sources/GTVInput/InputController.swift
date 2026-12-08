@@ -330,6 +330,18 @@ final class GTVInputController: IMKInputController {
     private var keyFlush: DispatchWorkItem?
     /// Phím (⏎) gửi lại ngay sau lần sửa kế tiếp.
     private var keyReplay: CGKeyCode?
+    /// Ký tự bộ gõ chốt vào ô để giữ phím của người dùng lại (winit chỉ không chuyển phím cho ứng dụng khi bộ gõ vừa chốt
+    /// chữ): U+200B, không hiện gì và không chiếm chỗ (egui, cosmic-text coi là ký tự vô hình); lần sửa gửi kèm xoá nó ngay.
+    private static let keyHold = "\u{200B}"
+    /// Đo lần sửa gần nhất: lúc bộ gõ trả lời ứng dụng, lúc phím đầu / phím gần nhất của lần sửa quay lại, khoảng hở lớn nhất
+    /// giữa hai phím liền nhau. Ứng dụng xử lý cả loạt phím trong một lượt — không vẽ khung hình nào giữa chừng — khi không
+    /// có khoảng hở nào dài cỡ một khung hình.
+    private var keyEdit: (returned: Double, first: Double?, last: Double, maxGap: Double)?
+    /// Số micro giây bộ gõ nán lại sau khi gửi lần sửa (xem `postKeyEdit`): tăng khi đo thấy loạt phím tới rời rạc.
+    private static var keySettle: UInt32 = 0
+    /// Hai phím liền nhau của một lần sửa cách nhau quá chừng này (giây): ứng dụng đã kịp rảnh tay giữa chừng — có thể đã vẽ
+    /// một khung hình với chữ mới xoá dở.
+    private static let keyLate = 0.0025
     /// Phím tới bộ gõ muộn hơn lúc bấm quá chừng này (giây): ứng dụng đang chậm, có thể còn phím của người dùng chờ trong hàng
     /// đợi trước các phím bộ gõ sắp gửi — hoãn lần sửa tới lúc ngừng tay.
     private static let keyLagLimit = 0.025
@@ -617,6 +629,7 @@ final class GTVInputController: IMKInputController {
         if let own = KeyPoster.shared.match(event) {
             let g = KeyWatch.shared.observe(event, terminal: true, throughIME: true, everyKeyArrives: true)
             if g.drops { carriedGap = g }
+            noteOwnKeyArrived()
             switch own {
             case .backspace:
                 if let text = keyField.ownBackspace() {
@@ -627,11 +640,13 @@ final class GTVInputController: IMKInputController {
                     #if DEBUG
                     DebugLog.write("đường phím: ⌫ mang chữ tới, chốt \(text.debugDescription) \(bundleID)")
                     #endif
+                    if !keyField.inFlight { finishKeyEdit() }
                     return true
                 }
                 #if DEBUG
                 DebugLog.write("đường phím: ⌫ của bộ gõ tới \(bundleID)")
                 #endif
+                if !keyField.inFlight { finishKeyEdit() }
             case .key:
                 // ⏎ bộ gõ đã giữ lại, nay tới sau lần sửa: ứng dụng xử lý nó (gửi tin, xuống dòng…) — hết từ.
                 session.reset()
@@ -863,10 +878,33 @@ final class GTVInputController: IMKInputController {
         return KeyPoster.shared.available
     }
 
+    /// Một phím của lần sửa vừa quay lại bộ gõ (ứng dụng vừa lấy nó khỏi hàng đợi).
+    private func noteOwnKeyArrived() {
+        guard var edit = keyEdit else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if edit.first == nil { edit.first = now } else { edit.maxGap = max(edit.maxGap, now - edit.last) }
+        edit.last = now
+        keyEdit = edit
+    }
+
+    /// Phím cuối của lần sửa đã tới: ghi số đo; phím tới muộn thì lần sau nán lâu hơn.
+    private func finishKeyEdit() {
+        guard let edit = keyEdit, let first = edit.first else { return }
+        keyEdit = nil
+        let wait = first - edit.returned
+        // Loạt phím tới rời rạc: lần sau nán lâu hơn trước khi trả lời ứng dụng, cho cả loạt kịp vào hàng đợi của nó.
+        let late = edit.maxGap > Self.keyLate
+        if late, Self.keySettle < 8_000 {
+            Self.keySettle = min(8_000, max(Self.keySettle, Settings.shared.keySettleMicros) * 2)
+        }
+        DebugLog.event("đường phím: lần sửa tới sau \(String(format: "%.1f", wait * 1000)) ms, hở \(String(format: "%.1f", edit.maxGap * 1000)) ms\(late ? " — RỜI, có thể đã nháy" : ""), nán \(max(Self.keySettle, Settings.shared.keySettleMicros)) µs")
+    }
+
     private func leaveKeyRoute() {
         keyFlush?.cancel()
         keyFlush = nil
         carriedGap = .none
+        keyEdit = nil
         guard keyRoute else { return }
         keyRoute = false
         keyField.reset()
@@ -913,19 +951,18 @@ final class GTVInputController: IMKInputController {
         let lag = ProcessInfo.processInfo.systemUptime - event.timestamp
         let slow = lag > Self.keyLagLimit && lag < 5     // thời điểm của phím không dùng được (âm / quá xa): coi như không chậm
         // ⏎ ngay sau một từ phải sửa khi hết từ (từ không phải tiếng Việt được trả lại phím đã gõ): sửa TRƯỚC ⏎ — ⏎ đi trước
-        // thì ứng dụng gửi tin với từ chưa sửa. Bộ gõ giữ ⏎ lại bằng một lần chốt (dấu cách; winit chỉ không chuyển phím cho
-        // ứng dụng khi bộ gõ vừa chốt chữ), rồi gửi ⌫ xoá dấu cách + lần sửa + ⏎. Lúc ứng dụng đang chậm / còn phím trên
-        // đường thì không: ⏎ đi thẳng như mọi phím.
+        // thì ứng dụng gửi tin với từ chưa sửa. Bộ gõ giữ ⏎ lại (`keyHold`), rồi gửi ⌫ + lần sửa + ⏎. Lúc ứng dụng đang
+        // chậm / còn phím trên đường thì không: ⏎ đi thẳng như mọi phím.
         let isReturn = (event.keyCode == 36 || event.keyCode == 76) && flags.isEmpty
         let fixWithReturn = isReturn && !slow && !keyField.inFlight && !KeyPoster.shared.waiting
         let handled = session.handle(key, keyField, options: Settings.shared.options, forceMarked: false,
                                      terminal: .inlineBare, gap: gap, legacy: fixWithReturn ? "\r" : nil)
         if fixWithReturn, handled, keyField.dropTrailingReturn() {
             adapter.client = client
-            adapter.setMarkedText(" ")
-            adapter.insertText(" ")
+            adapter.setMarkedText(Self.keyHold)
+            adapter.insertText(Self.keyHold)
             adapter.client = nil
-            keyField.userKey(.text(" "), handled: true)
+            keyField.swallowedKey(.unknown, handled: true, placeholder: Self.keyHold)
             keyReplay = CGKeyCode(event.keyCode)
             postKeyEdit(settle: true)
             if keyReplay != nil {
@@ -947,6 +984,26 @@ final class GTVInputController: IMKInputController {
             effect = .text(chars)
         } else {
             effect = .unknown
+        }
+        // Phím này phải kèm một lần sửa (phím dấu, trả lại từ…): bộ gõ GIỮ phím lại — chốt một ký tự không hiện gì thay cho
+        // nó — rồi gửi lần sửa. Ứng dụng luôn vẽ một khung hình ngay sau phím của người dùng, trước khi lấy các phím bộ gõ
+        // gửi ra khỏi hàng đợi (winit vẽ lại mỗi lần vòng lặp sự kiện sắp chờ): phím đi nguyên văn thì khung hình đó hiện
+        // "viêt5" rồi mới thành "việt" — chữ giật ở mọi phím dấu (bản 1.15). Giữ phím lại thì khung hình đó y như trước khi
+        // gõ, khung kế tiếp là chữ đã sửa xong.
+        if !slow, !keyField.rawSuffices(effect, handled: handled) {
+            adapter.client = client
+            adapter.setMarkedText(Self.keyHold)
+            adapter.insertText(Self.keyHold)
+            adapter.client = nil
+            keyField.swallowedKey(effect, handled: handled, placeholder: Self.keyHold)
+            let plan = keyField.plan()
+            postKeyEdit(settle: true)
+            #if DEBUG
+            DebugLog.write("phím \(event.keyCode) '\(event.characters ?? "")' \(bundleID) [đường phím]: giữ phím, sửa xoá \(plan?.deletes ?? 0) + \(plan?.text.unicodeScalars.count ?? 0) chữ, trễ \(String(format: "%.1f", lag * 1000)) ms, sổ \(gap), đích \(String(String.UnicodeScalarView(keyField.ideal)).debugDescription)")
+            #else
+            DebugLog.event("phím \(Self.keyClass(event, flags)) \(bundleID) [đường phím]: giữ phím, sửa xoá \(plan?.deletes ?? 0) + \(plan?.text.unicodeScalars.count ?? 0) chữ, trễ \(Int(lag * 1000)) ms")
+            #endif
+            return true
         }
         keyField.userKey(effect, handled: handled)
         var action = "đi thẳng"
@@ -988,7 +1045,14 @@ final class GTVInputController: IMKInputController {
         #if DEBUG
         DebugLog.write("đường phím: gửi ⌫×\(batch.backspaces) (xoá \(batch.deletes), chốt \(batch.text.debugDescription))\(settle ? "" : " (hoãn)") \(bundleID)")
         #endif
-        if settle { usleep(Settings.shared.keySettleMicros) }
+        if settle {
+            usleep(max(Self.keySettle, Settings.shared.keySettleMicros))
+            // (Lần sửa trước chưa tới hết thì giữ số đo của nó.)
+            if keyEdit == nil {
+                let now = ProcessInfo.processInfo.systemUptime
+                keyEdit = (returned: now, first: nil, last: now, maxGap: 0)
+            }
+        }
     }
 
     /// IME Lab: giữ bằng chứng "ô không giữ chữ" qua phím tắt ⌘ / click / chuột dời — để đo riêng lớp "hỏi trang trước lần sửa
