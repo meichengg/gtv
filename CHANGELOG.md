@@ -4,6 +4,21 @@ Mỗi phiên bản là một mục `## <phiên bản> — <ngày>`. Nội dung c
 note trên trang GitHub Releases (workflow `Release`). Phiên bản phải khớp `MARKETING_VERSION` trong
 `project.yml`.
 
+## 1.15.2 — 2026-12-08
+
+### Sửa lỗi
+- **Dorion (Discord trong WebKit) và các ô soạn thảo Slate khác trong WebKit: từ đầu tiên của mỗi tin đi nguyên văn** —
+  `đẳng` ra `d9ẳng` khi gõ thong thả, ra `d9a38ng` khi gõ nhanh; gõ `đẳng`, ⌘⌫ rồi gõ lại cũng vậy. Ô soạn thảo Slate lúc
+  rỗng giữ một ký tự không hiện gì trong trang và báo con trỏ ở SAU ký tự đó; chữ đầu tiên gõ vào thay chỗ nó, nên con trỏ
+  vẫn báo đúng vị trí cũ. GTV đọc mốc đầu từ theo vị trí đó, tới phím thứ hai thấy con trỏ "chưa nhích" thì cho là ô báo
+  chậm (hoặc chữ vừa gõ đã bị xoá) và thôi sửa từ đó. Không phải lỗi phát sinh từ 1.15 / 1.15.1: phần mã này không đổi từ
+  các bản 1.14, và bản 1.14 chạy cùng bài thử ra y hệt. Nay, giữa một từ, khi con trỏ ô báo không khớp mốc đã đọc nhưng
+  chữ ngay trước con trỏ đúng là từ đang gõ (và từ đứng trọn ở đó), GTV lấy lại mốc theo con trỏ rồi sửa như thường. GTV
+  vẫn không bao giờ sửa ở chỗ nó chưa đọc thấy đúng từ đang gõ.
+
+### Thay đổi
+- IME Lab: thêm Safari (WebKit) và trang thử dùng ô soạn thảo Slate thật.
+
 ## 1.15.1 — 2026-12-08
 
 ### Sửa lỗi
