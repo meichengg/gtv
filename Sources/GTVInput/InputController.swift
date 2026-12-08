@@ -320,7 +320,7 @@ final class GTVInputController: IMKInputController {
         field.post = { [weak self] batch in
             let replay = self?.keyReplay
             self?.keyReplay = nil
-            return KeyPoster.shared.post(backspaces: batch.backspaces, thenKey: replay)
+            return KeyPoster.shared.post(backspaces: batch.backspaces, thenKey: replay, pid: self?.keyTargetPid())
         }
         return field
     }()
@@ -330,6 +330,17 @@ final class GTVInputController: IMKInputController {
     private var keyFlush: DispatchWorkItem?
     /// Phím (⏎) gửi lại ngay sau lần sửa kế tiếp.
     private var keyReplay: CGKeyCode?
+    /// Tiến trình của ứng dụng đang gõ (đường phím gửi phím thẳng cho nó).
+    private var keyPid: pid_t?
+    /// Đo lần sửa gần nhất: lúc bộ gõ trả phím của người dùng lại cho ứng dụng, lúc phím đầu / phím gần nhất của lần sửa quay
+    /// lại, khoảng hở lớn nhất giữa hai phím liền nhau. Ứng dụng xử lý cả loạt trong một lượt (không vẽ khung hình nào ở
+    /// giữa) khi phím đầu quay lại gần như ngay và không có khoảng hở nào.
+    private var keyEdit: (returned: Double, first: Double?, last: Double, maxGap: Double)?
+    /// Số micro giây bộ gõ nán lại sau khi gửi lần sửa (xem `postKeyEdit`): tăng khi đo thấy phím tới muộn.
+    private static var keySettle: UInt32 = 0
+    /// Phím đầu của lần sửa quay lại muộn hơn chừng này (giây) sau khi bộ gõ trả phím: ứng dụng đã kịp rảnh tay — có thể đã
+    /// vẽ một khung hình với phím vừa gõ còn nguyên văn.
+    private static let keyLate = 0.0025
     /// Phím tới bộ gõ muộn hơn lúc bấm quá chừng này (giây): ứng dụng đang chậm, có thể còn phím của người dùng chờ trong hàng
     /// đợi trước các phím bộ gõ sắp gửi — hoãn lần sửa tới lúc ngừng tay.
     private static let keyLagLimit = 0.025
@@ -615,8 +626,12 @@ final class GTVInputController: IMKInputController {
         // Đường phím: phím của chính bộ gõ quay lại (vào sổ phím như mọi phím bộ gõ nhận). ⌫ xoá chữ thì ứng dụng tự xử lý;
         // ⌫ mang chữ thì bộ gõ chốt chữ mới ngay ở phím này — ứng dụng nhận lần chốt thay cho phím.
         if let own = KeyPoster.shared.match(event) {
-            let g = KeyWatch.shared.observe(event, terminal: true, throughIME: true, everyKeyArrives: true)
-            if g.drops { carriedGap = g }
+            // Phím gửi thẳng cho ứng dụng không đi qua luồng sự kiện chung: sổ phím không đếm nó, không cần ghi.
+            if !KeyPoster.shared.direct {
+                let g = KeyWatch.shared.observe(event, terminal: true, throughIME: true, everyKeyArrives: true)
+                if g.drops { carriedGap = g }
+            }
+            noteOwnKeyArrived()
             switch own {
             case .backspace:
                 if let text = keyField.ownBackspace() {
@@ -627,11 +642,13 @@ final class GTVInputController: IMKInputController {
                     #if DEBUG
                     DebugLog.write("đường phím: ⌫ mang chữ tới, chốt \(text.debugDescription) \(bundleID)")
                     #endif
+                    if !keyField.inFlight { finishKeyEdit() }
                     return true
                 }
                 #if DEBUG
                 DebugLog.write("đường phím: ⌫ của bộ gõ tới \(bundleID)")
                 #endif
+                if !keyField.inFlight { finishKeyEdit() }
             case .key:
                 // ⏎ bộ gõ đã giữ lại, nay tới sau lần sửa: ứng dụng xử lý nó (gửi tin, xuống dòng…) — hết từ.
                 session.reset()
@@ -863,10 +880,43 @@ final class GTVInputController: IMKInputController {
         return KeyPoster.shared.available
     }
 
+    /// Tiến trình của ứng dụng đang gõ: tiến trình duy nhất mang mã ứng dụng này, hoặc cái đang ở trước nếu có nhiều.
+    private func keyTargetPid() -> pid_t? {
+        if let pid = keyPid, let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
+           app.bundleIdentifier == bundleID {
+            return pid
+        }
+        let apps = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+        keyPid = (apps.count == 1 ? apps.first : apps.first(where: \.isActive))?.processIdentifier
+        return keyPid
+    }
+
+    /// Một phím của lần sửa vừa quay lại bộ gõ (ứng dụng vừa lấy nó khỏi hàng đợi).
+    private func noteOwnKeyArrived() {
+        guard var edit = keyEdit else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if edit.first == nil { edit.first = now } else { edit.maxGap = max(edit.maxGap, now - edit.last) }
+        edit.last = now
+        keyEdit = edit
+    }
+
+    /// Phím cuối của lần sửa đã tới: ghi số đo; phím tới muộn thì lần sau nán lâu hơn.
+    private func finishKeyEdit() {
+        guard let edit = keyEdit, let first = edit.first else { return }
+        keyEdit = nil
+        let wait = first - edit.returned
+        let late = wait > Self.keyLate || edit.maxGap > Self.keyLate
+        if wait > Self.keyLate, Self.keySettle < 8_000 {
+            Self.keySettle = min(8_000, max(Self.keySettle, Settings.shared.keySettleMicros) * 2)
+        }
+        DebugLog.event("đường phím: lần sửa tới sau \(String(format: "%.1f", wait * 1000)) ms, hở \(String(format: "%.1f", edit.maxGap * 1000)) ms\(late ? " — MUỘN, có thể đã nháy" : "")\(KeyPoster.shared.direct ? "" : " (luồng chung)"), nán \(max(Self.keySettle, Settings.shared.keySettleMicros)) µs")
+    }
+
     private func leaveKeyRoute() {
         keyFlush?.cancel()
         keyFlush = nil
         carriedGap = .none
+        keyEdit = nil
         guard keyRoute else { return }
         keyRoute = false
         keyField.reset()
@@ -988,7 +1038,14 @@ final class GTVInputController: IMKInputController {
         #if DEBUG
         DebugLog.write("đường phím: gửi ⌫×\(batch.backspaces) (xoá \(batch.deletes), chốt \(batch.text.debugDescription))\(settle ? "" : " (hoãn)") \(bundleID)")
         #endif
-        if settle { usleep(Settings.shared.keySettleMicros) }
+        if settle {
+            usleep(max(Self.keySettle, Settings.shared.keySettleMicros))
+            // (Lần sửa trước chưa tới hết thì giữ số đo của nó.)
+            if keyEdit == nil {
+                let now = ProcessInfo.processInfo.systemUptime
+                keyEdit = (returned: now, first: nil, last: now, maxGap: 0)
+            }
+        }
     }
 
     /// IME Lab: giữ bằng chứng "ô không giữ chữ" qua phím tắt ⌘ / click / chuột dời — để đo riêng lớp "hỏi trang trước lần sửa

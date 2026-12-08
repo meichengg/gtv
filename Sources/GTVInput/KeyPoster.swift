@@ -65,8 +65,14 @@ final class KeyPoster {
         expected.removeAll()
     }
 
+    /// Lần gửi gần nhất đi thẳng tới tiến trình của ứng dụng (không qua luồng sự kiện chung của hệ thống).
+    private(set) var direct = false
+
     /// Gửi `backspaces` phím ⌫, rồi `thenKey` (⏎) nếu có. false: không gửi được gì.
-    func post(backspaces: Int, thenKey: CGKeyCode? = nil) -> Bool {
+    /// `pid`: tiến trình của ứng dụng đang gõ — phím được đưa thẳng vào hàng đợi sự kiện của nó, không đi qua luồng sự kiện
+    /// chung (nơi mọi event tap của ứng dụng khác xét từng phím một: phím tới ứng dụng muộn và rời rạc, ứng dụng kịp vẽ một
+    /// khung hình giữa chừng — chữ nháy). nil: không biết tiến trình, gửi vào luồng chung.
+    func post(backspaces: Int, thenKey: CGKeyCode? = nil, pid: pid_t? = nil) -> Bool {
         guard available else { return false }
         let stamp = ProcessInfo.processInfo.systemUptime       // trước khi tạo phím: thời điểm của chúng không sớm hơn
         var events: [CGEvent] = []
@@ -85,7 +91,12 @@ final class KeyPoster {
         guard !events.isEmpty else { return false }
         expire()
         expected += entries
-        for e in events { e.post(tap: .cghidEventTap) }
+        direct = pid != nil
+        if let pid {
+            for e in events { e.postToPid(pid) }
+        } else {
+            for e in events { e.post(tap: .cghidEventTap) }
+        }
         return true
     }
 
