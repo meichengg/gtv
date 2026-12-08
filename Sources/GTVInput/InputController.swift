@@ -313,6 +313,27 @@ final class GTVInputController: IMKInputController {
     /// Phím gần nhất đi đường soạn từ của ứng dụng winit (egui, iced… — không phải terminal): view coi mọi phím tới lúc đang có
     /// marked text là của bộ gõ. Xem `scheduleIdleCommit` và chỗ xử lý flagsChanged.
     private var winitRoute = false
+    /// Đường phím (ứng dụng winit khi người dùng đã cấp quyền gửi phím): không soạn từ, sửa chữ bằng phím ⌫ + chữ (`KeyField`).
+    private var keyRoute = false
+    private lazy var keyField: KeyField = {
+        let field = KeyField()
+        field.post = { [weak self] batch in
+            let replay = self?.keyReplay
+            self?.keyReplay = nil
+            return KeyPoster.shared.post(backspaces: batch.backspaces, thenKey: replay)
+        }
+        return field
+    }()
+    /// Phím / click bộ gõ không thấy, báo ở một phím của chính bộ gõ (đường phím): tính cho phím kế tiếp của người dùng.
+    private var carriedGap: KeyGap = .none
+    /// Lần sửa hoãn lại vì ứng dụng đang xử lý phím chậm hơn người gõ.
+    private var keyFlush: DispatchWorkItem?
+    /// Phím (⏎) gửi lại ngay sau lần sửa kế tiếp.
+    private var keyReplay: CGKeyCode?
+    /// Phím tới bộ gõ muộn hơn lúc bấm quá chừng này (giây): ứng dụng đang chậm, có thể còn phím của người dùng chờ trong hàng
+    /// đợi trước các phím bộ gõ sắp gửi — hoãn lần sửa tới lúc ngừng tay.
+    private static let keyLagLimit = 0.025
+    private static let keyFlushAfter = 0.04
     /// Phím trước đi đường ô web Chromium: mọi phím đặc biệt đều qua bộ gõ (sổ phím không coi phím chưa tới là phím đi vòng).
     private var webRoute = false
 
@@ -335,6 +356,7 @@ final class GTVInputController: IMKInputController {
         helperRoute = false
         directRoute = false
         winitRoute = false
+        leaveKeyRoute()
         javaFocus = nil
         idleCommit?.cancel()
         guard let client = sender as? Client else { return }
@@ -462,6 +484,7 @@ final class GTVInputController: IMKInputController {
     override func deactivateServer(_ sender: Any!) {
         DebugLog.event("deactivateServer \(bundleID)")
         idleCommit?.cancel()
+        leaveKeyRoute()
         commit(sender)
         LiveInput.shared.endTerminal()      // rời ô: không cần đọc trạng thái phím cho nó nữa (pin)
     }
@@ -473,7 +496,7 @@ final class GTVInputController: IMKInputController {
         // Java: AWTView gọi abandonInput sau MỌI lần chèn chữ, kể cả chữ của phím đi thẳng — trước khi chữ đó vào văn bản. Ô
         // gõ trực tiếp (JetBrains Runtime) không có gì đang soạn: bỏ từ ở đây thì từ không bao giờ đủ dài để thêm dấu (IME Lab
         // 44067817184: mọi phím "đi thẳng"). Mỗi lần sửa vẫn đối chiếu lại với màn hình (`Session.lostTrack`, `replace`).
-        if directRoute { return }
+        if directRoute || keyRoute { return }        // đường phím: không có gì đang soạn
         let saved = adapter.client
         adapter.client = sender as? Client
         session.commitRequested(adapter.client == nil ? nil : adapter)
@@ -556,6 +579,7 @@ final class GTVInputController: IMKInputController {
             hotkeyArmedAt = nil
         default:                             // click chuột: con trỏ có thể đã đổi chỗ
             DebugLog.write("click: chốt từ đang gõ (\(bundleID))")
+            leaveKeyRoute()
             commit(client)
             session.fieldChanged()
             KeyWatch.shared.rebase()
@@ -588,9 +612,42 @@ final class GTVInputController: IMKInputController {
     private func handleKeyDown(_ event: NSEvent, _ client: Client, flags: NSEvent.ModifierFlags) -> Bool {
         let settings = Settings.shared
 
-        // Sổ phím: mọi keyDown bộ gõ nhận đều phải vào sổ, kể cả khi phím đi thẳng ngay dưới đây.
-        let gap = KeyWatch.shared.observe(event, terminal: Settings.knownTerminals.contains(bundleID),
-                                          throughIME: webRoute || winitRoute)
+        // Đường phím: phím của chính bộ gõ quay lại (vào sổ phím như mọi phím bộ gõ nhận). ⌫ xoá chữ thì ứng dụng tự xử lý;
+        // ⌫ mang chữ thì bộ gõ chốt chữ mới ngay ở phím này — ứng dụng nhận lần chốt thay cho phím.
+        if let own = KeyPoster.shared.match(event) {
+            let g = KeyWatch.shared.observe(event, terminal: true, throughIME: true, everyKeyArrives: true)
+            if g.drops { carriedGap = g }
+            switch own {
+            case .backspace:
+                if let text = keyField.ownBackspace() {
+                    adapter.client = client
+                    adapter.setMarkedText(text)
+                    adapter.insertText(text)
+                    adapter.client = nil
+                    #if DEBUG
+                    DebugLog.write("đường phím: ⌫ mang chữ tới, chốt \(text.debugDescription) \(bundleID)")
+                    #endif
+                    return true
+                }
+                #if DEBUG
+                DebugLog.write("đường phím: ⌫ của bộ gõ tới \(bundleID)")
+                #endif
+            case .key:
+                // ⏎ bộ gõ đã giữ lại, nay tới sau lần sửa: ứng dụng xử lý nó (gửi tin, xuống dòng…) — hết từ.
+                session.reset()
+                keyField.reset()
+                #if DEBUG
+                DebugLog.write("đường phím: ⏎ gửi lại tới \(bundleID)")
+                #endif
+            }
+            return false
+        }
+        let keys = keyRouteWanted()
+
+        // Sổ phím: mọi keyDown bộ gõ nhận đều phải vào sổ, kể cả khi phím đi thẳng ngay dưới đây. Đường phím đọc trạng thái
+        // nút chuột liên tục như terminal: click ở ứng dụng winit không tới bộ gõ.
+        let gap = KeyWatch.shared.observe(event, terminal: Settings.knownTerminals.contains(bundleID) || keyRoute,
+                                          throughIME: webRoute || winitRoute || keyRoute, everyKeyArrives: keyRoute)
 
         // Chế độ tiếng Anh, hoặc ứng dụng loại trừ: phím đi thẳng.
         guard Modes.shared.vietnamese, !settings.excludedApps.contains(bundleID) else {
@@ -607,6 +664,7 @@ final class GTVInputController: IMKInputController {
             #else
             DebugLog.event("phím \(Self.keyClass(event, flags)) \(bundleID): chế độ E, đi thẳng")
             #endif
+            leaveKeyRoute()
             commit(client)
             return false
         }
@@ -623,6 +681,9 @@ final class GTVInputController: IMKInputController {
         } else {
             key = .other
         }
+
+        if keys { return handleKeyRoute(event, client, key: key, flags: flags, gap: gap) }
+        leaveKeyRoute()
 
         adapter.client = client
         adapter.javaHelper = false
@@ -790,6 +851,144 @@ final class GTVInputController: IMKInputController {
         DebugLog.event("phím \(Self.keyClass(event, flags)) \(bundleID) [\(route)\(session.blindLatched ? ", ô mù" : "")\(javaView == true ? ", java" : "")]: \(handled ? "bộ gõ xử lý" : "đi thẳng")")
         #endif
         return handled
+    }
+
+    // MARK: - Đường phím (winit + quyền gửi phím)
+
+    /// Ứng dụng winit không phải terminal, người dùng đã cấp quyền gửi phím và không tắt đường phím.
+    private func keyRouteWanted() -> Bool {
+        let settings = Settings.shared
+        guard settings.winitKeys, !Settings.knownTerminals.contains(bundleID), settings.terminalStyle(for: bundleID) == nil,
+              !settings.useMarked(for: bundleID), AppToolkit.profile(bundleID).winit else { return false }
+        return KeyPoster.shared.available
+    }
+
+    private func leaveKeyRoute() {
+        keyFlush?.cancel()
+        keyFlush = nil
+        carriedGap = .none
+        guard keyRoute else { return }
+        keyRoute = false
+        keyField.reset()
+    }
+
+    /// Phím ở ô winit trên đường phím. Phím của người dùng LUÔN đi nguyên văn tới ứng dụng (winit chuyển mọi phím bộ gõ không
+    /// soạn cho ứng dụng, bộ gõ không nuốt được); phiên gõ chạy như ở terminal không đọc được màn hình và ghi đích vào
+    /// `keyField`, rồi bộ gõ gửi phần còn thiếu: ⌫ cho phím vừa đi nguyên văn cùng phần chữ khác, và một ⌫ mang chữ mới.
+    private func handleKeyRoute(_ event: NSEvent, _ client: Client, key: Key, flags: NSEvent.ModifierFlags,
+                                gap observed: KeyGap) -> Bool {
+        var gap = observed
+        if carriedGap.drops, !gap.drops { gap = carriedGap }
+        carriedGap = .none
+        keyFlush?.cancel()
+        keyFlush = nil
+        if !keyRoute {
+            // Vừa vào đường phím: từ đang soạn kiểu cũ (nếu có) được chốt như cũ.
+            if session.composing {
+                adapter.client = client
+                session.commit(adapter)
+                adapter.client = nil
+            } else {
+                session.reset()
+            }
+            idleCommit?.cancel()
+            idleCommit = nil
+            keyField.reset()
+            keyRoute = true
+            winitRoute = false
+            webRoute = false
+            helperRoute = false
+            directRoute = false
+            session.cursorReliable = false
+            session.singleEditPerKey = false
+            DebugLog.event("đường phím: bật (\(bundleID))")
+        }
+        if keyField.expired() {
+            DebugLog.event("đường phím: phím đã gửi không tới, bỏ từ đang gõ (\(bundleID))")
+            session.reset()
+            keyField.reset()
+        } else if gap.drops {
+            keyField.reset()        // con trỏ có thể đã ở chỗ khác; phiên gõ tự bỏ từ khi thấy `gap`
+        }
+        let lag = ProcessInfo.processInfo.systemUptime - event.timestamp
+        let slow = lag > Self.keyLagLimit && lag < 5     // thời điểm của phím không dùng được (âm / quá xa): coi như không chậm
+        // ⏎ ngay sau một từ phải sửa khi hết từ (từ không phải tiếng Việt được trả lại phím đã gõ): sửa TRƯỚC ⏎ — ⏎ đi trước
+        // thì ứng dụng gửi tin với từ chưa sửa. Bộ gõ giữ ⏎ lại bằng một lần chốt (dấu cách; winit chỉ không chuyển phím cho
+        // ứng dụng khi bộ gõ vừa chốt chữ), rồi gửi ⌫ xoá dấu cách + lần sửa + ⏎. Lúc ứng dụng đang chậm / còn phím trên
+        // đường thì không: ⏎ đi thẳng như mọi phím.
+        let isReturn = (event.keyCode == 36 || event.keyCode == 76) && flags.isEmpty
+        let fixWithReturn = isReturn && !slow && !keyField.inFlight && !KeyPoster.shared.waiting
+        let handled = session.handle(key, keyField, options: Settings.shared.options, forceMarked: false,
+                                     terminal: .inlineBare, gap: gap, legacy: fixWithReturn ? "\r" : nil)
+        if fixWithReturn, handled, keyField.dropTrailingReturn() {
+            adapter.client = client
+            adapter.setMarkedText(" ")
+            adapter.insertText(" ")
+            adapter.client = nil
+            keyField.userKey(.text(" "), handled: true)
+            keyReplay = CGKeyCode(event.keyCode)
+            postKeyEdit(settle: true)
+            if keyReplay != nil {
+                // Không có gì phải sửa (không thể xảy ra: dấu cách vừa chốt luôn phải xoá) — vẫn phải trả ⏎.
+                keyReplay = nil
+                DebugLog.event("đường phím: ⏎ giữ lại mà không gửi được lần sửa (\(bundleID))")
+            }
+            DebugLog.event("phím \(Self.keyClass(event, flags)) \(bundleID) [đường phím]: giữ ⏎, sửa từ rồi gửi lại ⏎")
+            return true
+        }
+        let effect: KeyField.RawEffect
+        if !flags.isDisjoint(with: [.command, .control]) {
+            effect = .unknown
+        } else if event.keyCode == 51 {
+            effect = flags.contains(.option) ? .unknown : .backspace
+        } else if let chars = event.characters, !chars.isEmpty, chars.unicodeScalars.allSatisfy({
+            $0.value >= 0x20 && $0.value != 0x7f && !(0xF700...0xF8FF).contains($0.value)
+        }) {
+            effect = .text(chars)
+        } else {
+            effect = .unknown
+        }
+        keyField.userKey(effect, handled: handled)
+        var action = "đi thẳng"
+        if let plan = keyField.plan() {
+            if slow {
+                let item = DispatchWorkItem { [weak self] in
+                    guard let self, self.keyRoute else { return }
+                    self.keyFlush = nil
+                    self.postKeyEdit(settle: false)
+                }
+                keyFlush = item
+                DispatchQueue.main.asyncAfter(deadline: .now() + Self.keyFlushAfter, execute: item)
+                action = "đi thẳng, sửa xoá \(plan.deletes) + \(plan.text.unicodeScalars.count) chữ hoãn (ứng dụng chậm)"
+            } else {
+                postKeyEdit(settle: true)
+                action = "đi thẳng, sửa xoá \(plan.deletes) + \(plan.text.unicodeScalars.count) chữ"
+            }
+        }
+        #if DEBUG
+        DebugLog.write("phím \(event.keyCode) '\(event.characters ?? "")' \(bundleID) [đường phím]: \(action), trễ \(String(format: "%.1f", lag * 1000)) ms, sổ \(gap), đích \(String(String.UnicodeScalarView(keyField.ideal)).debugDescription)")
+        #else
+        DebugLog.event("phím \(Self.keyClass(event, flags)) \(bundleID) [đường phím]: \(action), trễ \(Int(lag * 1000)) ms")
+        #endif
+        return false
+    }
+
+    /// Gửi lần sửa còn thiếu. `settle`: đang trong keyDown của ứng dụng (ứng dụng chờ bộ gõ trả lời) — nán lại một chút cho
+    /// các phím vừa gửi vào tới hàng đợi của ứng dụng trước khi nó chạy tiếp: nó xử lý phím vừa gõ và cả lần sửa trong một
+    /// lượt, không vẽ khung hình nào ở giữa (không thấy phím nguyên văn nháy lên).
+    private func postKeyEdit(settle: Bool) {
+        let wanted = keyField.plan() != nil
+        guard let batch = keyField.reconcile() else {
+            if wanted {
+                DebugLog.event("đường phím: không gửi được phím, bỏ từ đang gõ (\(bundleID))")
+                session.reset()
+            }
+            return
+        }
+        #if DEBUG
+        DebugLog.write("đường phím: gửi ⌫×\(batch.backspaces) (xoá \(batch.deletes), chốt \(batch.text.debugDescription))\(settle ? "" : " (hoãn)") \(bundleID)")
+        #endif
+        if settle { usleep(Settings.shared.keySettleMicros) }
     }
 
     /// IME Lab: giữ bằng chứng "ô không giữ chữ" qua phím tắt ⌘ / click / chuột dời — để đo riêng lớp "hỏi trang trước lần sửa

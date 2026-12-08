@@ -179,6 +179,25 @@ jobs:
           path: ${{ runner.temp }}/GTV-release.zip
           retention-days: 14
 
+      # Đường phím của ứng dụng winit: cấp cho bộ gõ quyền gửi phím — chỉ khi lab.env có KEYS_TCC. "post": riêng quyền gửi
+      # phím (kTCCServicePostEvent); "both": thêm cả Trợ năng (kTCCServiceAccessibility). Không có KEYS_TCC: bộ gõ không có
+      # quyền nào (đối chứng — ứng dụng winit soạn từng từ như trước). GTVInput ghi "quyền gửi phím: có / không" lúc khởi động.
+      - name: Grant key posting to GTVInput (KEYS_TCC)
+        continue-on-error: true
+        run: |
+          k="$(grep -E '^KEYS_TCC=' tools/lab/lab.env 2>/dev/null | tail -1 | cut -d= -f2-)"
+          if [ -z "$k" ]; then echo "KEYS_TCC trống: không cấp quyền gửi phím"; exit 0; fi
+          csrutil status || true
+          svcs="kTCCServicePostEvent"
+          [ "$k" = both ] && svcs="kTCCServiceAccessibility kTCCServicePostEvent"
+          for db in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do
+            for svc in $svcs; do
+              sudo sqlite3 "$db" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, csreq, flags, last_modified) VALUES ('$svc', 'com.gtv.inputmethod.GTV', 0, 2, 4, 1, NULL, 0, CAST(strftime('%s','now') AS INTEGER));" \
+                && echo "ok: $svc → $db" || echo "::warning::không ghi được $svc vào $db"
+            done
+          done
+          sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "SELECT service, client, auth_value FROM access WHERE client LIKE '%gtv%';" || true
+
       - name: Install GTV
         run: |
           mkdir -p /tmp/l "$OUT/shots"
