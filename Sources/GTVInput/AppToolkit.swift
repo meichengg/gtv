@@ -66,6 +66,12 @@ enum AppToolkit {
     /// Ứng dụng bỏ qua vùng cần thay, biết qua bundle ID.
     private static let markedBundleIDs: Set<String> = ["org.gnu.Emacs", "org.vim.MacVim"]
 
+    /// Ứng dụng mà phím xoá cả từ (⌥⌫) chỉ coi chữ ASCII là chữ của từ: RustCord (egui 0.29.1 — `is_word_char` là
+    /// `is_ascii_alphanumeric`; đọc mã nguồn và đo trên IME Lab). Chữ có dấu bị coi như dấu câu: "đẳng" ⌥⌫ còn "đẳ", "xin
+    /// chào" còn "xin ch" — với mọi bộ gõ, cả chữ dán vào. Ở đường phím bộ gõ tự xoá cả từ (`KeyField.wordDelete`). Chỉ ứng
+    /// dụng đã đo: egui bản mới (Serein, 0.37) tính chữ có dấu là chữ, ⌥⌫ ở đó đúng sẵn.
+    static let asciiWordApps: Set<String> = ["dev.RustCord.RustCord"]
+
     /// Hồ sơ của ứng dụng; lần đầu thì bắt đầu kiểm tra ở luồng nền và tạm coi như ứng dụng thường.
     static func profile(_ bundleID: String) -> Profile {
         if let known = cache[bundleID] { return known }
