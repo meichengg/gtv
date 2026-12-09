@@ -984,8 +984,33 @@ final class GTVInputController: IMKInputController {
             DebugLog.event("phím \(Self.keyClass(event, flags)) \(bundleID) [đường phím]: giữ ⏎, sửa từ rồi gửi lại ⏎")
             return true
         }
+        // ⌥⌫ ở ứng dụng mà luật "một từ" chỉ tính chữ ASCII (`AppToolkit.asciiWordApps`): để phím đi thẳng thì từ có dấu chỉ
+        // bị xoá phần đuôi không dấu ("đẳng" còn "đẳ"). Bộ gõ biết chữ trước con trỏ (`keyField`) nên tự xoá cả từ: giữ phím
+        // lại như mọi phím phải sửa chữ, rồi gửi đủ số phím ⌫ thường. (Phím ⌫ bộ gõ gửi không mang cờ ⌥ — `KeyPoster` — và
+        // winit lấy trạng thái phím bổ trợ theo từng sự kiện, nên ứng dụng xoá từng ký tự dù người dùng còn giữ ⌥.) Từ không
+        // dấu thì ứng dụng tự xoá như trước, bộ gõ chỉ ghi lại phần nó xoá. Không biết chữ trước con trỏ (vừa click, vừa
+        // dời con trỏ), hay ứng dụng đang chậm: phím đi thẳng như trước.
+        let wordDelete = !handled && event.keyCode == 51 && flags == [.option] && AppToolkit.asciiWordApps.contains(bundleID)
+            ? keyField.wordDelete() : nil
+        if !slow, case let .own(count)? = wordDelete {
+            adapter.client = client
+            adapter.setMarkedText(Self.keyHold)
+            adapter.insertText(Self.keyHold)
+            adapter.client = nil
+            keyField.swallowedKey(.delete(count), handled: false, placeholder: Self.keyHold)
+            let plan = keyField.plan()
+            postKeyEdit(settle: true)
+            #if DEBUG
+            DebugLog.write("phím \(event.keyCode) ⌥⌫ \(bundleID) [đường phím]: giữ ⌥⌫, xoá từ \(count) ký tự (gửi xoá \(plan?.deletes ?? 0) + \(plan?.text.unicodeScalars.count ?? 0) chữ), trễ \(String(format: "%.1f", lag * 1000)) ms, sổ \(gap), đích \(String(String.UnicodeScalarView(keyField.ideal)).debugDescription)")
+            #else
+            DebugLog.event("phím \(Self.keyClass(event, flags)) \(bundleID) [đường phím]: giữ ⌥⌫, xoá từ \(count) ký tự, trễ \(Int(lag * 1000)) ms")
+            #endif
+            return true
+        }
         let effect: KeyField.RawEffect
-        if !flags.isDisjoint(with: [.command, .control]) {
+        if case let .app(count)? = wordDelete {
+            effect = .delete(count)             // ứng dụng tự xoá đúng phần này
+        } else if !flags.isDisjoint(with: [.command, .control]) {
             effect = .unknown
         } else if event.keyCode == 51 {
             effect = flags.contains(.option) ? .unknown : .backspace
