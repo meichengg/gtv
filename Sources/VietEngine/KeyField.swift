@@ -299,6 +299,21 @@ public final class KeyField: TextClient {
     public func setMarkedText(_ text: String) {}
     public func replaceViaMarkedText(location: Int, length: Int, with text: String) {}
 
+    /// Từ (dãy chữ cái) nằm sát trước con trỏ theo đích hiện tại — để phiên gõ gõ tiếp vào nó (`Session.handleTerminal`).
+    /// Chỉ chữ dựng sẵn, mỗi chữ một code point (như bộ gõ xuất); dài quá một từ tiếng Việt thì thôi.
+    public func knownWordBeforeCaret() -> String? {
+        // Đang chờ bỏ theo dõi (có dấu hiệu con trỏ đã ở chỗ khác): phần chữ còn giữ chỉ để các phím đã gửi tới trọn vẹn —
+        // không gõ tiếp vào nó.
+        guard !forgetPending else { return nil }
+        var n = 0
+        while n < ideal.count, n <= 12, ideal[ideal.count - 1 - n].properties.isAlphabetic { n += 1 }
+        guard n > 0, n <= 12 else { return nil }
+        var view = String.UnicodeScalarView()
+        view.append(contentsOf: ideal[(ideal.count - n)...])
+        let word = String(view)
+        return word.unicodeScalars.count == word.count ? word : nil
+    }
+
     /// Chuỗi kiểu terminal: DEL / BS xoá ký tự trước con trỏ, ký tự khác được chèn.
     public func insertText(_ text: String) {
         for u in text.unicodeScalars {

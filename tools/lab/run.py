@@ -733,6 +733,15 @@ RUSTCORD_TESTS = [
     # (Dừng 70 ms: quá ngưỡng 50 ms của việc đọc, mà hai phím hai bên vẫn cách nhau dưới 0,35 s trên máy lab — ở đó ứng
     # dụng lấy phím ra theo từng khung hình cách nhau cỡ 200 ms.)
     ("stall-mark", "vni", "xin ca{IMESTALL:70}62n ro{IMESTALL:70}62i ", "xin cần rồi ", 45),
+    # Người dùng báo ở Serein 2026-12-09: "đẳng cấp23" — phím thanh huyền / hỏi sau "cấp" ra số. Đúng luật chính tả (âm tiết
+    # kết thúc bằng c / ch / p / t chỉ nhận sắc và nặng; "đẳng" thì đổi được mọi thanh): bài này ghi lại luật đó.
+    ("tone-stop-rule", "vni", "d9a38ng2 d9a38ng ca61p23 ", "đằng đẳng cấp23 ", 45),
+    # Xoá con số gõ nhầm rồi gõ thanh hợp lệ: dấu vào đúng từ đứng trước con trỏ (bản 1.15.3: "đẳng cấp5 " — phiên gõ đã
+    # thôi theo dõi từ ở con số bị từ chối, ô winit lại không đọc được). Cũng vậy sau khi xoá dấu cách.
+    ("tone-retry", "vni", "d9a38ng ca61p23{BS}{BS}5 ", "đẳng cập ", 45),
+    ("tone-retry-first", "vni", "ca61p2{WAIT300}{BS}{WAIT300}5 ok", "cập ok", 45),
+    ("space-bs-tone", "vni", "xin tie61ng {BS}2 ", "xin tiềng ", 45),
+    ("telex-space-bs-tone", "telex", "xin caaps {BS}j ", "xin cập ", 45),
     # Click dời con trỏ về đầu ô trong lúc ngừng tay: bộ gõ không còn biết chữ trước con trỏ — KHÔNG được tự xoá gì (⌥⌫ ở
     # đầu ô không xoá gì; "ok" nằm ở đầu ô).
     ("optbs-click", "vni", "{MODLEAD:120}{MODTAIL:150}xin d9a38ng{WAIT6000}{CLICK:449,668}{WAIT1500}{OPTBS}{WAIT300}ok",
@@ -740,7 +749,8 @@ RUSTCORD_TESTS = [
 ]
 # Bài chỉ đúng trên đường phím (bộ gõ có quyền gửi phím): không có quyền thì bộ gõ không xoá được gì ở ô winit — chỉ ghi lại.
 RUSTCORD_KEYROUTE = {"optbs-user", "optbs-sentence", "optbs-telex", "optbs-space", "optbs-quick", "optbs-mixed",
-                     "optbs-pause", "stall-mark"}
+                     "optbs-pause", "stall-mark", "tone-stop-rule", "tone-retry", "tone-retry-first", "space-bs-tone",
+                     "telex-space-bs-tone"}
 # Bài mà bộ gõ không được tự xoá cả từ lần nào (không biết chữ trước con trỏ).
 RUSTCORD_NO_WORD_DELETE = {"optbs-click", "vni-optbs", "optbs-pasted", "optbs-pasted-sentence"}
 # Chữ đặt vào bảng nhớ tạm trước bài (bài dán chữ bằng ⌘V).
