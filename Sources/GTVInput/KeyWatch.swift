@@ -48,6 +48,8 @@ final class KeyWatch {
     private var lastTerminalRead: Double?
     /// Lúc bộ gõ nhận keyDown gần nhất (mọi ứng dụng): `Hotkey.isCleanTap` hỏi người dùng có gõ gì lúc giữ tổ hợp không.
     private(set) var lastKeyAt: Double = 0
+    /// Vì sao lần đọc gần nhất báo có ngắt (cho nhật ký sự kiện; rỗng: không có ngắt).
+    private(set) var lastReason = ""
 
     private init() {
         rebase()
@@ -264,9 +266,30 @@ final class KeyWatch {
             publishedPending.removeAll { !current.contains($0) }
             let clicked = published > 0 || lostClicks > 0
             let carried = burst && burstCarry
+            let sinceLastKey = event.timestamp - previousStamp
+            let uncovered = CoverageRule.counts(uncovered: terminal && !covered, everyKeyArrives: everyKeyArrives,
+                                                sinceLastKey: sinceLastKey)
+            if terminal, !covered, !uncovered {
+                DebugLog.event("sổ phím: việc đọc nút chuột có khoảng hở giữa hai phím cách nhau \(Int(sinceLastKey * 1000)) ms (bộ gõ bị khựng) — không coi là ngắt")
+            }
+            if shortcut {
+                lastReason = "phím tắt đi vòng bộ gõ"
+            } else if uncovered || clicked || !order.taken.isEmpty || order.uncertain || carried {
+                lastReason = [
+                    uncovered ? "đã ngừng đọc nút chuột (phím trước cách \(Int(max(0, min(sinceLastKey, 9999)) * 1000)) ms)" : nil,
+                    published > 0 ? "bộ đếm click tăng \(published)" : nil,
+                    lostClicks > 0 ? "click bị bỏ khỏi sổ" : nil,
+                    order.taken.contains { $0.key == nil } ? "đọc thấy nút chuột được nhấn" : nil,
+                    order.taken.contains { $0.key != nil } ? "phím đặc biệt đi vòng" : nil,
+                    order.uncertain ? "lần nhấn chưa rõ trước hay sau phím" : nil,
+                    carried ? "dồn sau phím có ngắt" : nil,
+                ].compactMap { $0 }.joined(separator: ", ")
+            } else {
+                lastReason = ""
+            }
             if shortcut {
                 gap = .interrupted
-            } else if (terminal && !covered) || clicked || !order.taken.isEmpty || order.uncertain || carried {
+            } else if uncovered || clicked || !order.taken.isEmpty || order.uncertain || carried {
                 // Khoảng không đọc (lâu không gõ nên đã ngừng đọc): không biết có gì xen giữa — như có phím đi vòng. Terminal
                 // cho đọc màn hình thì màn hình quyết định (từ đang gõ dở không mất vì dừng tay), terminal khác thì bỏ từ.
                 gap = .bypassed
@@ -353,6 +376,13 @@ final class KeyWatch {
         let delivery = (ProcessInfo.processInfo.systemUptime - event.timestamp) * 1000
         DebugLog.write("sổ phím: \(verdict)\(pointerMoved ? ", có click" : "")\(modifier ? ", có ⌘/⌃/⌥" : "")\(missedKeys > 0 ? ", lỡ \(missedKeys) phím đặc biệt" : "")\(missedClick ? ", click" : "") phím \(event.keyCode)\(event.isARepeat ? " (lặp)" : "") đếm \(count), tới sau \(String(format: "%.2f", delivery)) ms")
         #endif
+        if missedKeys > 0 || missedClick || pointerMoved || (modifier && !keyModifier) {
+            lastReason = [missedKeys > 0 ? "\(missedKeys) phím đặc biệt đi vòng" : nil, missedClick ? "đọc thấy nút chuột được nhấn" : nil,
+                          pointerMoved ? "bộ đếm click đổi" : nil, modifier && !keyModifier ? "phím tắt đi vòng bộ gõ" : nil]
+                .compactMap { $0 }.joined(separator: ", ")
+        } else {
+            lastReason = ""
+        }
         if missedKeys > 0 || missedClick { return .bypassed }
         if everyKeyArrives {
             // Sổ phím không nói gì ở đây: phím đã đếm mà chưa thấy là phím còn trên đường, kể cả khi ứng dụng khựng lâu hơn
