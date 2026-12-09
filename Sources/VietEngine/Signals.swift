@@ -830,6 +830,26 @@ public struct PressLog {
 /// Click kể từ phím trước (tổng bộ đếm `left/right/otherMouseDown` của WindowServer): terminal không đưa click cho
 /// bộ gõ (Ghostty dời con trỏ dòng lệnh khi click). Không tính cuộn: cuộn (cả cuộn quán tính, ở màn hình khác) quá
 /// thường gặp, bỏ từ mỗi lần cuộn thì mất dấu.
+/// macOS 27: lúc nào một khoảng bộ gõ không đọc được trạng thái nút chuột (giữa phím trước và phím này) là lý do bỏ từ.
+public enum CoverageRule {
+    /// Hai phím liền nhau cách nhau dưới chừng này (giây) là đang gõ liền tay (giữa một từ: thường 80 – 300 ms).
+    public static let typingGap = 0.35
+
+    /// `uncovered`: việc đọc trạng thái có khoảng hở kể từ phím trước. Ở ô mà phím đặc biệt đi vòng bộ gõ (terminal) khoảng
+    /// hở nào cũng tính: một phím ← bấm nhanh trong đó là mất dấu. Ở ô mà MỌI phím đều tới bộ gõ (đường phím của ứng dụng
+    /// winit) chỉ còn click là đi vòng, và khoảng hở giữa hai phím gõ liền tay (`sinceLastKey` dưới `typingGap`) không tính:
+    /// đó là lúc tiến trình bộ gõ bị hệ thống làm khựng vài chục mili giây (đo trên máy người dùng: timer 8 ms có lần tới
+    /// muộn 30 – 100 ms), không phải lúc ngừng đọc vì lâu không gõ. Tay đang gõ dở một từ không kịp click vào chỗ khác rồi
+    /// gõ tiếp trong một phần ba giây; cú click nhanh hơn cả một lần đọc (chạm trackpad) thì việc đọc liên tục cũng không
+    /// thấy — bộ đếm click của hệ thống báo nó, như trước. Bỏ từ ở mỗi lần khựng là dấu của từ đang gõ đi nguyên văn
+    /// (Serein, 2026-12-09: "cần" ra "ca62n").
+    public static func counts(uncovered: Bool, everyKeyArrives: Bool, sinceLastKey: Double) -> Bool {
+        guard uncovered else { return false }
+        if everyKeyArrives, sinceLastKey >= 0, sinceLastKey < typingGap { return false }
+        return true
+    }
+}
+
 public struct PointerWatch {
     private var last: UInt32?
     /// Click ngay trước phím trước mà `PressLog` không thấy: có thể đã xảy ra sau phím đó — báo cả ở phím này.
