@@ -711,7 +711,35 @@ RUSTCORD_TESTS = [
     # (Chờ 1 s sau click: máy lab vẽ RustCord chậm tới mức hai phím đầu sau click được ứng dụng lấy ra cùng lúc dù gõ cách
     # nhau 80 ms — lab 47993096808 — và khi đó macOS 27 không cho biết phím thứ hai bấm trước hay sau click.)
     ("click-now", "vni", "xin chao{WAIT300}{CLICK:449,668}{WAIT1000}d{WAIT80}9i ", "đi xin chao", 45),
+    # ⌥⌫ sau một từ CÓ DẤU (người dùng báo 2026-12-09: gõ "đẳng" rồi ⌥⌫ còn "đẳ"). egui 0.29 chỉ coi chữ ASCII là chữ của
+    # từ; trên đường phím bộ gõ tự xoá cả từ bằng phím ⌫ thường (`KeyField.wordDelete`). ⌥ nhấn trước ⌫ 120 ms và còn giữ
+    # 150 ms sau đó, như tay người: các phím ⌫ bộ gõ gửi tới ứng dụng lúc ⌥ còn đang giữ. Chữ gõ tiếp sau đó cho thấy ô
+    # không còn gì của từ cũ (và phân biệt ô rỗng với lần đọc hỏng).
+    ("optbs-user", "vni", "{MODLEAD:120}{MODTAIL:150}d9a38ng{WAIT300}{OPTBS}{WAIT300}ok", "ok", 60),
+    ("optbs-sentence", "vni", "{MODLEAD:120}{MODTAIL:150}xin chao2 ca1c ba5n{WAIT200}{OPTBS}{WAIT200}{OPTBS}{WAIT200}to6i ",
+     "xin chào tôi ", 45),
+    ("optbs-telex", "telex", "{MODLEAD:120}{MODTAIL:150}tieesng Vieejt{WAIT200}{OPTBS}{WAIT200}Nam ", "tiếng Nam ", 45),
+    # Dấu cách sau từ: xoá cả từ lẫn dấu cách, như ⌥⌫ sau "hello " ở chính ứng dụng này.
+    ("optbs-space", "vni", "{MODLEAD:120}{MODTAIL:150}xin tie61ng {WAIT200}{OPTBS}{WAIT200}ok", "xin ok", 45),
+    # ⌥ nhả ngay sau ⌫ (không giữ thêm), và hai lần ⌥⌫ liền nhau qua cả từ có dấu lẫn không dấu.
+    ("optbs-quick", "vni", "{MODLEAD:60}xin d9a38ng ca61p{WAIT200}{OPTBS}{WAIT150}{OPTBS}{WAIT200}ok", "xin ok", 45),
+    ("optbs-mixed", "vni", "{MODLEAD:120}{MODTAIL:150}hello d9a38ng world{WAIT200}{OPTBS}{WAIT200}{OPTBS}{WAIT200}{OPTBS}{WAIT200}ok",
+     "ok", 45),
+    # Gõ xong, ngừng 7 s (đọc lại câu) rồi mới ⌥⌫: trên macOS 27 bộ gõ thường thôi đọc nút chuột sau 5 s không gõ và phải
+    # bỏ phần chữ đang theo dõi; ở RustCord nó đọc tiếp 30 s khi ô còn chữ đang soạn.
+    ("optbs-pause", "vni", "{MODLEAD:120}{MODTAIL:150}xin d9a38ng{WAIT7000}{OPTBS}{WAIT300}ok", "xin ok", 45),
+    # Click dời con trỏ về đầu ô trong lúc ngừng tay: bộ gõ không còn biết chữ trước con trỏ — KHÔNG được tự xoá gì (⌥⌫ ở
+    # đầu ô không xoá gì; "ok" nằm ở đầu ô).
+    ("optbs-click", "vni", "{MODLEAD:120}{MODTAIL:150}xin d9a38ng{WAIT6000}{CLICK:449,668}{WAIT1500}{OPTBS}{WAIT300}ok",
+     "okxin đẳng", 45),
 ]
+# Bài chỉ đúng trên đường phím (bộ gõ có quyền gửi phím): không có quyền thì bộ gõ không xoá được gì ở ô winit — chỉ ghi lại.
+RUSTCORD_KEYROUTE = {"optbs-user", "optbs-sentence", "optbs-telex", "optbs-space", "optbs-quick", "optbs-mixed",
+                     "optbs-pause"}
+# Bài mà bộ gõ không được tự xoá cả từ lần nào (không biết chữ trước con trỏ).
+RUSTCORD_NO_WORD_DELETE = {"optbs-click", "vni-optbs", "optbs-pasted", "optbs-pasted-sentence"}
+# Chữ đặt vào bảng nhớ tạm trước bài (bài dán chữ bằng ⌘V).
+RUSTCORD_CLIP = {"optbs-pasted": "đẳng", "optbs-pasted-sentence": "xin chào"}
 # Chỉ ghi lại, không chấm: mũi tên bấm NGAY sau từ đang soạn — egui 0.29 bỏ phím đó một lần (từ vẫn được chốt đúng); ⌫ xoá
 # hết từ đang soạn rồi mũi tên — chữ cuối của từ còn lại.
 RUSTCORD_RECORD = {
@@ -720,6 +748,16 @@ RUSTCORD_RECORD = {
     # ⏎ ngay sau một từ Telex phải trả lại phím đã gõ: xem ảnh chụp — tin gửi đi phải là "xin user".
     "telex-enter-restore": ("telex", "xin user{RET}{WAIT600}ok", "ok", 45),
     "vni-arrow-now": ("vni", "vie65t{LEFT}x ", "việx t", 45),
+    # Đối chứng không qua bộ gõ: DÁN "đẳng" / "xin chào" rồi ⌥⌫ — luật của chính ứng dụng (egui 0.29: còn "đẳ" / "xin ch").
+    # Bộ gõ không biết chữ dán vào nên để ứng dụng tự xử lý.
+    "optbs-pasted": ("vni", "{MODLEAD:120}{MODTAIL:150}{CMDV}{WAIT600}{OPTBS}{WAIT300}", "đẳ", 45),
+    "optbs-pasted-sentence": ("vni", "{MODLEAD:120}{MODTAIL:150}{CMDV}{WAIT600}{OPTBS}{WAIT300}", "xin ch", 45),
+    # ⌥⌫ bấm sát ngay sau phím dấu (12 ms, ⌥ nhấn trước 4 ms): lần sửa của phím dấu có thể còn trên đường, hoặc máy lab
+    # chậm tới mức bộ gõ để phím đi thẳng.
+    "optbs-fast": ("vni", "{MODLEAD:4}xin d9a3{OPTBS}{WAIT300}ok ", "xin ok ", 12),
+    # Click ngay trước ⌥⌫ (300 ms): nhịp của máy lab, chỉ ghi lại.
+    "optbs-click-now": ("vni", "{MODLEAD:120}{MODTAIL:150}xin d9a38ng{WAIT400}{CLICK:449,668}{WAIT300}{OPTBS}{WAIT300}ok",
+                        "okxin đẳng", 45),
     "vni-bs-all-now": ("vni", "xin ab{BS}{BS}{LEFT}{RIGHT}cd ", "xin cd ", 45),
 }
 
@@ -774,6 +812,10 @@ def run_rustcord(only=None, tag=None):
                 configure(method, "auto")
                 drv(bid, "{CMDA}{WAIT200}{BS}", 30)
                 time.sleep(0.5)
+                if name in RUSTCORD_CLIP:
+                    subprocess.run(["pbcopy"], input=RUSTCORD_CLIP[name].encode("utf-8"), check=False,
+                                   env={**os.environ, "LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8"})
+                    time.sleep(0.3)
                 mark = log_mark()
                 drv(bid, keys, ms)
                 time.sleep(1.2)
@@ -781,9 +823,13 @@ def run_rustcord(only=None, tag=None):
                 typed = log_since(mark)
                 got = rustcord_read(bid)
                 lines = [l for l in typed.splitlines() if " phím " in l and "đo marked" not in l and "đường phím: " not in l]
-                if name in RUSTCORD_RECORD:
+                on_key_route = any("đường phím" in l for l in lines)
+                record = name in RUSTCORD_RECORD or (name in RUSTCORD_KEYROUTE and not on_key_route)
+                if record:
                     r.update({"control": True, "expect": None, "expect_final": expect})
                 r.update({"final": got, "pass": got == expect, "ime_keys": len(lines),
+                          # Số lần bộ gõ tự xoá cả từ ở ⌥⌫ (đường phím).
+                          "word_deletes": typed.count("giữ ⌥⌫"),
                           "ime_handled": sum("bộ gõ xử lý" in l for l in lines),
                           "route": sorted({m.group(1) for l in lines for m in [re.search(r"\[([^\]]*)\]", l)] if m}),
                           # Bộ gõ bỏ từ đang soạn vì tưởng ô đã mất marked text (lỗi của 1.12 – 1.14.4 ở ô winit).
@@ -804,7 +850,10 @@ def run_rustcord(only=None, tag=None):
                           "edits_split": typed.count("RỜI"), "keys_held": typed.count("giữ phím, sửa"),
                           "key_tap": sorted(set(re.findall(r"nấc (\w+)$", typed, re.M))),
                           "tap_demoted": typed.count("chuyển sang nấc")})
-                if name in RUSTCORD_RECORD:
+                if name in RUSTCORD_NO_WORD_DELETE and r["word_deletes"]:
+                    r["pass"] = False
+                    r["wrong_word_delete"] = r["word_deletes"]
+                elif record:
                     r.pop("pass", None)
                 (OUT / "logs" / f"{label}-{name}.log").write_text(typed)
             except Exception as e:  # noqa: BLE001
