@@ -79,6 +79,13 @@ final class LiveInput {
         startLocked()
     }
 
+    /// Rút hạn đọc cho phím terminal về tối đa `seconds` giây nữa (ô không còn gì cần theo dõi lâu hơn).
+    func capTerminal(to seconds: Double) {
+        lock.lock()
+        defer { lock.unlock() }
+        terminalUntil = min(terminalUntil, ProcessInfo.processInfo.systemUptime + seconds)
+    }
+
     /// Bộ gõ đã rời ô terminal (gắn vào ô khác, click, đổi chế độ — sau khi đã chốt từ): không cần đọc cho nó nữa. Các hạn
     /// khác (Modes, phím tắt) vẫn giữ.
     func endTerminal() {

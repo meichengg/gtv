@@ -349,6 +349,21 @@ final class GTVInputController: IMKInputController {
     /// đợi trước các phím bộ gõ sắp gửi — hoãn lần sửa tới lúc ngừng tay.
     private static let keyLagLimit = 0.025
     private static let keyFlushAfter = 0.04
+    /// Số lần sửa được phép cùng trên đường. Phím của người dùng tới lúc lần sửa trước chưa về hết (gõ hai phím dấu liền
+    /// tay, ứng dụng vẽ một khung hình chậm) được giữ lại và sửa chồng lên một lần — chữ không nháy. Chồng tiếp nữa thì
+    /// mỗi phím phải làm lại toàn bộ phần chữ từ lần sửa đầu còn dang dở: lần sau dài hơn lần trước một ký tự, hàng chục
+    /// phím ⌫ và chữ chốt cùng nằm trên đường (nhật ký máy người dùng ở Serein, lúc ứng dụng khựng: 5 phím liền, 20 phím ⌫,
+    /// 2 phím không bao giờ tới — cả từ biến mất). Quá giới hạn thì phím đi thẳng vào ô như phím thường, và khi các phím đã
+    /// gửi tới hết bộ gõ gửi MỘT lần sửa cho tất cả.
+    private static let keyStackLimit = 2
+    /// Lý do ngắt báo ở một phím của chính bộ gõ (đi cùng `carriedGap`).
+    private var carriedReason = ""
+    /// Ứng dụng mà bộ gõ tự xoá cả từ ở ⌥⌫ (`AppToolkit.asciiWordApps`): còn chữ đang theo dõi trong ô thì đọc trạng thái nút
+    /// chuột tiếp bấy nhiêu giây sau phím cuối (thường chỉ 5 s, `KeyWatch.observe`). Trên macOS 27 bộ đếm click của hệ thống
+    /// chỉ công bố mỗi 0,5 s: đã ngừng đọc thì không biết được có click nào ngay trước phím này không, bộ gõ phải bỏ phần
+    /// chữ đang theo dõi — gõ xong, ngừng đọc lại câu vài giây rồi ⌥⌫ thì từ có dấu lại chỉ bị xoá phần đuôi. Một lần đọc
+    /// tốn khoảng 30 µs, mỗi 8 ms (đo trên máy người dùng: 0,6 % một nhân trong lúc đọc).
+    private static let keyDraftWatch = 30.0
     /// Phím trước đi đường ô web Chromium: mọi phím đặc biệt đều qua bộ gõ (sổ phím không coi phím chưa tới là phím đi vòng).
     private var webRoute = false
 
@@ -631,7 +646,10 @@ final class GTVInputController: IMKInputController {
         // ⌫ mang chữ thì bộ gõ chốt chữ mới ngay ở phím này — ứng dụng nhận lần chốt thay cho phím.
         if let own = KeyPoster.shared.match(event) {
             let g = KeyWatch.shared.observe(event, terminal: true, throughIME: true, everyKeyArrives: true)
-            if g.drops { carriedGap = g }
+            if g.drops {
+                carriedGap = g
+                carriedReason = KeyWatch.shared.lastReason
+            }
             noteOwnKeyArrived()
             switch own {
             case .backspace:
@@ -643,13 +661,19 @@ final class GTVInputController: IMKInputController {
                     #if DEBUG
                     DebugLog.write("đường phím: ⌫ mang chữ tới, chốt \(text.debugDescription) \(bundleID)")
                     #endif
-                    if !keyField.inFlight { finishKeyEdit() }
+                    if !keyField.inFlight {
+                        finishKeyEdit()
+                        keyFlightsLanded()
+                    }
                     return true
                 }
                 #if DEBUG
                 DebugLog.write("đường phím: ⌫ của bộ gõ tới \(bundleID)")
                 #endif
-                if !keyField.inFlight { finishKeyEdit() }
+                if !keyField.inFlight {
+                    finishKeyEdit()
+                    keyFlightsLanded()
+                }
             case .key:
                 // ⏎ bộ gõ đã giữ lại, nay tới sau lần sửa: ứng dụng xử lý nó (gửi tin, xuống dòng…) — hết từ.
                 session.reset()
@@ -925,11 +949,24 @@ final class GTVInputController: IMKInputController {
     private func handleKeyRoute(_ event: NSEvent, _ client: Client, key: Key, flags: NSEvent.ModifierFlags,
                                 gap observed: KeyGap) -> Bool {
         var gap = observed
-        if carriedGap.drops, !gap.drops { gap = carriedGap }
+        var gapReason = KeyWatch.shared.lastReason
+        if carriedGap.drops, !gap.drops {
+            gap = carriedGap
+            gapReason = carriedReason
+        }
         carriedGap = .none
         keyEdit?.last = nil             // phím của người dùng xen giữa một lần sửa: khoảng này không phải khoảng hở của loạt phím
         keyFlush?.cancel()
         keyFlush = nil
+        defer {
+            if AppToolkit.asciiWordApps.contains(bundleID) {
+                if keyField.ideal.isEmpty {
+                    LiveInput.shared.capTerminal(to: 5)
+                } else {
+                    LiveInput.shared.keepTerminal(for: Self.keyDraftWatch)
+                }
+            }
+        }
         if !keyRoute {
             // Vừa vào đường phím: từ đang soạn kiểu cũ (nếu có) được chốt như cũ.
             if session.composing {
@@ -957,7 +994,12 @@ final class GTVInputController: IMKInputController {
             session.reset()
             keyField.reset()
         } else if gap.drops {
-            keyField.reset()        // con trỏ có thể đã ở chỗ khác; phiên gõ tự bỏ từ khi thấy `gap`
+            // Con trỏ có thể đã ở chỗ khác; phiên gõ tự bỏ từ khi thấy `gap`. Còn phím đã gửi trên đường thì để chúng tới trọn
+            // vẹn rồi mới bỏ theo dõi (`KeyField.forget`).
+            if !keyField.ideal.isEmpty || keyField.inFlight {
+                DebugLog.event("đường phím: bỏ phần chữ đang theo dõi — \(gapReason.isEmpty ? "\(gap)" : gapReason)\(keyField.inFlight ? "; còn phím đã gửi trên đường, chờ chúng tới hết" : "") (\(bundleID))")
+            }
+            keyField.forget()
         }
         let lag = ProcessInfo.processInfo.systemUptime - event.timestamp
         let slow = lag > Self.keyLagLimit && lag < 5     // thời điểm của phím không dùng được (âm / quá xa): coi như không chậm
@@ -984,8 +1026,38 @@ final class GTVInputController: IMKInputController {
             DebugLog.event("phím \(Self.keyClass(event, flags)) \(bundleID) [đường phím]: giữ ⏎, sửa từ rồi gửi lại ⏎")
             return true
         }
+        // ⌥⌫ ở ứng dụng mà luật "một từ" chỉ tính chữ ASCII (`AppToolkit.asciiWordApps`): để phím đi thẳng thì từ có dấu chỉ
+        // bị xoá phần đuôi không dấu ("đẳng" còn "đẳ"). Bộ gõ biết chữ trước con trỏ (`keyField`) nên tự xoá cả từ: giữ phím
+        // lại như mọi phím phải sửa chữ, rồi gửi đủ số phím ⌫ thường. (Phím ⌫ bộ gõ gửi không mang cờ ⌥ — `KeyPoster` — và
+        // winit lấy trạng thái phím bổ trợ theo từng sự kiện, nên ứng dụng xoá từng ký tự dù người dùng còn giữ ⌥.) Từ không
+        // dấu thì ứng dụng tự xoá như trước, bộ gõ chỉ ghi lại phần nó xoá. Không biết chữ trước con trỏ (vừa click, vừa
+        // dời con trỏ), hay ứng dụng đang chậm: phím đi thẳng như trước.
+        // Đã đủ số lần sửa cùng trên đường (`keyStackLimit`), hay đang chờ bỏ theo dõi: không giữ phím, không gửi thêm lần sửa
+        // nào cho tới khi các phím đã gửi tới hết — phím đi thẳng vào ô (xem `keyFlightsLanded`).
+        let behind = slow || keyField.flightCount >= Self.keyStackLimit || keyField.forgetPending
+        let wordDelete = !handled && event.keyCode == 51 && flags == [.option] && AppToolkit.asciiWordApps.contains(bundleID)
+            ? keyField.wordDelete() : nil
+        // (⌥⌫ không theo giới hạn chồng lần sửa: để nó đi thẳng lúc còn phím trên đường là ứng dụng xoá theo luật của nó trên
+        // chữ còn sửa dở, rồi các phím đã gửi tới sau xoá tiếp vào phần chữ không còn biết.)
+        if !slow, !keyField.forgetPending, case let .own(count)? = wordDelete {
+            adapter.client = client
+            adapter.setMarkedText(Self.keyHold)
+            adapter.insertText(Self.keyHold)
+            adapter.client = nil
+            keyField.swallowedKey(.delete(count), handled: false, placeholder: Self.keyHold)
+            let plan = keyField.plan()
+            postKeyEdit(settle: true)
+            #if DEBUG
+            DebugLog.write("phím \(event.keyCode) ⌥⌫ \(bundleID) [đường phím]: giữ ⌥⌫, xoá từ \(count) ký tự (gửi xoá \(plan?.deletes ?? 0) + \(plan?.text.unicodeScalars.count ?? 0) chữ), trễ \(String(format: "%.1f", lag * 1000)) ms, sổ \(gap), đích \(String(String.UnicodeScalarView(keyField.ideal)).debugDescription)")
+            #else
+            DebugLog.event("phím \(Self.keyClass(event, flags)) \(bundleID) [đường phím]: giữ ⌥⌫, xoá từ \(count) ký tự, trễ \(Int(lag * 1000)) ms")
+            #endif
+            return true
+        }
         let effect: KeyField.RawEffect
-        if !flags.isDisjoint(with: [.command, .control]) {
+        if case let .app(count)? = wordDelete {
+            effect = .delete(count)             // ứng dụng tự xoá đúng phần này
+        } else if !flags.isDisjoint(with: [.command, .control]) {
             effect = .unknown
         } else if event.keyCode == 51 {
             effect = flags.contains(.option) ? .unknown : .backspace
@@ -1001,7 +1073,7 @@ final class GTVInputController: IMKInputController {
         // gửi ra khỏi hàng đợi (winit vẽ lại mỗi lần vòng lặp sự kiện sắp chờ): phím đi nguyên văn thì khung hình đó hiện
         // "viêt5" rồi mới thành "việt" — chữ giật ở mọi phím dấu (bản 1.15). Giữ phím lại thì khung hình đó y như trước khi
         // gõ, khung kế tiếp là chữ đã sửa xong.
-        if !slow, !keyField.rawSuffices(effect, handled: handled) {
+        if !behind, !keyField.rawSuffices(effect, handled: handled) {
             adapter.client = client
             adapter.setMarkedText(Self.keyHold)
             adapter.insertText(Self.keyHold)
@@ -1019,10 +1091,14 @@ final class GTVInputController: IMKInputController {
         keyField.userKey(effect, handled: handled)
         var action = "đi thẳng"
         if let plan = keyField.plan() {
-            if slow {
+            if keyField.inFlight {
+                // Lần sửa cho phím này gửi khi các phím đã gửi tới hết (`keyFlightsLanded`): gửi ngay là chồng thêm lên chúng.
+                action = "đi thẳng, sửa xoá \(plan.deletes) + \(plan.text.unicodeScalars.count) chữ chờ phím đã gửi tới hết"
+            } else if slow {
                 let item = DispatchWorkItem { [weak self] in
                     guard let self, self.keyRoute else { return }
                     self.keyFlush = nil
+                    guard !self.keyField.inFlight else { return }       // `keyFlightsLanded` sẽ gửi
                     self.postKeyEdit(settle: false)
                 }
                 keyFlush = item
@@ -1032,6 +1108,10 @@ final class GTVInputController: IMKInputController {
                 postKeyEdit(settle: true)
                 action = "đi thẳng, sửa xoá \(plan.deletes) + \(plan.text.unicodeScalars.count) chữ"
             }
+        } else if keyField.settle() {
+            #if DEBUG
+            DebugLog.write("đường phím: ô đã đúng đích, bỏ theo dõi \(bundleID)")
+            #endif
         }
         #if DEBUG
         DebugLog.write("phím \(event.keyCode) '\(event.characters ?? "")' \(bundleID) [đường phím]: \(action), trễ \(String(format: "%.1f", lag * 1000)) ms, sổ \(gap), đích \(String(String.UnicodeScalarView(keyField.ideal)).debugDescription)")
@@ -1039,6 +1119,21 @@ final class GTVInputController: IMKInputController {
         DebugLog.event("phím \(Self.keyClass(event, flags)) \(bundleID) [đường phím]: \(action), trễ \(Int(lag * 1000)) ms")
         #endif
         return false
+    }
+
+    /// Phím cuối của các lần sửa đã gửi vừa tới (đang trong keyDown của chính phím đó). Ô chưa đúng đích — có phím của người
+    /// dùng đi thẳng vào ô trong lúc chờ — thì gửi một lần sửa cho tất cả; đã đúng thì bỏ theo dõi nếu đang chờ bỏ.
+    private func keyFlightsLanded() {
+        guard keyRoute else { return }
+        if keyField.plan() != nil {
+            keyFlush?.cancel()
+            keyFlush = nil
+            postKeyEdit(settle: true)
+        } else if keyField.settle() {
+            #if DEBUG
+            DebugLog.write("đường phím: các phím đã gửi tới hết, bỏ theo dõi \(bundleID)")
+            #endif
+        }
     }
 
     /// Gửi lần sửa còn thiếu. `settle`: đang trong keyDown của ứng dụng (ứng dụng chờ bộ gõ trả lời) — nán lại một chút cho
