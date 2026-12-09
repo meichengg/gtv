@@ -4,6 +4,21 @@ Mỗi phiên bản là một mục `## <phiên bản> — <ngày>`. Nội dung c
 note trên trang GitHub Releases (workflow `Release`). Phiên bản phải khớp `MARKETING_VERSION` trong
 `project.yml`.
 
+## 1.15.3 — 2026-12-09
+
+### Sửa lỗi
+- **RustCord: ⌥⌫ sau một từ có dấu chỉ xoá phần đuôi không dấu** — gõ `đẳng` rồi ⌥⌫ còn `đẳ`, `xin chào` còn `xin ch`.
+  Đây là luật "một từ" của chính ứng dụng (egui 0.29.1: chỉ chữ ASCII là chữ của từ, chữ có dấu / `đ` / `ư` bị coi như dấu
+  câu), không phải lỗi phát sinh từ các bản 1.15.x: bản 1.14.5 và 1.15.2 chạy cùng bài thử ra y hệt, và chữ DÁN vào (không
+  qua bộ gõ) cũng vậy. Nay, trên đường phím (ứng dụng winit có quyền gửi phím), khi biết chữ đứng trước con trỏ GTV tự xoá
+  cả từ: giữ phím ⌥⌫ lại như mọi phím phải sửa chữ rồi gửi đủ số phím ⌫ thường — từ có dấu được xoá đúng như một từ không
+  dấu ở chính ứng dụng đó (cùng luật của egui, chỉ khác là chữ có dấu cũng là chữ). Từ không dấu vẫn do ứng dụng tự xoá
+  như trước; GTV chỉ ghi lại phần nó xoá để lần ⌥⌫ kế tiếp vẫn biết chữ đứng trước.
+  Giới hạn: GTV chỉ biết chữ gõ liền từ lần click / dời con trỏ / phím tắt gần nhất. Chữ có sẵn trong ô, chữ dán vào, hay
+  ngay sau khi dời con trỏ thì ⌥⌫ vẫn theo luật của ứng dụng; không cấp quyền gửi phím (đang soạn từng từ) cũng vậy —
+  InputMethodKit không có cách nào xoá chữ đã nằm trong ô winit. Chỉ áp dụng cho RustCord: egui bản mới (Serein, 0.37)
+  tính chữ có dấu là chữ, ⌥⌫ ở đó đúng sẵn.
+
 ## 1.15.2 — 2026-12-08
 
 ### Sửa lỗi

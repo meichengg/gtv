@@ -28,6 +28,8 @@ public final class KeyField: TextClient {
         case text(String)
         /// Xoá ký tự trước con trỏ.
         case backspace
+        /// Xoá bấy nhiêu ký tự trước con trỏ (phím xoá cả từ mà bộ gõ tự làm, xem `wordDelete`).
+        case delete(Int)
         /// Không biết (⏎, ⇥, mũi tên, phím tắt…): chữ trước con trỏ không còn là chữ đang theo dõi.
         case unknown
     }
@@ -142,6 +144,69 @@ public final class KeyField: TextClient {
         return String(view)
     }
 
+    // MARK: - Xoá cả từ (⌥⌫)
+
+    /// Phần chữ phím "xoá cả từ" xoá theo luật của egui (`ccursor_previous_word`): ký tự ngay trước con trỏ, rồi cả dãy ký
+    /// tự cùng loại (chữ của từ / không phải) với ký tự kế đó. `open`: dãy chạm tới đầu phần chữ đang theo dõi mà chưa gặp
+    /// ký tự khác loại — ứng dụng còn xoá tiếp sang phần chữ bộ gõ không biết.
+    static func wordSpan(_ s: [Unicode.Scalar], word: (Unicode.Scalar) -> Bool) -> (count: Int, open: Bool) {
+        guard s.count >= 2 else { return (s.count, true) }
+        let kind = word(s[s.count - 2])
+        var n = 2
+        while n < s.count {
+            if word(s[s.count - 1 - n]) != kind { return (n, false) }
+            n += 1
+        }
+        return (n, true)
+    }
+
+    /// Chữ của từ theo luật egui hiện nay (`char::is_alphanumeric` hoặc "_").
+    static func isWord(_ u: Unicode.Scalar) -> Bool {
+        if u == "_" || u.properties.isAlphabetic { return true }
+        switch u.properties.generalCategory {
+        case .decimalNumber, .letterNumber, .otherNumber: return true
+        default: return false
+        }
+    }
+
+    /// Chữ của từ theo luật egui tới 0.29 (`is_ascii_alphanumeric` hoặc "_"): chữ có dấu, "đ", "ư"… bị coi như dấu câu.
+    static func isASCIIWord(_ u: Unicode.Scalar) -> Bool {
+        u == "_" || (u.isASCII && (u.properties.isAlphabetic || u.properties.generalCategory == .decimalNumber))
+    }
+
+    /// Ai xoá gì ở phím xoá cả từ (xem `wordDelete`).
+    public enum WordDelete: Equatable {
+        /// Bộ gõ tự xoá bấy nhiêu ký tự trước con trỏ: luật của ứng dụng cho kết quả khác.
+        case own(Int)
+        /// Ứng dụng tự xoá, và xoá đúng bấy nhiêu ký tự của phần đang theo dõi (hai luật như nhau ở đây). Dãy chạm đầu phần
+        /// đang theo dõi thì nó còn có thể xoá tiếp sang phần bộ gõ không biết — khi đó phần đang theo dõi cũng đã hết.
+        case app(Int)
+    }
+
+    /// Phím xoá cả từ (⌥⌫) ở ứng dụng mà luật "một từ" chỉ tính chữ ASCII (egui tới 0.29 — RustCord: gõ "đẳng" rồi ⌥⌫ còn
+    /// "đẳ", "xin chào" còn "xin ch"). `.own`: số ký tự bộ gõ phải tự xoá để từ tiếng Việt được xoá như một từ không dấu ở
+    /// chính ứng dụng đó — cùng luật của egui, chỉ khác là chữ có dấu cũng là chữ. `.app`: hai luật cho cùng kết quả (từ
+    /// không dấu, dấu cách, dấu câu) — để ứng dụng tự xử lý phím, bộ gõ chỉ ghi lại phần nó xoá (lần ⌥⌫ kế tiếp vẫn biết
+    /// chữ trước con trỏ). nil: không biết chữ trước con trỏ.
+    public func wordDelete() -> WordDelete? {
+        let want = Self.wordSpan(ideal, word: Self.isWord)
+        guard want.count > 0 else { return nil }
+        // Còn phím đã gửi trên đường (⌥⌫ bấm sát ngay sau một phím dấu): ứng dụng sẽ xử lý ⌥⌫ TRƯỚC các phím đó, trên chữ còn
+        // sửa dở — không để nó tự xoá.
+        if !flights.isEmpty { return .own(want.count) }
+        guard actual == ideal else { return .own(want.count) }      // còn lần sửa chưa gửi
+        let native = Self.wordSpan(actual, word: Self.isASCIIWord)
+        guard native.count == want.count, native.open == want.open else { return .own(want.count) }
+        // Cùng phần chữ. Cả hai chạm đầu phần đang theo dõi: ứng dụng xoá tiếp sang phần bộ gõ không biết theo loại của dãy
+        // — hai luật xếp dãy này khác loại (dãy chữ có dấu) thì ứng dụng coi nó như dấu câu và xoá lố sang dấu cách / từ có
+        // dấu đứng trước.
+        if want.open, ideal.count >= 2 {
+            let second = ideal[ideal.count - 2]
+            if Self.isWord(second) != Self.isASCIIWord(second) { return .own(want.count) }
+        }
+        return .app(want.count)
+    }
+
     // MARK: - Đối chiếu
 
     /// Chữ trước con trỏ sau khi mọi phím đã gửi tới nơi (không có phím nào khác xen vào).
@@ -181,6 +246,7 @@ public final class KeyField: TextClient {
         switch effect {
         case let .text(t): s += Array(t.unicodeScalars)
         case .backspace: if !s.isEmpty { s.removeLast() }
+        case let .delete(n): s.removeLast(min(max(n, 0), s.count))
         case .unknown: s.removeAll()
         }
     }
