@@ -4,6 +4,33 @@ Mỗi phiên bản là một mục `## <phiên bản> — <ngày>`. Nội dung c
 note trên trang GitHub Releases (workflow `Release`). Phiên bản phải khớp `MARKETING_VERSION` trong
 `project.yml`.
 
+## 1.15.3 — 2026-12-09
+
+### Sửa lỗi
+- **RustCord: ⌥⌫ sau một từ có dấu chỉ xoá phần đuôi không dấu** — gõ `đẳng` rồi ⌥⌫ còn `đẳ`, `xin chào` còn `xin ch`.
+  Đây là luật "một từ" của chính ứng dụng (egui 0.29.1: chỉ chữ ASCII là chữ của từ; chữ có dấu, `đ`, `ư` bị coi như dấu
+  câu), không phải lỗi phát sinh từ các bản 1.15.x: bản 1.14.5 và 1.15.2 chạy cùng bài thử trên IME Lab ra y hệt (`đẳok`),
+  và chữ DÁN vào ô — không qua bộ gõ — cũng còn `đẳ`. Nay, trên đường phím (ứng dụng winit có quyền gửi phím), khi biết chữ
+  đứng trước con trỏ GTV tự xoá cả từ: giữ phím ⌥⌫ lại như mọi phím phải sửa chữ rồi gửi đủ số phím ⌫ thường — từ có dấu
+  được xoá đúng như một từ không dấu ở chính ứng dụng đó (cùng luật của egui, chỉ khác là chữ có dấu cũng là chữ; dấu cách
+  ngay sau từ đi theo từ, như `hello ` ở RustCord). Từ không dấu vẫn do ứng dụng tự xoá như trước; GTV chỉ ghi lại phần nó
+  xoá để lần ⌥⌫ kế tiếp vẫn biết chữ đứng trước.
+- **RustCord trên macOS 27: gõ xong, ngừng tay hơn 5 giây rồi mới ⌥⌫ (hoặc thêm dấu) thì GTV đã thôi theo dõi chữ vừa gõ.**
+  macOS 27 chỉ công bố bộ đếm click mỗi 0,5 giây, nên GTV phải tự đọc trạng thái nút chuột liên tục mới biết chắc không có
+  click nào dời con trỏ; việc đọc đó dừng 5 giây sau phím cuối. Nay, ở RustCord, khi ô còn chữ GTV đang theo dõi thì nó đọc
+  tiếp tới 30 giây sau phím cuối (đo trên máy thật: một lần đọc khoảng 30 µs, mỗi 8 ms — 0,6 % một nhân trong lúc đọc; ô
+  rỗng hay rời ứng dụng thì dừng như cũ). Click trong lúc đó vẫn làm GTV bỏ phần chữ đang theo dõi như trước.
+
+  Giới hạn: GTV chỉ biết chữ gõ liền từ lần click / dời con trỏ / phím tắt gần nhất, và trên macOS 27 là trong vòng 30 giây
+  sau phím cuối. Chữ có sẵn trong ô, chữ dán vào, ngay sau khi dời con trỏ, hay lúc ứng dụng đang xử lý phím chậm hơn 25 ms
+  thì ⌥⌫ vẫn theo luật của ứng dụng (từ có dấu còn sót phần đầu); không cấp quyền gửi phím (đang soạn từng từ) cũng vậy —
+  InputMethodKit không có cách nào xoá chữ đã nằm trong ô winit. Chỉ áp dụng cho RustCord: egui bản mới (Serein, 0.37)
+  tính chữ có dấu là chữ, ⌥⌫ ở đó đúng sẵn.
+
+### Thay đổi
+- IME Lab (RustCord): thêm các bài ⌥⌫ sau từ có dấu (⌥ giữ trước / sau phím như tay người, hai lần liền nhau, xen từ không
+  dấu, sau 7 giây ngừng tay, sau một click dời con trỏ) và hai bài đối chứng dán chữ.
+
 ## 1.15.2 — 2026-12-08
 
 ### Sửa lỗi
