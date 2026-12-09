@@ -5,7 +5,8 @@
 //       {TOGGLE} (nhấn-nhả ⌘⇧)  {TAPCTRL} (nhấn-nhả ⌃: người dùng đổi bộ gõ, như ⌃Space)  {TAPSHIFT} (nhấn-nhả ⇧: không phải thao tác chọn bộ gõ)
 //       {SECURE:on} {SECURE:off} (bật/tắt secure input như ô mật khẩu; tự tắt khi driver thoát)
 //       {CLICK:x,y} (click chuột trái tại điểm màn hình, gốc trên-trái)  {MODLEAD:<ms>} (⌘ / ⌃ / ⌥ nhấn trước phím bao lâu;
-//       mặc định 4 ms — người thật nhấn trước vài chục ms)
+//       mặc định 4 ms — người thật nhấn trước vài chục ms)  {MODTAIL:<ms>} (⌘ / ⌃ / ⌥ còn giữ bao lâu sau khi nhả phím;
+//       mặc định 0 — người thật nhả phím bổ trợ sau phím cả trăm ms)
 // Dừng ngay (mã 3) nếu ứng dụng phía trước không phải <bundleID> ("-" = không kiểm tra).
 import Carbon
 import Cocoa
@@ -82,6 +83,8 @@ let modifierKeys: [(CGEventFlags, CGKeyCode)] = [(.maskControl, 59), (.maskAlter
 
 /// Phím bổ trợ được nhấn trước phím chính bao lâu (µs).
 var modifierLead: useconds_t = 4000
+/// Phím bổ trợ còn được giữ bao lâu sau khi nhả phím chính (µs).
+var modifierTail: useconds_t = 0
 
 func postFlags(_ code: CGKeyCode, _ flags: CGEventFlags) {
     guard let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true) else { return }
@@ -118,6 +121,7 @@ func post(_ code: CGKeyCode, _ flags: CGEventFlags, _ text: String?) {
         e.post(tap: tapLocation)
         if down { usleep(6000) }
     }
+    if !held.isEmpty, modifierTail > 0 { usleep(modifierTail) }
     for (flag, mcode) in held.reversed() { current.remove(flag); postFlags(mcode, current) }
 }
 
@@ -200,6 +204,7 @@ while let c = s.first {
         if name == "SECURE:on" { _ = EnableSecureEventInput(); usleep(100_000); continue }
         if name == "SECURE:off" { _ = DisableSecureEventInput(); usleep(100_000); continue }
         if name.hasPrefix("MODLEAD:") { modifierLead = useconds_t((Int(name.dropFirst(8)) ?? 4) * 1000); continue }
+        if name.hasPrefix("MODTAIL:") { modifierTail = useconds_t((Int(name.dropFirst(8)) ?? 0) * 1000); continue }
         if name.hasPrefix("CLICK:") {
             let xy = name.dropFirst(6).split(separator: ",").compactMap { Double($0) }
             guard xy.count == 2 else { print("CLICK cần x,y: \(name)"); exit(2) }
