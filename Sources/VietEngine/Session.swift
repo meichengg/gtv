@@ -29,6 +29,13 @@ public protocol TextClient: AnyObject {
     /// ngay trước lần sửa đầu của từ, các ký tự đã gõ của chính từ đó đang ở trong ô. nil: chưa nói được — phím đi nguyên
     /// văn, hỏi lại khi có thêm ký tự (`Session.handle(webTerminalStyle:)`).
     func webTerminal(typedBefore: Bool, atWordStart: Bool) -> Bool?
+    /// Ô không cho đọc văn bản nhưng tự biết chữ đứng ngay trước con trỏ (đường phím của ứng dụng winit — `KeyField` ghi lại
+    /// từng phím ứng dụng đã xử lý): từ đang nằm sát trước con trỏ, nil nếu không biết hoặc trước con trỏ không phải chữ.
+    func knownWordBeforeCaret() -> String?
+}
+
+public extension TextClient {
+    func knownWordBeforeCaret() -> String? { nil }
 }
 
 public extension TextClient {
@@ -1260,6 +1267,12 @@ public final class Session {
             if engine.isEmpty {
                 engine.options = Self.terminalOptions(options)
                 onLine = nil
+                // Ô tự biết chữ trước con trỏ (đường phím): gõ tiếp vào từ đang nằm sát trước con trỏ, như ở ô đọc được — sau
+                // khi xoá dấu cách / con số vừa gõ nhầm sau một từ, phím dấu kế tiếp vẫn vào đúng từ đó ("cấp2", ⌫, rồi 5 ra
+                // "cập" chứ không phải "cấp5").
+                if !unsure, let word = client.knownWordBeforeCaret(), engine.seed(word) {
+                    log?("gõ tiếp từ đang nằm trước con trỏ: \(word.debugDescription)")
+                }
             }
             termLastWrite = client.currentTime()
             let line = onLine ?? engine.displayed      // chữ của từ đang nằm ngay trước con trỏ
