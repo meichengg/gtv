@@ -196,6 +196,19 @@ WEB_FLASH_TESTS = [
     ("flash-first-tone", "vni", "{WAIT1300}d9i a1 o6ng d9a38ng ", "đi á ông đẳng ", 120),
 ]
 FLASH_NAMES = {t[0] for t in WEB_FLASH_TESTS}
+# Ô soạn thảo Slate thật (ô soạn tin của Discord: Dorion — WebKit, Discord desktop — Electron). Ô rỗng của Slate giữ một ký tự
+# không hiện gì trong trang và báo con trỏ ở SAU nó; chữ đầu tiên gõ vào thay chỗ ký tự đó, con trỏ vẫn ở 1. Người dùng báo
+# 2026-12-08 ở Dorion: từ đầu tiên ra "d9ẳng" (gõ thong thả) / "d9a38ng" (gõ nhanh, và sau "đẳng" ⌘⌫ gõ lại). Mỗi bài bắt đầu
+# từ ô rỗng, nên từ đầu của mọi bài đều qua chỗ đó.
+SLATE_TESTS = [
+    ("slate-first-slow", "vni", "d9a38ng", "đẳng", 190),
+    ("slate-first-fast", "vni", "d9a38ng", "đẳng", 45),
+    ("slate-first-telex", "telex", "ddawngr", "đẳng", 120),
+    ("slate-cmdbs-retype", "vni", "d9a38ng{CMDBS}{WAIT400}d9a38ng", "đẳng", 110),
+    ("slate-cmdbs-retype-slow", "vni", "d9a38ng{CMDBS}{WAIT700}d9a38ng ca61p", "đẳng cấp", 190),
+    ("slate-bs-all-retype", "vni", "d9a{BS}{BS}{BS}{WAIT300}d9a38ng ", "đẳng ", 120),
+    ("slate-one-letter", "vni", "a1 o6ng ", "á ông ", 150),
+]
 # Ô chat kiểu Telegram (field --chat): ứng dụng tự xử lý ⏎ trước bộ gõ rồi xoá trắng ô — bộ gõ còn giữ từ cuối của tin vừa gửi
 # mà con trỏ đã về 0. Nhật ký máy người dùng 2026-11-26: từ đầu của tin kế tiếp đi nguyên văn ("d9a38ng"), rồi xoá gõ lại ở đầu ô
 # thì bị soạn có gạch chân. Kết quả: các tin đã gửi cách nhau bằng "⏎", rồi chữ còn trong ô.
@@ -258,8 +271,11 @@ BROWSERS = {
     # Gecko (Firefox, Zen): trả lời bộ gõ từ một bộ đệm chỉ cập nhật khi trang báo về, không hỏi đồng bộ sang trang được.
     "firefox": ("/Applications/Firefox.app", "org.mozilla.firefox"),
     "zen": ("/Applications/Zen.app", "app.zen-browser.zen"),
+    # WebKit (Safari; cùng lõi với WKWebView của các ứng dụng Tauri như Dorion).
+    "safari": ("/Applications/Safari.app", "com.apple.Safari"),
 }
-PAGE_KINDS = {"": "", "slow": "?slow=100", "ec": "?ec=1", "ce": "?ce=1", "ac": "?ac=1"}
+# "slate": ô soạn thảo Slate thật (thư viện của ô soạn tin Discord — Dorion, Serein web…), nạp từ unpkg.
+PAGE_KINDS = {"": "", "slow": "?slow=100", "ec": "?ec=1", "ce": "?ce=1", "ac": "?ac=1", "slate": "?slate=1"}
 FIREFOX_PREFS = {
     "browser.shell.checkDefaultBrowser": False, "browser.aboutwelcome.enabled": False,
     "browser.startup.homepage_override.mstone": "ignore", "startup.homepage_welcome_url": "",
@@ -289,6 +305,9 @@ def browser_of(app):
 
 def open_browser(name, url):
     path, _ = BROWSERS[name]
+    if name == "safari":
+        sh(["open", "-a", path, url])
+        return
     # Cài bằng Homebrew cask có cờ quarantine: hộp thoại Gatekeeper "downloaded from the Internet" chặn lab.
     if sh(["xattr", "-dr", "com.apple.quarantine", path]).returncode:
         sh(["sudo", "-n", "xattr", "-dr", "com.apple.quarantine", path])
@@ -304,6 +323,9 @@ def open_browser(name, url):
 
 
 def close_browser(name):
+    if name == "safari":
+        sh(["pkill", "-x", "Safari"])
+        return
     sh(["pkill", "-f", f"{name}-profile"])
 FIELD_APP = L / "GTVField.app"
 FIELD_ID = "com.gtv.lab.field"
@@ -681,15 +703,48 @@ RUSTCORD_TESTS = [
     ("vni-enter-send", "vni", "d9a38ng ca61p{RET}{WAIT300}tuye65t d9o61i", "tuyệt đối", 45),
     # Click vào đầu ô soạn (x=449, y=668 trên màn hình 1024×768 của máy lab) rồi gõ tiếp ở đó: sau khi ngừng gõ hơn 1 s, và
     # ngay lúc từ còn đang soạn (click ở RustCord không tới bộ gõ; bản chưa sửa dựng lại từ cũ ở chỗ mới: "chaod9i xin chao").
-    ("click-idle", "vni", "xin chao{WAIT2000}{CLICK:449,668}{WAIT400}d9i ", "đi xin chao", 45),
+    # (Phím đầu sau click cách phím kế tiếp 80 ms như tay người: trình gõ của lab gõ từng cặp phím cách nhau 2 ms, và trên
+    # macOS 27 phím tới trong vòng 5 ms sau một phím có click xen trước thì không biết được nó bấm trước hay sau click.)
+    ("click-idle", "vni", "xin chao{WAIT2000}{CLICK:449,668}{WAIT1000}d{WAIT80}9i ", "đi xin chao", 45),
     # (300 ms giữa chữ cuối và click: máy lab vẽ chậm tới mức click tới cùng khung hình với chữ cuối, egui xử lý click trước
     # chữ đó — lab 47788043247: "chaođi xin cha". Tay người không click được trong vòng một khung hình sau phím.)
-    ("click-now", "vni", "xin chao{WAIT300}{CLICK:449,668}{WAIT400}d9i ", "đi xin chao", 45),
+    # (Chờ 1 s sau click: máy lab vẽ RustCord chậm tới mức hai phím đầu sau click được ứng dụng lấy ra cùng lúc dù gõ cách
+    # nhau 80 ms — lab 47993096808 — và khi đó macOS 27 không cho biết phím thứ hai bấm trước hay sau click.)
+    ("click-now", "vni", "xin chao{WAIT300}{CLICK:449,668}{WAIT1000}d{WAIT80}9i ", "đi xin chao", 45),
+    # ⌥⌫ sau một từ CÓ DẤU (người dùng báo 2026-12-09: gõ "đẳng" rồi ⌥⌫ còn "đẳ"). egui 0.29 chỉ coi chữ ASCII là chữ của
+    # từ; trên đường phím bộ gõ tự xoá cả từ bằng phím ⌫ thường (`KeyField.wordDelete`). ⌥ nhấn trước ⌫ 120 ms và còn giữ
+    # 150 ms sau đó, như tay người: các phím ⌫ bộ gõ gửi tới ứng dụng lúc ⌥ còn đang giữ. Chữ gõ tiếp sau đó cho thấy ô
+    # không còn gì của từ cũ (và phân biệt ô rỗng với lần đọc hỏng).
+    ("optbs-user", "vni", "{MODLEAD:120}{MODTAIL:150}d9a38ng{WAIT300}{OPTBS}{WAIT300}ok", "ok", 60),
+    ("optbs-sentence", "vni", "{MODLEAD:120}{MODTAIL:150}xin chao2 ca1c ba5n{WAIT200}{OPTBS}{WAIT200}{OPTBS}{WAIT200}to6i ",
+     "xin chào tôi ", 45),
+    ("optbs-telex", "telex", "{MODLEAD:120}{MODTAIL:150}tieesng Vieejt{WAIT200}{OPTBS}{WAIT200}Nam ", "tiếng Nam ", 45),
+    # Dấu cách sau từ: xoá cả từ lẫn dấu cách, như ⌥⌫ sau "hello " ở chính ứng dụng này.
+    ("optbs-space", "vni", "{MODLEAD:120}{MODTAIL:150}xin tie61ng {WAIT200}{OPTBS}{WAIT200}ok", "xin ok", 45),
+    # ⌥ nhả ngay sau ⌫ (không giữ thêm), và hai lần ⌥⌫ liền nhau qua cả từ có dấu lẫn không dấu.
+    ("optbs-quick", "vni", "{MODLEAD:60}xin d9a38ng ca61p{WAIT200}{OPTBS}{WAIT150}{OPTBS}{WAIT200}ok", "xin ok", 45),
+    ("optbs-mixed", "vni", "{MODLEAD:120}{MODTAIL:150}hello d9a38ng world{WAIT200}{OPTBS}{WAIT200}{OPTBS}{WAIT200}{OPTBS}{WAIT200}ok",
+     "ok", 45),
 ]
+# Bài chỉ đúng trên đường phím (bộ gõ có quyền gửi phím): không có quyền thì bộ gõ không xoá được gì ở ô winit — chỉ ghi lại.
+RUSTCORD_KEYROUTE = {"optbs-user", "optbs-sentence", "optbs-telex", "optbs-space", "optbs-quick", "optbs-mixed"}
+# Chữ đặt vào bảng nhớ tạm trước bài (bài dán chữ bằng ⌘V).
+RUSTCORD_CLIP = {"optbs-pasted": "đẳng", "optbs-pasted-sentence": "xin chào"}
 # Chỉ ghi lại, không chấm: mũi tên bấm NGAY sau từ đang soạn — egui 0.29 bỏ phím đó một lần (từ vẫn được chốt đúng); ⌫ xoá
 # hết từ đang soạn rồi mũi tên — chữ cuối của từ còn lại.
 RUSTCORD_RECORD = {
+    # Hai phím đầu sau click cách nhau 2 ms (nhịp của trình gõ, không phải tay người): chỉ ghi lại.
+    "click-burst": ("vni", "xin chao{WAIT2000}{CLICK:449,668}{WAIT400}d9i ", "đi xin chao", 45),
+    # ⏎ ngay sau một từ Telex phải trả lại phím đã gõ: xem ảnh chụp — tin gửi đi phải là "xin user".
+    "telex-enter-restore": ("telex", "xin user{RET}{WAIT600}ok", "ok", 45),
     "vni-arrow-now": ("vni", "vie65t{LEFT}x ", "việx t", 45),
+    # Đối chứng không qua bộ gõ: DÁN "đẳng" / "xin chào" rồi ⌥⌫ — luật của chính ứng dụng (egui 0.29: còn "đẳ" / "xin ch").
+    # Bộ gõ không biết chữ dán vào nên để ứng dụng tự xử lý.
+    "optbs-pasted": ("vni", "{MODLEAD:120}{MODTAIL:150}{CMDV}{WAIT600}{OPTBS}{WAIT300}", "đẳ", 45),
+    "optbs-pasted-sentence": ("vni", "{MODLEAD:120}{MODTAIL:150}{CMDV}{WAIT600}{OPTBS}{WAIT300}", "xin ch", 45),
+    # ⌥⌫ bấm sát ngay sau phím dấu (12 ms, ⌥ nhấn trước 4 ms): lần sửa của phím dấu có thể còn trên đường, hoặc máy lab
+    # chậm tới mức bộ gõ để phím đi thẳng.
+    "optbs-fast": ("vni", "{MODLEAD:4}xin d9a3{OPTBS}{WAIT300}ok ", "xin ok ", 12),
     "vni-bs-all-now": ("vni", "xin ab{BS}{BS}{LEFT}{RIGHT}cd ", "xin cd ", 45),
 }
 
@@ -744,23 +799,45 @@ def run_rustcord(only=None, tag=None):
                 configure(method, "auto")
                 drv(bid, "{CMDA}{WAIT200}{BS}", 30)
                 time.sleep(0.5)
+                if name in RUSTCORD_CLIP:
+                    subprocess.run(["pbcopy"], input=RUSTCORD_CLIP[name].encode("utf-8"), check=False,
+                                   env={**os.environ, "LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8"})
+                    time.sleep(0.3)
                 mark = log_mark()
                 drv(bid, keys, ms)
                 time.sleep(1.2)
                 r["shot"] = shot(f"{label}-{name}")
                 typed = log_since(mark)
                 got = rustcord_read(bid)
-                lines = [l for l in typed.splitlines() if " phím " in l and "đo marked" not in l]
-                if name in RUSTCORD_RECORD:
+                lines = [l for l in typed.splitlines() if " phím " in l and "đo marked" not in l and "đường phím: " not in l]
+                on_key_route = any("đường phím" in l for l in lines)
+                record = name in RUSTCORD_RECORD or (name in RUSTCORD_KEYROUTE and not on_key_route)
+                if record:
                     r.update({"control": True, "expect": None, "expect_final": expect})
                 r.update({"final": got, "pass": got == expect, "ime_keys": len(lines),
+                          # Số lần bộ gõ tự xoá cả từ ở ⌥⌫ (đường phím).
+                          "word_deletes": typed.count("giữ ⌥⌫"),
                           "ime_handled": sum("bộ gõ xử lý" in l for l in lines),
                           "route": sorted({m.group(1) for l in lines for m in [re.search(r"\[([^\]]*)\]", l)] if m}),
                           # Bộ gõ bỏ từ đang soạn vì tưởng ô đã mất marked text (lỗi của 1.12 – 1.14.4 ở ô winit).
                           "marked_lost": typed.count("marked text đã mất"),
                           "idle_commits": typed.count("không gõ"), "modifier_commits": typed.count("phím bổ trợ được nhấn"),
-                          "clicks_seen": typed.count("click: "), "click_commits": typed.count("có click / phím")})
-                if name in RUSTCORD_RECORD:
+                          "clicks_seen": typed.count("click: "), "click_commits": typed.count("có click / phím"),
+                          # Đường phím (bộ gõ có quyền gửi phím): số lần gửi ⌫ + chữ, số lần hoãn vì ứng dụng chậm, phím của
+                          # bộ gõ quay lại, độ trễ giao phím lớn nhất (ms), và số lần bộ gõ soạn từ (phải là 0 trên đường phím).
+                          "key_posts": typed.count("đường phím: gửi"), "key_deferred": typed.count("hoãn (ứng dụng chậm)"),
+                          "own_bs": typed.count("⌫ của bộ gõ tới"), "own_commits": typed.count("⌫ mang chữ tới"),
+                          "lag_max": max([float(m) for m in re.findall(r"trễ ([0-9.]+) ms", typed)] or [0]),
+                          "composed": sum("[soạn (marked)" in l for l in lines),
+                          # Mỗi lần sửa: phím đầu của nó quay lại bộ gõ sau bao lâu kể từ lúc bộ gõ trả lời ứng dụng (ms),
+                          # khoảng hở lớn nhất giữa hai phím liền nhau của nó (ms), số lần sửa có loạt phím tới rời rạc (ứng
+                          # dụng kịp vẽ một khung hình giữa chừng), số phím của người dùng bộ gõ giữ lại.
+                          "edit_waits": [float(m) for m in re.findall(r"lần sửa tới sau ([0-9.]+) ms", typed)],
+                          "edit_gaps": [float(m) for m in re.findall(r"lần sửa tới sau [0-9.]+ ms, hở ([0-9.]+) ms", typed)],
+                          "edits_split": typed.count("RỜI"), "keys_held": typed.count("giữ phím, sửa"),
+                          "key_tap": sorted(set(re.findall(r"nấc (\w+)$", typed, re.M))),
+                          "tap_demoted": typed.count("chuyển sang nấc")})
+                if record:
                     r.pop("pass", None)
                 (OUT / "logs" / f"{label}-{name}.log").write_text(typed)
             except Exception as e:  # noqa: BLE001
@@ -1095,6 +1172,7 @@ const send = () => fetch('/t', {method: 'POST', body: value()});
 // ?slow=N: trang bận N ms ở mỗi phím (như VS Code / Zalo lúc nặng) — bộ đệm của Chromium chậm vài phím.
 const slow = +(q.get('slow') || 0);
 const box = 'width:640px;height:160px;font:18px monospace;border:1px solid #888;white-space:pre-wrap;outline:none';
+let deferReady = false;
 if (q.get('ec')) {
   // ?ec=1: ô dùng EditContext như VS Code (từ 1.101): trang tự giữ chữ + con trỏ, tự xử lý ⌫ / ⌥⌫ / ⌘⌫ / ⏎ ở keydown, rồi
   // đặt lại chữ và vùng chọn của EditContext theo mô hình. Chromium chỉ báo lại cho phía trình duyệt khi vùng chọn đổi:
@@ -1143,6 +1221,38 @@ if (q.get('ec')) {
   value = () => text;
   clear = () => { text = ''; caret = 0; sync(); };
   focus = () => e.focus();
+} else if (q.get('slate')) {
+  // ?slate=1: ô soạn thảo Slate thật (React + slate-react), như ô soạn tin của Discord. Ô rỗng của Slate giữ một ký tự
+  // không hiện gì (U+FEFF) trong trang; chữ đầu tiên gõ vào thay chỗ nó.
+  deferReady = true;
+  const host = document.createElement('div');
+  host.style = box;
+  t.replaceWith(host);
+  let editor = null;
+  const load = src => new Promise((ok, bad) => {
+    const s = document.createElement('script');
+    s.src = src; s.onload = ok; s.onerror = bad;
+    document.head.appendChild(s);
+  });
+  value = () => editor ? editor.children.map(n => Slate.Node.string(n)).join('\\n') : '';
+  clear = () => {
+    if (!editor) return;
+    Slate.Transforms.select(editor, {anchor: Slate.Editor.start(editor, []), focus: Slate.Editor.end(editor, [])});
+    Slate.Transforms.delete(editor);
+  };
+  focus = () => { if (editor) { try { SlateReact.ReactEditor.focus(editor); } catch (e) {} } };
+  (async () => {
+    await load('https://unpkg.com/react@18.3.1/umd/react.production.min.js');
+    await load('https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js');
+    await load('https://unpkg.com/slate@0.103.0/dist/slate.js');
+    await load('https://unpkg.com/slate-react@0.102.0/dist/slate-react.js');
+    editor = SlateReact.withReact(Slate.createEditor());
+    const app = React.createElement(SlateReact.Slate,
+      {editor, initialValue: [{type: 'paragraph', children: [{text: ''}]}], onChange: send},
+      React.createElement(SlateReact.Editable, {spellCheck: false, style: {minHeight: '140px', outline: 'none'}}));
+    ReactDOM.createRoot(host).render(app);
+    setTimeout(() => { focus(); fetch('/ready', {method: 'POST', body: '1'}); }, 600);
+  })().catch(err => { document.title = 'slate: ' + err; });
 } else if (q.get('ce')) {
   // ?ce=1: ô contenteditable như ô chat của Zalo / Claude / Slack.
   const e = document.createElement('div');
@@ -1180,7 +1290,7 @@ setInterval(async () => {
   const c = await (await fetch('/cmd')).text();
   if (c === 'clear') { clear(); send(); }
 }, 100);
-fetch('/ready', {method: 'POST', body: '1'});
+if (!deferReady) fetch('/ready', {method: 'POST', body: '1'});
 </script>"""
 
     def __init__(self, out_file, ready):
@@ -1255,7 +1365,8 @@ def run_app_suite(app, only=None, tag=None):
             if not pathlib.Path(BROWSERS[name][0]).exists():
                 return [{"terminal": app, "test": "-", "error": f"chưa cài {name}"}]
             web = _Web(out_file, ready)
-            tests = {"": CHROME_TESTS, "slow": CHROME_SLOW_TESTS, "ac": WEB_AC_TESTS}.get(kind, WEB_EDIT_TESTS)
+            tests = {"": CHROME_TESTS, "slow": CHROME_SLOW_TESTS, "ac": WEB_AC_TESTS,
+                     "slate": SLATE_TESTS + WEB_EDIT_TESTS}.get(kind, WEB_EDIT_TESTS)
             open_browser(name, f"http://127.0.0.1:{web.port}/{PAGE_KINDS[kind]}")
             bid, pid = BROWSERS[name][1], None
         else:
@@ -1313,6 +1424,12 @@ def run_app_suite(app, only=None, tag=None):
                     raise RuntimeError(f"ô {app} không ở phía trước (front={front()}, pid={front_pid()})")
                 configure(method, "auto")
                 ensure_mode(bid, "vi")
+                if browser and browser[1] == "slate":
+                    # Bài trước có thể kết thúc giữa một từ (không có dấu cách): một phím mũi tên cho bộ gõ biết từ đó đã hết —
+                    # như ⏎ gửi tin hay ⌘⌫ ở ứng dụng thật — trước khi trang tự xoá ô. Không thì bài sau bắt đầu bằng "bộ gõ
+                    # còn nhớ một từ mà ô đã trống", không phải kịch bản đang thử.
+                    drv(bid, "{RIGHT}", 30)
+                    time.sleep(0.2)
                 clear_field(out_file, web)
                 mark = log_mark()
                 if app.startswith("swing"):
