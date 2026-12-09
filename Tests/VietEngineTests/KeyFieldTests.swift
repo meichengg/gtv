@@ -693,6 +693,63 @@ final class KeyFieldTests: XCTestCase {
         XCTAssertFalse(CoverageRule.counts(uncovered: false, everyKeyArrives: false, sinceLastKey: 7))
     }
 
+    // MARK: - Gõ tiếp vào từ đang nằm trước con trỏ (Serein, 2026-12-09: "cấp23")
+
+    /// Âm tiết kết thúc bằng c / ch / p / t chỉ nhận thanh sắc và nặng: phím thanh khác là một con số thường — luật chính tả
+    /// của lõi, không phải lỗi. Từ kết thúc bằng âm khác ("đẳng") đổi được mọi thanh.
+    func testStopFinalToneRule() {
+        XCTAssertEqual(KeyApp.typed("d9a38ng ca61p23", method: .vni), "đẳng cấp23")
+        XCTAssertEqual(KeyApp.typed("ca61p5", method: .vni), "cập")
+        XCTAssertEqual(KeyApp.typed("d9a38ng2", method: .vni), "đằng")
+        XCTAssertEqual(KeyApp.typed("d9a38ng21", method: .vni), "đắng")
+        // Nhờ luật này, số dính sau từ không dấu không bị nuốt.
+        XCTAssertEqual(KeyApp.typed("top2 ep3 ", method: .vni), "top2 ep3 ")
+    }
+
+    /// Xoá con số / dấu cách vừa gõ sau một từ rồi gõ phím dấu: dấu vào đúng từ đó. Bản 1.15.3: phiên gõ đã thôi theo dõi từ
+    /// ngay ở con số bị từ chối, ô lại không đọc được — "cấp2", ⌫, 5 ra "cấp5".
+    func testResumeWordBeforeCaret() {
+        XCTAssertEqual(KeyApp.typed("ca61p2\u{8}5", method: .vni), "cập")
+        XCTAssertEqual(KeyApp.typed("d9a38ng ca61p23\u{8}\u{8}5 ", method: .vni), "đẳng cập ")
+        XCTAssertEqual(KeyApp.typed("d9a38ng ca61p23\u{8}\u{8}1 ", method: .vni), "đẳng câp1 ")      // lặp lại thanh đang có: gỡ thanh
+        XCTAssertEqual(KeyApp.typed("xin tie61ng \u{8}2 ", method: .vni), "xin tiềng ")
+        XCTAssertEqual(KeyApp.typed("xin tie61ng, \u{8}\u{8}5", method: .vni), "xin tiệng")
+        XCTAssertEqual(KeyApp.typed("caaps \u{8}j", method: .telex), "cập")
+        // Xoá vào giữa từ rồi gõ tiếp: như trước.
+        XCTAssertEqual(KeyApp.typed("tie61ng \u{8}\u{8}\u{8}n ", method: .vni), "tiến ")
+        XCTAssertEqual(KeyApp.typed("xin ca\u{8}\u{8}vie65t ", method: .vni), "xin việt ")
+        // Trước con trỏ không phải chữ: phím số là số.
+        XCTAssertEqual(KeyApp.typed("lo7p1 5 ", method: .vni), "lớp 5 ")
+        XCTAssertEqual(KeyApp.typed("ca61p23", method: .vni), "cấp23")
+        XCTAssertEqual(KeyApp.typed("ca61p2\u{8}", method: .vni), "cấp")
+        // Từ tiếng Anh đã được trả lại phím gõ: gõ tiếp không biến nó thành tiếng Việt.
+        XCTAssertEqual(KeyApp.typed("user \u{8}s ", method: .telex), "users ")
+        // Không sót ký tự giữ phím, không xoá quá phần đang theo dõi.
+        let app = KeyApp(method: .vni)
+        for ch in "d9a38ng ca61p23\u{8}\u{8}5 ok " {
+            app.press(ch)
+            app.drain()
+        }
+        XCTAssertEqual(app.string, "đẳng cập ok ")
+        XCTAssertEqual(app.holdsLeft, 0)
+        XCTAssertFalse(app.underflow)
+    }
+
+    func testKnownWordBeforeCaret() {
+        func word(_ s: String) -> String? {
+            let f = KeyField()
+            f.userKey(.text(s), handled: false)
+            return f.knownWordBeforeCaret()
+        }
+        XCTAssertEqual(word("đẳng cấp"), "cấp")
+        XCTAssertEqual(word("cấp"), "cấp")
+        XCTAssertNil(word("cấp2"))
+        XCTAssertNil(word("cấp "))
+        XCTAssertNil(word(""))
+        XCTAssertNil(word("abcdefghijklmnop"))          // dài hơn một từ
+        XCTAssertEqual(word("i18n"), "n")
+    }
+
     func testPlanAndFlights() {
         let f = KeyField()
         var sent: [KeyField.Batch] = []
