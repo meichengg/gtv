@@ -4,6 +4,23 @@ Mỗi phiên bản là một mục `## <phiên bản> — <ngày>`. Nội dung c
 note trên trang GitHub Releases (workflow `Release`). Phiên bản phải khớp `MARKETING_VERSION` trong
 `project.yml`.
 
+## 1.15.4 — 2026-12-09
+
+### Sửa lỗi
+- **Ứng dụng winit có quyền gửi phím (Serein, RustCord): xoá con số / dấu cách vừa gõ sau một từ rồi gõ phím dấu thì dấu
+  không vào từ đó** — gõ `cấp2`, ⌫, rồi `5` ra `cấp5` thay vì `cập`; gõ `tiếng `, ⌫, rồi `2` ra `tiếng2`. Ở ô đọc được, GTV
+  đọc lại từ đứng trước con trỏ sau khi xoá; ô winit không cho đọc, và phiên gõ đã thôi theo dõi từ ngay khi từ kết thúc.
+  Nay trên đường phím GTV dùng chính phần chữ nó đang theo dõi (`KeyField`) để gõ tiếp vào từ nằm sát trước con trỏ. Không
+  áp dụng khi GTV không còn biết chữ trước con trỏ (vừa click, vừa dời con trỏ).
+
+  Không phải lỗi: `cấp` + phím thanh huyền / hỏi / ngã (`2`, `3`, `4`) ra `cấp2`… — âm tiết kết thúc bằng c, ch, p, t chỉ
+  nhận thanh sắc và nặng, nên lõi bỏ dấu coi phím đó là một con số (nhờ vậy `top2`, `ep3` không bị nuốt số); `cấp` + `5` ra
+  `cập`. Từ kết thúc bằng âm khác (`đẳng`) đổi được mọi thanh. Luật này có từ bản đầu và giống nhau ở mọi ứng dụng.
+
+### Thay đổi
+- IME Lab (RustCord): thêm bài ghi lại luật thanh với âm tiết kết thúc bằng c / ch / p / t, và các bài gõ lại dấu sau khi
+  xoá con số / dấu cách.
+
 ## 1.15.3 — 2026-12-09
 
 ### Sửa lỗi
