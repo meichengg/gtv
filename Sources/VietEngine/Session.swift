@@ -240,6 +240,13 @@ public final class Session {
     /// Đầu từ đang gõ, ô chưa nói được nó có phải terminal không (rỗng, chưa gõ gì vào): hỏi lại ở lần sửa đầu của từ, khi các
     /// ký tự đầu của chính từ này đã đi thẳng vào ô (`webEdit`).
     private var webTerminalUndecided: TerminalStyle?
+    /// Ô web của trình duyệt (không phải Orca): câu hỏi "ô này có phải terminal không" chỉ có hai câu trả lời ở lần sửa đầu
+    /// của từ — có bằng chứng thì gõ kiểu terminal, không thì đi đường ô web ngay, đúng như khi không hỏi. Không có nhánh
+    /// "chưa nói được, phím đi nguyên văn rồi sửa sau" của Orca: ô thường của trình duyệt không được đổi cách gõ vì một câu
+    /// hỏi chưa có lời đáp (`SwallowedKeysWatch`).
+    public var webTerminalStrict = false
+    /// Từ đang gõ ở ô web đã có lần sửa (hay ⌫) đi đường ô web: chữ trên trang không còn chắc là đúng các phím đã gõ.
+    private var webWordEdited = false
     /// Phím ngay trước là một ký tự thường đi thẳng vào ô web đang gõ (không click / phím tắt nào xen giữa).
     private var webRawBefore = false
     /// Ô đã cho thấy không cho biết con trỏ thật (gõ trực tiếp: con trỏ nil / ở đầu văn bản): không thay chữ trực tiếp được ở
@@ -447,6 +454,13 @@ public final class Session {
             && (webTerminal ? onLine == nil : !untracked && webShadow == nil && webPending == nil)
         guard wordStart else {
             if !webTerminal, now - webPlainKeyAt <= Self.webPlainFor { webPlainKeyAt = now }     // vẫn đang gõ liền tay
+            // Trình duyệt: từ bắt đầu lúc ô chưa cho thấy gì (từ đầu tiên gõ vào ô), giờ các ký tự đầu của nó đã vào ô và ô
+            // trông như ô nuốt phím — lần sửa đầu của từ hỏi lại. Chỉ khi mọi phím của từ tới giờ đều đi thẳng: chữ trên
+            // dòng lệnh đúng là các phím đã gõ.
+            if webTerminalStrict, !webTerminal, webTerminalUndecided == nil, !engine.isEmpty, !webWordEdited, !untracked,
+               webShadow == nil, webPending == nil, client.webTerminal(typedBefore: rawBefore && !dropped, atWordStart: true) == nil {
+                webTerminalUndecided = style
+            }
             return webTerminal
         }
         webTerminalUndecided = nil
@@ -563,6 +577,10 @@ public final class Session {
                 client.schedule(after: Self.webSettleAfter) { [weak client] in _ = client?.settle() }
             }
             return handled
+        } else if webTerminalStrict, !webTerminal, webTerminalUndecided != nil {
+            // Trình duyệt, câu hỏi còn treo mà ô không còn được hỏi nữa: bỏ câu hỏi — từ đang gõ đi tiếp như chưa từng hỏi.
+            webTerminalUndecided = nil
+            webRawBefore = false
         } else if webTerminal || webTerminalUndecided != nil {
             leaveWebTerminal()
         }
@@ -2136,6 +2154,7 @@ public final class Session {
             }
         }
         if case .backspace = key {
+            webWordEdited = true
             let handled = webBackspace(client, dropped: dropped)
             webLastWasBackspace = true
             return handled
@@ -2179,7 +2198,10 @@ public final class Session {
             // Chuỗi chưa có bằng chứng vị trí (đầu chuỗi đọc lúc bộ đệm có thể còn cũ, có từ đang nằm nguyên văn): xem bộ đệm
             // đã cho thấy chữ của chuỗi ở đâu chưa — trước cả khi quyết định chuỗi còn tiếp hay không.
             if webNeedsProof { webCatchUp(client, settled: idle) }
-            if engine.isEmpty { startWebWord(client, options: options, resume: resume, dropped: dropped, left: left) }
+            if engine.isEmpty {
+                startWebWord(client, options: options, resume: resume, dropped: dropped, left: left)
+                webWordEdited = !engine.isEmpty         // gõ tiếp một từ có sẵn trên trang: không phải chỉ các phím vừa gõ
+            }
             if webShadow != nil {
                 // Vẫn chưa biết từ nằm đâu: phím này cũng đi nguyên văn, `engine` gõ tiếp từ định gõ.
                 guard engine.process(ch) != nil else {
@@ -2505,7 +2527,7 @@ public final class Session {
             // (Chữ đang có của từ, `old`, là các ký tự đã đi thẳng vào ô.) Phím ĐẦU của từ đã phải sửa (Telex "w" → "ư") thì chưa
             // có ký tự nào của từ làm bằng chứng: chưa nói được, dù vừa gõ ở terminal ngay trước đó — focus có thể đã sang ô
             // khác mà bộ gõ không biết (1.14.2 tin là vẫn ở terminal; ô chat nhận ký tự xoá).
-            let answer: Bool? = old.isEmpty ? nil
+            let answer: Bool? = old.isEmpty ? (webTerminalStrict ? false : nil)
                 : webShadow == nil && webPending == nil ? client.webTerminal(typedBefore: true, atWordStart: false) : false
             switch answer {
             case true?:
@@ -2529,6 +2551,7 @@ public final class Session {
                 return true
             }
         }
+        webWordEdited = true
         let proven = web?.proven ?? false
         let trusted = web?.trusted ?? false
         switch webRead(client, word: old) {
