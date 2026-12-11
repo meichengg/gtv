@@ -109,7 +109,12 @@ public struct SwallowedKeysWatch {
         if let previous {
             if let last {
                 let at = caret - last.count
-                if at >= 0, at <= previous.known.count { expected = Array(previous.known[..<at] + last + previous.known[at...]) }
+                if at >= 0, at <= previous.known.count {
+                    var joined = Array(previous.known[..<at])
+                    joined.append(contentsOf: last)
+                    joined.append(contentsOf: previous.known[at...])
+                    expected = joined
+                }
             } else if previous.caret == caret {
                 expected = previous.known
             }
