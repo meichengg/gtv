@@ -244,13 +244,19 @@ jobs:
           fi
 
       # Firefox / Zen thật (Gecko) — chỉ khi lab.env có "firefox" / "zen" trong APPS.
-      - name: Install Firefox / Zen
+      - name: Install Firefox / Zen / Helium
         if: env.MODE == 'full'
         run: |
           if grep -qE '^APPS=.*firefox' tools/lab/lab.env 2>/dev/null; then
             brew install --cask firefox >/dev/null || echo "::warning::không cài được Firefox"
             xattr -dr com.apple.quarantine "/Applications/Firefox.app" 2>/dev/null || true
             defaults read "/Applications/Firefox.app/Contents/Info.plist" CFBundleShortVersionString || true
+          fi
+          if grep -qE '^APPS=.*helium' tools/lab/lab.env 2>/dev/null; then
+            brew install --cask helium-browser >/dev/null || echo "::warning::không cài được Helium"
+            xattr -dr com.apple.quarantine "/Applications/Helium.app" 2>/dev/null || true
+            defaults read "/Applications/Helium.app/Contents/Info.plist" CFBundleShortVersionString || true
+            ls "/Applications/Helium.app/Contents/Frameworks/Helium Framework.framework/Versions" || true
           fi
           if grep -qE '^APPS=.*zen' tools/lab/lab.env 2>/dev/null; then
             brew install --cask zen >/dev/null || brew install --cask zen-browser >/dev/null || echo "::warning::không cài được Zen"

@@ -4,6 +4,46 @@ Mỗi phiên bản là một mục `## <phiên bản> — <ngày>`. Nội dung c
 note trên trang GitHub Releases (workflow `Release`). Phiên bản phải khớp `MARKETING_VERSION` trong
 `project.yml`.
 
+## 1.15.5 — 2026-12-11
+
+### Sửa lỗi
+- **Helium: terminal vẽ trong trang web (bản demo ở fx.sh) không gõ được dấu** — `cha2o` ra `cha2o` / `cha2ào`,
+  `d9a38ng ca61p` ra `d9a38ng caâ6ấ1p`. Trang kiểu này (thư viện wterm) bắt phím ngay ở keydown rồi tự gửi ký tự cho ứng dụng
+  trong terminal; ô nhập ẩn của nó không bao giờ có chữ, nên lần "thay chữ" của GTV rơi vào chỗ không có gì để thay. Nay, ở
+  Helium, GTV tự nhận ra ô như vậy và gõ kiểu terminal — ký tự xoá + chữ mới trong một lần chèn của InputMethodKit, như ở
+  terminal của Orca: không gạch chân, không phím giả, không phải bật chế độ nào.
+
+  GTV chỉ gõ kiểu terminal khi có bằng chứng ô NUỐT phím (`SwallowedKeysWatch`): sau khi trang đã trả lời một câu hỏi đồng
+  bộ (tức đã xử lý xong các phím trước), bộ đệm của Chromium vẫn cho thấy hai ký tự vừa gõ nằm ngược thứ tự quanh con trỏ.
+  Ô giữ chữ thì ký tự gõ trước luôn đứng sát trước ký tự gõ sau. Có bằng chứng rồi thì nó còn hiệu lực chừng nào bộ đệm ở
+  mỗi phím vẫn đúng bằng "bộ đệm của phím trước cộng thứ vừa gõ" — trang báo chữ về một lần là hết; click, chuột dời chỗ,
+  phím tắt ⌘, ⇥ / ⎋ / mũi tên cũng làm nó hết. Nhờ vậy từ đầu của dòng kế tiếp (sau ⏎) hay từ gõ lại sau ⌫ có dấu ngay.
+  Không có bằng chứng thì phiên gõ không nhận gì mới: ô web thường của Helium đi đúng đường ô web như 1.15.4.
+
+  Đo trên IME Lab bằng Helium 0.23.1.1 thật (Chromium 159 — đúng bản người dùng báo lỗi):
+  - chính trang fx.sh: 10 / 11 bài đúng ở cả hai chế độ đếm phím (đối chứng 1.15.4: 1 / 11) — `chào`, câu dài, gõ nhanh
+    30 ms mỗi phím, Telex, ⌫ rồi gõ lại; tiếng Anh không dấu không phím nào đi đường terminal;
+  - trang thử chép lớp nhận chữ của fx.sh: 12 / 13 (đối chứng 1 / 12), gồm hai bài có ⏎;
+  - bài trượt ở cả hai nơi là giới hạn ghi dưới đây;
+  - trang thường của Helium (ô nhập, ô soạn kiểu contenteditable / EditContext / Slate, thanh địa chỉ, trang chậm): 264 /
+    264 hàng chấm điểm đỗ qua ba lượt có phần mới (ba lượt đối chứng tắt phần mới: 263 / 264), không phím nào đi đường
+    terminal.
+
+  Giới hạn:
+  - từ ĐẦU TIÊN gõ ngay sau khi click vào terminal mà lần sửa đầu rơi vào hai phím đầu (`d9…`, `a1`) chưa có bằng chứng: từ
+    đó ra nguyên văn, từ kế tiếp trở đi đúng (`cha2o`, `to6i` — lần sửa đầu ở phím thứ ba trở đi — thì đúng ngay);
+  - chỉ Helium. Chrome và trình duyệt Chromium khác chạy được cùng cách (đã thử trên lab) nhưng chưa bật; Firefox / Zen
+    (Gecko) không trả lời được câu hỏi đồng bộ nào nên chưa có cách chắc chắn để phân biệt ô nuốt phím với trang chưa kịp
+    báo — ở đó vẫn như cũ;
+  - nếu trong tab đó Chromium đang chèn chữ đoán ở đúng chỗ con trỏ (sau một lần soạn có gạch chân bị huỷ), bộ đệm trông như
+    ô giữ chữ và GTV không nhận ra — gõ như 1.15.4.
+
+### Thay đổi
+- IME Lab: Helium thật (`helium…`, cask `helium-browser`); bài trên chính trang fx.sh (`heliumfx`: đọc dòng đang gõ của
+  ứng dụng qua Chrome DevTools Protocol, không bao giờ bấm ⏎ nên không gửi gì cho mô hình của trang); công tắc `SWALLOW`
+  (`all`: bật cho mọi ô web Chromium, `off`: lượt đối chứng).
+- README: bỏ lời khuyên bật *Soạn từng từ* cho terminal trong trang web.
+
 ## 1.15.4 — 2026-12-09
 
 ### Sửa lỗi
