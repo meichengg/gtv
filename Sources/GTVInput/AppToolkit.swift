@@ -72,6 +72,12 @@ enum AppToolkit {
     /// dụng đã đo: egui bản mới (Serein, 0.37) tính chữ có dấu là chữ, ⌥⌫ ở đó đúng sẵn.
     static let asciiWordApps: Set<String> = ["dev.RustCord.RustCord"]
 
+    /// Trình duyệt Chromium mà ô web được theo dõi xem có NUỐT phím không (terminal vẽ trong trang — fx.sh; xem
+    /// `SwallowedKeysWatch`): ô nào có bằng chứng thì gõ kiểu terminal, mọi ô khác đi đúng đường ô web như cũ. Chỉ trình duyệt
+    /// người dùng báo và đã chạy trên IME Lab bằng chính bản đó (Helium 0.23, Chromium 159). Gecko (Zen, Firefox) không có ở
+    /// đây: nó không trả lời được câu hỏi đồng bộ nào, nên không có cách phân biệt ô nuốt phím với trang chưa kịp báo.
+    static let swallowTerminalBrowsers: Set<String> = ["net.imput.helium"]
+
     /// Hồ sơ của ứng dụng; lần đầu thì bắt đầu kiểm tra ở luồng nền và tạm coi như ứng dụng thường.
     static func profile(_ bundleID: String) -> Profile {
         if let known = cache[bundleID] { return known }
