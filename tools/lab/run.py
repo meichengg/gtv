@@ -209,6 +209,21 @@ SLATE_TESTS = [
     ("slate-bs-all-retype", "vni", "d9a{BS}{BS}{BS}{WAIT300}d9a38ng ", "đẳng ", 120),
     ("slate-one-letter", "vni", "a1 o6ng ", "á ông ", 150),
 ]
+# Terminal trong trang web kiểu wterm (fx.sh — người dùng báo 2026-12-11 ở Zen và Helium: gõ chat với chatbot ra "cha2o",
+# "cha2ào", "chaàào nha"). Lớp nhận chữ của trang (đọc từ mã của fx.sh): một textarea ẩn 1×1 không bao giờ giữ chữ — phím
+# thường bị chặn ở keydown (pha capture) và gửi thẳng cho ứng dụng trong terminal; chữ bộ gõ chèn (keydown mã 229 rồi sự
+# kiện input) được lấy ra khỏi textarea, gửi cho ứng dụng, rồi textarea bị xoá trắng; soạn từ (compositionstart … end) thì
+# chữ đã chốt được gửi một lần. Ứng dụng trong terminal xử lý DEL như phím xoá. Trang thử ghi lại dòng lệnh ứng dụng nhận.
+WTERM_TESTS = [
+    ("wterm-user", "vni", "cha2o", "chào", 120),
+    ("wterm-user-words", "vni", "xin cha2o nha ", "xin chào nha ", 100),
+    ("wterm-dang", "vni", "d9a38ng ca61p ", "đẳng cấp ", 100),
+    ("wterm-fast", "vni", "d9a38ng ca61p tuye65t d9o61i ", "đẳng cấp tuyệt đối ", 30),
+    ("wterm-telex", "telex", "ddawngr caaps ", "đẳng cấp ", 100),
+    ("wterm-first-tone", "vni", "a1 o6ng ", "á ông ", 150),
+    ("wterm-backspace", "vni", "tie61ng{BS}{BS}{BS}e65t ", "tiệt ", 100),
+    ("wterm-plain", "vni", "xin chao the gioi ", "xin chao the gioi ", 60),
+]
 # Ô chat kiểu Telegram (field --chat): ứng dụng tự xử lý ⏎ trước bộ gõ rồi xoá trắng ô — bộ gõ còn giữ từ cuối của tin vừa gửi
 # mà con trỏ đã về 0. Nhật ký máy người dùng 2026-11-26: từ đầu của tin kế tiếp đi nguyên văn ("d9a38ng"), rồi xoá gõ lại ở đầu ô
 # thì bị soạn có gạch chân. Kết quả: các tin đã gửi cách nhau bằng "⏎", rồi chữ còn trong ô.
@@ -275,7 +290,9 @@ BROWSERS = {
     "safari": ("/Applications/Safari.app", "com.apple.Safari"),
 }
 # "slate": ô soạn thảo Slate thật (thư viện của ô soạn tin Discord — Dorion, Serein web…), nạp từ unpkg.
-PAGE_KINDS = {"": "", "slow": "?slow=100", "ec": "?ec=1", "ce": "?ce=1", "ac": "?ac=1", "slate": "?slate=1"}
+# "wterm": terminal trong trang kiểu wterm (trang fx.sh), xem `WTERM_TESTS`.
+PAGE_KINDS = {"": "", "slow": "?slow=100", "ec": "?ec=1", "ce": "?ce=1", "ac": "?ac=1", "slate": "?slate=1",
+              "wterm": "?wterm=1"}
 FIREFOX_PREFS = {
     "browser.shell.checkDefaultBrowser": False, "browser.aboutwelcome.enabled": False,
     "browser.startup.homepage_override.mstone": "ignore", "startup.homepage_welcome_url": "",
@@ -380,7 +397,8 @@ def configure(method, style, delay=None):
     d = "com.gtv.inputmethod.GTV"
     sh(["defaults", "write", d, "method", "-int", "1" if method == "vni" else "0"])
     sh(["defaults", "write", d, "terminalStyle", "-string", style])
-    sh(["defaults", "write", d, "markedApps", "-array", *TERMINAL_IDS])
+    # MARKED_APPS: mã các ứng dụng bật thêm "Soạn từng từ" (cách người dùng tự bật trong menu bộ gõ) cho lượt này.
+    sh(["defaults", "write", d, "markedApps", "-array", *TERMINAL_IDS, *os.environ.get("MARKED_APPS", "").split()])
     if delay is None:
         sh(["defaults", "delete", d, "deferDelayMs"])
     else:
@@ -1290,6 +1308,82 @@ if (q.get('ec')) {
     ReactDOM.createRoot(host).render(app);
     setTimeout(() => { focus(); fetch('/ready', {method: 'POST', body: '1'}); }, 600);
   })().catch(err => { document.title = 'slate: ' + err; });
+} else if (q.get('wterm')) {
+  // ?wterm=1: terminal trong trang kiểu wterm (fx.sh). Lớp nhận chữ chép theo mã của trang đó:
+  // - textarea ẩn 1×1 đặt ở chỗ con trỏ của terminal, không bao giờ giữ chữ;
+  // - keydown ở pha capture trên khung terminal: phím thường (không phải phím đang qua bộ gõ — mã 229) được mã hoá, gửi
+  //   thẳng cho ứng dụng trong terminal, sự kiện bị chặn (preventDefault): textarea không nhận gì;
+  // - sự kiện input (chữ bộ gõ chèn): lấy chữ trong textarea gửi cho ứng dụng, xoá trắng textarea;
+  // - soạn từ: lúc compositionend gửi chữ đã chốt một lần, bỏ sự kiện input trùng ngay sau đó.
+  // "Ứng dụng trong terminal" ở đây là một dòng lệnh: DEL / BS xoá một ký tự, ⏎ ghi "⏎".
+  const host = document.createElement('div');
+  host.style = box + ';position:relative';
+  const view = document.createElement('div');
+  host.appendChild(view);
+  t.replaceWith(host);
+  const ta = document.createElement('textarea');
+  for (const a of ['autocapitalize', 'autocomplete', 'autocorrect']) ta.setAttribute(a, 'off');
+  ta.setAttribute('spellcheck', 'false');
+  ta.wrap = 'off';
+  const st = ta.style;
+  const hide = () => {
+    st.opacity = '0'; st.width = '1px'; st.height = '1px'; st.color = 'transparent'; st.background = 'transparent';
+    st.caretColor = 'transparent';
+  };
+  st.position = 'absolute'; st.left = '8px'; st.top = '4px'; st.boxSizing = 'border-box'; st.font = 'inherit';
+  st.whiteSpace = 'pre'; st.zIndex = '2'; st.overflow = 'hidden'; st.border = '0'; st.padding = '0'; st.margin = '0';
+  st.outline = 'none'; st.resize = 'none'; st.pointerEvents = 'none';
+  hide();
+  host.appendChild(ta);
+  let line = '', composing = false, recent = null;
+  const onData = d => {
+    if (d.charCodeAt(0) === 0x1b) return;                    // chuỗi ESC (mũi tên…): dòng lệnh thử không dùng
+    for (const ch of Array.from(d)) {
+      const c = ch.codePointAt(0);
+      if (c === 0x7f || c === 0x08) line = Array.from(line).slice(0, -1).join('');
+      else if (c === 0x15) line = '';
+      else if (c === 0x0d) line += '\\u23ce';
+      else if (c >= 0x20) line += ch;
+    }
+    view.textContent = line;
+    send();
+  };
+  const encode = e => {
+    if (e.metaKey) return e.key === 'Backspace' ? '\\x15' : null;
+    if (e.key === 'Backspace') return '\\x7f';
+    if (e.key === 'Enter') return '\\r';
+    if (e.key === 'Tab') return '\\t';
+    if (e.key === 'Escape') return '\\x1b';
+    if (e.key.startsWith('Arrow')) return '\\x1b[' + {ArrowUp: 'A', ArrowDown: 'B', ArrowRight: 'C', ArrowLeft: 'D'}[e.key];
+    if (e.ctrlKey || e.altKey) return null;
+    return Array.from(e.key).length === 1 ? e.key : null;
+  };
+  host.addEventListener('keydown', e => {
+    if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+    const d = encode(e);
+    if (d !== null) { e.preventDefault(); e.stopImmediatePropagation(); onData(d); }
+  }, {capture: true});
+  ta.addEventListener('compositionstart', () => {
+    composing = true; recent = null;
+    st.opacity = '1'; st.width = '160px'; st.height = '22px'; st.color = '#000'; st.background = '#fff'; st.caretColor = '#000';
+  });
+  ta.addEventListener('compositionend', e => {
+    composing = false; hide(); ta.value = '';
+    if (e.data) { recent = {text: e.data, at: performance.now()}; onData(e.data); }
+  });
+  ta.addEventListener('input', () => {
+    if (composing) return;
+    const v = ta.value;
+    ta.value = '';
+    const r = recent;
+    recent = null;
+    if (!v || (r && v === r.text && performance.now() - r.at < 250)) return;
+    onData(v);
+  });
+  ta.addEventListener('blur', () => { composing = false; recent = null; hide(); ta.value = ''; });
+  value = () => line;
+  clear = () => { line = ''; ta.value = ''; view.textContent = ''; };
+  focus = () => ta.focus({preventScroll: true});
 } else if (q.get('ce')) {
   // ?ce=1: ô contenteditable như ô chat của Zalo / Claude / Slack.
   const e = document.createElement('div');
@@ -1403,7 +1497,7 @@ def run_app_suite(app, only=None, tag=None):
                 return [{"terminal": app, "test": "-", "error": f"chưa cài {name}"}]
             web = _Web(out_file, ready)
             tests = {"": CHROME_TESTS, "slow": CHROME_SLOW_TESTS, "ac": WEB_AC_TESTS,
-                     "slate": SLATE_TESTS + WEB_EDIT_TESTS}.get(kind, WEB_EDIT_TESTS)
+                     "slate": SLATE_TESTS + WEB_EDIT_TESTS, "wterm": WTERM_TESTS}.get(kind, WEB_EDIT_TESTS)
             open_browser(name, f"http://127.0.0.1:{web.port}/{PAGE_KINDS[kind]}")
             bid, pid = BROWSERS[name][1], None
         else:
@@ -1461,7 +1555,7 @@ def run_app_suite(app, only=None, tag=None):
                     raise RuntimeError(f"ô {app} không ở phía trước (front={front()}, pid={front_pid()})")
                 configure(method, "auto")
                 ensure_mode(bid, "vi")
-                if browser and browser[1] == "slate":
+                if browser and browser[1] in ("slate", "wterm"):
                     # Bài trước có thể kết thúc giữa một từ (không có dấu cách): một phím mũi tên cho bộ gõ biết từ đó đã hết —
                     # như ⏎ gửi tin hay ⌘⌫ ở ứng dụng thật — trước khi trang tự xoá ô. Không thì bài sau bắt đầu bằng "bộ gõ
                     # còn nhớ một từ mà ô đã trống", không phải kịch bản đang thử.
