@@ -217,13 +217,22 @@ SLATE_TESTS = [
 WTERM_TESTS = [
     ("wterm-user", "vni", "cha2o", "chào", 120),
     ("wterm-user-words", "vni", "xin cha2o nha ", "xin chào nha ", 100),
-    ("wterm-dang", "vni", "d9a38ng ca61p ", "đẳng cấp ", 100),
-    ("wterm-fast", "vni", "d9a38ng ca61p tuye65t d9o61i ", "đẳng cấp tuyệt đối ", 30),
-    ("wterm-telex", "telex", "ddawngr caaps ", "đẳng cấp ", 100),
-    ("wterm-first-tone", "vni", "a1 o6ng ", "á ông ", 150),
+    ("wterm-dang", "vni", "xin d9a38ng ca61p ", "xin đẳng cấp ", 100),
+    ("wterm-fast", "vni", "xin d9a38ng ca61p tuye65t d9o61i ", "xin đẳng cấp tuyệt đối ", 30),
+    ("wterm-telex", "telex", "xin ddawngr caaps ", "xin đẳng cấp ", 100),
+    ("wterm-first-tone", "vni", "xin a1 o6ng u7 ", "xin á ông ư ", 150),
     ("wterm-backspace", "vni", "tie61ng{BS}{BS}{BS}e65t ", "tiệt ", 100),
     ("wterm-plain", "vni", "xin chao the gioi ", "xin chao the gioi ", 60),
+    # Dòng lệnh thứ hai trở đi (⏎ gửi tin cho chatbot): từ đầu dòng mà phím thứ hai đã là phím dấu.
+    ("wterm-enter", "vni", "xin cha2o{RET}d9a38ng ca61p{RET}a1 ", "xin chào⏎đẳng cấp⏎á ", 100),
+    ("wterm-sentence", "vni", "to6i d9ang go4 tie61ng Vie65t o73 d9a6y, ra61t muo71t ", "tôi đang gõ tiếng Việt ở đây, rất mướt ", 70),
+    ("wterm-retype", "vni", "xin chao{BS}{BS}a2o ba5n ", "xin chào bạn ", 90),
+    # Giới hạn đã biết (ghi lại, chưa sửa): từ ĐẦU TIÊN gõ vào ô ngay sau khi focus mà phím thứ hai đã là phím dấu — chưa đủ
+    # hai lần chèn để có bằng chứng ô nuốt phím, từ đó đi đường ô web như trước.
+    ("wterm-limit-first-word", "vni", "d9a38ng ca61p ", "đẳng cấp ", 100),
 ]
+# Trang fx.sh thật (`_FxSite`): cùng các bài của trang kiểu wterm, không bài nào có ⏎ (không gửi gì cho mô hình của trang).
+FX_TESTS = [t for t in WTERM_TESTS if "{RET}" not in t[2]]
 # Ô chat kiểu Telegram (field --chat): ứng dụng tự xử lý ⏎ trước bộ gõ rồi xoá trắng ô — bộ gõ còn giữ từ cuối của tin vừa gửi
 # mà con trỏ đã về 0. Nhật ký máy người dùng 2026-11-26: từ đầu của tin kế tiếp đi nguyên văn ("d9a38ng"), rồi xoá gõ lại ở đầu ô
 # thì bị soạn có gạch chân. Kết quả: các tin đã gửi cách nhau bằng "⏎", rồi chữ còn trong ô.
@@ -283,16 +292,20 @@ CHROME_ID = "com.google.Chrome"
 # Trình duyệt cho các bài ô web: <trình duyệt><kiểu trang> — "chrome", "chromeslow", "firefoxce"…
 BROWSERS = {
     "chrome": (CHROME, CHROME_ID),
+    # Helium (Chromium; trình duyệt người dùng gõ ở fx.sh — đúng bản họ dùng, cài bằng cask helium-browser).
+    "helium": ("/Applications/Helium.app", "net.imput.helium"),
     # Gecko (Firefox, Zen): trả lời bộ gõ từ một bộ đệm chỉ cập nhật khi trang báo về, không hỏi đồng bộ sang trang được.
     "firefox": ("/Applications/Firefox.app", "org.mozilla.firefox"),
     "zen": ("/Applications/Zen.app", "app.zen-browser.zen"),
     # WebKit (Safari; cùng lõi với WKWebView của các ứng dụng Tauri như Dorion).
     "safari": ("/Applications/Safari.app", "com.apple.Safari"),
 }
+CHROMIUMS = ("chrome", "helium")
 # "slate": ô soạn thảo Slate thật (thư viện của ô soạn tin Discord — Dorion, Serein web…), nạp từ unpkg.
 # "wterm": terminal trong trang kiểu wterm (trang fx.sh), xem `WTERM_TESTS`.
+# "fx": trang fx.sh thật (chỉ trình duyệt Chromium — đọc kết quả qua Chrome DevTools Protocol), xem `_FxSite`.
 PAGE_KINDS = {"": "", "slow": "?slow=100", "ec": "?ec=1", "ce": "?ce=1", "ac": "?ac=1", "slate": "?slate=1",
-              "wterm": "?wterm=1"}
+              "wterm": "?wterm=1", "fx": None}
 FIREFOX_PREFS = {
     "browser.shell.checkDefaultBrowser": False, "browser.aboutwelcome.enabled": False,
     "browser.startup.homepage_override.mstone": "ignore", "startup.homepage_welcome_url": "",
@@ -328,9 +341,12 @@ def open_browser(name, url):
     # Cài bằng Homebrew cask có cờ quarantine: hộp thoại Gatekeeper "downloaded from the Internet" chặn lab.
     if sh(["xattr", "-dr", "com.apple.quarantine", path]).returncode:
         sh(["sudo", "-n", "xattr", "-dr", "com.apple.quarantine", path])
-    if name == "chrome":
-        sh(["open", "-na", path, "--args", "--user-data-dir=/tmp/l/chrome-profile", "--no-first-run",
-            "--no-default-browser-check", "--disable-features=Translate", "--new-window", url])
+    if name in CHROMIUMS:
+        args = [f"--user-data-dir=/tmp/l/{name}-profile", "--no-first-run", "--no-default-browser-check",
+                "--disable-features=Translate"]
+        if url == _FxSite.URL:
+            args += [f"--remote-debugging-port={_FxSite.PORT}", "--remote-allow-origins=*"]
+        sh(["open", "-na", path, "--args", *args, "--new-window", url])
         return
     profile = L / f"{name}-profile"
     profile.mkdir(parents=True, exist_ok=True)
@@ -1465,6 +1481,198 @@ if (!deferReady) fetch('/ready', {method: 'POST', body: '1'});
         self.server.shutdown()
 
 
+
+class _CDP:
+    """Một kết nối Chrome DevTools Protocol tới một tab (WebSocket tối thiểu, đủ cho gọi-và-chờ-trả-lời)."""
+
+    def __init__(self, ws_url):
+        import base64, socket, urllib.parse
+        u = urllib.parse.urlparse(ws_url)
+        self.s = socket.create_connection((u.hostname, u.port), timeout=15)
+        key = base64.b64encode(os.urandom(16)).decode()
+        self.s.sendall((f"GET {u.path} HTTP/1.1\r\nHost: {u.hostname}:{u.port}\r\nUpgrade: websocket\r\n"
+                        f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+        self.buf = b""
+        while b"\r\n\r\n" not in self.buf:
+            chunk = self.s.recv(4096)
+            if not chunk:
+                raise RuntimeError("CDP: máy chủ đóng kết nối lúc bắt tay")
+            self.buf += chunk
+        head, self.buf = self.buf.split(b"\r\n\r\n", 1)
+        if b" 101 " not in head.split(b"\r\n", 1)[0]:
+            raise RuntimeError(f"CDP: không nâng cấp được WebSocket: {head[:80]!r}")
+        self.n = 0
+
+    def _take(self, n):
+        while len(self.buf) < n:
+            chunk = self.s.recv(65536)
+            if not chunk:
+                raise RuntimeError("CDP: mất kết nối")
+            self.buf += chunk
+        out, self.buf = self.buf[:n], self.buf[n:]
+        return out
+
+    def _send(self, payload):
+        mask, n = os.urandom(4), len(payload)
+        size = bytes([0x80 | n]) if n < 126 else bytes([0x80 | 126]) + n.to_bytes(2, "big") if n < 65536 \
+            else bytes([0x80 | 127]) + n.to_bytes(8, "big")
+        self.s.sendall(b"\x81" + size + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload)))
+
+    def _message(self):
+        data = b""
+        while True:
+            h = self._take(2)
+            n = h[1] & 0x7f
+            if n == 126:
+                n = int.from_bytes(self._take(2), "big")
+            elif n == 127:
+                n = int.from_bytes(self._take(8), "big")
+            body = self._take(n)
+            op = h[0] & 0x0f
+            if op == 8:
+                raise RuntimeError("CDP: tab đã đóng kết nối")
+            if op in (9, 10):
+                continue
+            data += body
+            if h[0] & 0x80:
+                return data
+
+    def call(self, method, **params):
+        self.n += 1
+        self._send(json.dumps({"id": self.n, "method": method, "params": params}).encode())
+        while True:
+            m = json.loads(self._message())
+            if m.get("id") == self.n:
+                if "error" in m:
+                    raise RuntimeError(f"CDP {method}: {m['error']}")
+                return m.get("result", {})
+
+    def evaluate(self, expression):
+        r = self.call("Runtime.evaluate", expression=expression, returnByValue=True)
+        return r.get("result", {}).get("value")
+
+    def close(self):
+        try:
+            self.s.close()
+        except OSError:
+            pass
+
+
+class _FxSite:
+    """Trang fx.sh THẬT (terminal wterm chạy ứng dụng fx bằng WebAssembly) mở trong một trình duyệt Chromium: đọc dòng đang gõ
+    của ứng dụng qua Chrome DevTools Protocol — chữ trên hàng có con trỏ của terminal, tính tới con trỏ, bỏ phần dấu nhắc —
+    và ghi vào file kết quả như trang thử vẫn làm. Lệnh "clear": gửi ⌫ thẳng cho trang (không qua bộ gõ) tới khi dòng trống.
+    Không bao giờ bấm ⏎: không có gì được gửi cho mô hình của trang."""
+    PORT = 9333
+    URL = "https://fx.sh/"
+    PROMPT = "\u2503"
+    READ = """(() => {
+  const host = document.querySelector('.fx-wasm-host');
+  const status = (document.querySelector('.fx-terminal-status') || {}).innerText || '';
+  if (!host) return JSON.stringify({live: false, status});
+  const ta = host.querySelector('textarea');
+  const cur = host.querySelector('.term-row .term-cursor');
+  if (!ta || !cur) return JSON.stringify({live: false, status, ta: !!ta, cursor: !!cur});
+  const row = cur.closest('.term-row');
+  let before = '';
+  const walk = n => {
+    for (const c of n.childNodes) {
+      if (c === cur) return true;
+      if (c.nodeType === 3) before += c.data;
+      else if (c.contains(cur)) { if (walk(c)) return true; }
+      else before += c.textContent;
+    }
+    return false;
+  };
+  walk(row);
+  const r = ta.getBoundingClientRect();
+  return JSON.stringify({live: true, focused: document.activeElement === ta, before, row: row.textContent,
+                         ta: [Math.round(r.x), Math.round(r.y), ta.style.pointerEvents]});
+})()"""
+
+    def __init__(self, out_file, ready):
+        self.cmd = ""
+        self.port = self.PORT
+        self.prefix = None
+        self.note = "chưa nối được tới tab fx.sh"
+        self.stop = False
+        self.out_file, self.ready = out_file, ready
+        import threading
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _tab(self):
+        import urllib.request
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.PORT}/json", timeout=3) as r:
+            for t in json.loads(r.read()):
+                if t.get("type") == "page" and t.get("url", "").startswith(self.URL):
+                    return _CDP(t["webSocketDebuggerUrl"])
+        return None
+
+    def _key(self, cdp, key, code, vk):
+        for kind in ("keyDown", "keyUp"):
+            cdp.call("Input.dispatchKeyEvent", type=kind, key=key, code=code, windowsVirtualKeyCode=vk)
+
+    def _run(self):
+        cdp, reloads, started = None, 0, time.time()
+        while not self.stop:
+            try:
+                if cdp is None:
+                    cdp = self._tab()
+                    if cdp is None:
+                        time.sleep(0.5)
+                        continue
+                    cdp.call("Page.bringToFront")
+                st = json.loads(cdp.evaluate(self.READ) or "{}")
+                if not st.get("live"):
+                    self.note = f"terminal của fx.sh chưa chạy: {st}"
+                    # Bản thử WebAssembly báo "could not start" (không vẽ kịp lúc cửa sổ chưa ra trước): nạp lại trang.
+                    if "could not start" in st.get("status", "") and reloads < 4:
+                        reloads += 1
+                        cdp.call("Page.reload")
+                        time.sleep(4)
+                    time.sleep(0.3)
+                    continue
+                if not st.get("focused"):
+                    cdp.evaluate("document.querySelector('.fx-wasm-host textarea').focus({preventScroll: true})")
+                    time.sleep(0.2)
+                    continue
+                before = st.get("before", "")
+                # Dòng đang gõ: chữ trước con trỏ, bỏ dấu nhắc "┃ " của ứng dụng. Chưa thấy dấu nhắc (ứng dụng chưa vẽ xong
+                # khung nhập) thì chưa sẵn sàng.
+                if self.PROMPT not in before:
+                    self.note = f"chưa thấy dấu nhắc trên hàng có con trỏ: {before!r}"
+                    time.sleep(0.2)
+                    continue
+                line = before.split(self.PROMPT, 1)[1]
+                line = line[1:] if line.startswith(" ") else line
+                if self.prefix is None:
+                    self.prefix = before
+                    self.note = f"sẵn sàng sau {time.time() - started:.1f} s; hàng có con trỏ {before!r}; ô nhập {st.get('ta')}"
+                    print("fx.sh:", self.note, flush=True)
+                if self.cmd == "clear":
+                    if line:
+                        for _ in range(len(line) + 2):
+                            self._key(cdp, "Backspace", "Backspace", 8)
+                        time.sleep(0.15)
+                        continue
+                    self.cmd = ""
+                self.out_file.write_text(line, encoding="utf-8")
+                if not self.ready.exists():
+                    self.ready.write_text("ready")
+                time.sleep(0.05)
+            except Exception as e:  # tab nạp lại / trình duyệt chưa mở cổng: nối lại
+                self.note = f"{type(e).__name__}: {e}"
+                if cdp:
+                    cdp.close()
+                cdp = None
+                time.sleep(0.5)
+        if cdp:
+            cdp.close()
+
+    def close(self):
+        self.stop = True
+
+
 def run_app_suite(app, only=None, tag=None):
     """Bài gõ trong ô của ứng dụng thường. `app`: "field" (Cocoa), "blind", "swing" (Java, JDK gốc), "swingjbr" (JetBrains
     Runtime), "swinghelper" (JDK gốc, máy ảo nạp trợ thủ Java của GTV bằng -javaagent), "swingattach" (JDK gốc, không có dòng
@@ -1495,10 +1703,12 @@ def run_app_suite(app, only=None, tag=None):
             name, kind = browser
             if not pathlib.Path(BROWSERS[name][0]).exists():
                 return [{"terminal": app, "test": "-", "error": f"chưa cài {name}"}]
-            web = _Web(out_file, ready)
-            tests = {"": CHROME_TESTS, "slow": CHROME_SLOW_TESTS, "ac": WEB_AC_TESTS,
+            if kind == "fx" and name not in CHROMIUMS:
+                return [{"terminal": app, "test": "-", "error": "trang fx.sh thật chỉ đọc được ở trình duyệt Chromium"}]
+            web = _FxSite(out_file, ready) if kind == "fx" else _Web(out_file, ready)
+            tests = {"": CHROME_TESTS, "slow": CHROME_SLOW_TESTS, "ac": WEB_AC_TESTS, "fx": FX_TESTS,
                      "slate": SLATE_TESTS + WEB_EDIT_TESTS, "wterm": WTERM_TESTS}.get(kind, WEB_EDIT_TESTS)
-            open_browser(name, f"http://127.0.0.1:{web.port}/{PAGE_KINDS[kind]}")
+            open_browser(name, _FxSite.URL if kind == "fx" else f"http://127.0.0.1:{web.port}/{PAGE_KINDS[kind]}")
             bid, pid = BROWSERS[name][1], None
         else:
             java = find_jbr() if app == "swingjbr" else find_java()
@@ -1522,7 +1732,8 @@ def run_app_suite(app, only=None, tag=None):
             bid, pid = "-", proc.pid
         if not wait_file(ready, 60):
             shot(f"{app}-not-ready")
-            return [{"terminal": app, "test": "-", "error": f"ô {app} không sẵn sàng (front={front()}, pid={front_pid()})"}]
+            return [{"terminal": app, "test": "-", "error": f"ô {app} không sẵn sàng (front={front()}, pid={front_pid()})"
+                     + (f" — {web.note}" if isinstance(web, _FxSite) else "")}]
         time.sleep(1.0)
         if browser:
             # Chrome vừa mở còn ì (phím tới trễ cả giây): gõ nháp rồi xoá trước khi chấm.
@@ -1537,7 +1748,7 @@ def run_app_suite(app, only=None, tag=None):
                     time.sleep(1.5)
             configure("vni", "auto")
             ensure_mode(bid, "vi")
-            if browser[0] != "chrome":
+            if browser[0] not in CHROMIUMS:
                 drv(bid, "{ESC}", 60)           # hộp thoại / bảng thông báo lúc mới mở (nếu có) trả focus cho trang
                 time.sleep(0.5)
             drv(bid, "khoi dong ", 45)
@@ -1555,7 +1766,7 @@ def run_app_suite(app, only=None, tag=None):
                     raise RuntimeError(f"ô {app} không ở phía trước (front={front()}, pid={front_pid()})")
                 configure(method, "auto")
                 ensure_mode(bid, "vi")
-                if browser and browser[1] in ("slate", "wterm"):
+                if browser and browser[1] in ("slate", "wterm", "fx"):
                     # Bài trước có thể kết thúc giữa một từ (không có dấu cách): một phím mũi tên cho bộ gõ biết từ đó đã hết —
                     # như ⏎ gửi tin hay ⌘⌫ ở ứng dụng thật — trước khi trang tự xoá ô. Không thì bài sau bắt đầu bằng "bộ gõ
                     # còn nhớ một từ mà ô đã trống", không phải kịch bản đang thử.
@@ -1580,7 +1791,9 @@ def run_app_suite(app, only=None, tag=None):
                 r.update(ime_seen(mark, None if app.startswith("swing") else bid))
                 if browser:
                     r.update(web_flash(mark))
-                    if browser[0] != "chrome":
+                    # Số phím đi đường "terminal trong ô web": ở trang thường phải là 0.
+                    r["web_terminal_keys"] = sum("[terminal trong ô web" in l for l in log_since(mark).splitlines())
+                    if browser[0] not in CHROMIUMS:
                         # Gecko: ghi lại từng phím (đường gõ, con trỏ ô báo ngay sau phím) — xem bộ đệm của nó chậm thế nào.
                         r["keys"] = [re.sub(r"^\S+ \S+ ", "", l)[:110] for l in log_since(mark).splitlines()
                                      if " phím " in l and " sel=" in l][:70]
@@ -1897,6 +2110,13 @@ def main():
     # XTERM_FORWARDS=1: coi mọi ô web như ô của Orca (ứng dụng duy nhất còn được gõ kiểu terminal trong ô web) — ô thường
     # không được nhận ký tự xoá. (Từ 1.14.4 terminal xterm.js nguyên bản — `vscodeterm` — không còn được nhận ra: dấu hiệu
     # "ô không có con trỏ trên màn hình" cũng có ở ô chat thường của ZCode.)
+    # SWALLOW=all: theo dõi ô nuốt phím (terminal vẽ trong trang, `SwallowedKeysWatch`) ở mọi ô web Chromium — Chrome thay
+    # cho trình duyệt thật; SWALLOW=off: lượt đối chứng, không theo dõi ở đâu cả (đường ô web như 1.15.4). Không đặt: như
+    # bản phát hành (chỉ Helium).
+    if os.environ.get("SWALLOW") in ("all", "off"):
+        sh(["defaults", "write", "com.gtv.inputmethod.GTV", "labSwallow", "-string", os.environ["SWALLOW"]])
+    else:
+        sh(["defaults", "delete", "com.gtv.inputmethod.GTV", "labSwallow"])
     for flag, on in (("labNoXterm", os.environ.get("XTERM") == "off"),
                      ("labXtermForwards", os.environ.get("XTERM_FORWARDS") == "1"),
                      # XTERM_KEEP_PROOF=1: phím tắt ⌘ / click không bỏ bằng chứng "ô không giữ chữ" — đo riêng lớp "hỏi trang
