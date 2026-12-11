@@ -16,6 +16,7 @@
 		41FF32F32315E6D736E05D8D /* libVietEngine.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 3EDC763A5B1168D26B5D63A5 /* libVietEngine.a */; };
 		46CF5AD1760FEA6FCA3A9288 /* Updater.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52FF0AC8F47708857274EAA6 /* Updater.swift */; };
 		4B50A1F27D84C95639A8055C /* icon-vi.tiff in Resources */ = {isa = PBXBuildFile; fileRef = B2D83E35B63F7EE1F11CC695 /* icon-vi.tiff */; };
+		4C7C0A50D7D156A240A0C8C5 /* SwallowedKeysWatchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 943682334F86E9E4A09B12D0 /* SwallowedKeysWatchTests.swift */; };
 		5310F1969D3E40E701E7A2AC /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 651D73CBF80DB9EFE28F6BF4 /* main.swift */; };
 		53227346BE7555757824037E /* Hotkey.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42EBC293736E90A638F492AF /* Hotkey.swift */; };
 		53231721D75349BD346B3B45 /* JavaHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5FA6E566D772D44163306F7 /* JavaHelper.swift */; };
@@ -34,6 +35,7 @@
 		85FD4EC9B339DDF645008C36 /* TerminalScreenTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBD9DE142A7C26D8E0595822 /* TerminalScreenTests.swift */; };
 		895FE5A06609E7222E5D90E1 /* InputMethodKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D20BB3D8C69F6C5A30753353 /* InputMethodKit.framework */; };
 		8AC9242AC6506D3D3D52F561 /* Engine.swift in Sources */ = {isa = PBXBuildFile; fileRef = C942C41A08257D1C27DEDCBF /* Engine.swift */; };
+		8E3536F5B3FD720752B0FDF1 /* SwallowedKeysWatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BE1D8BC12918D234B906884 /* SwallowedKeysWatch.swift */; };
 		93B5D61AC29F549165047D87 /* KeyField.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6289F979242AC25DFA564897 /* KeyField.swift */; };
 		97E905D9A7D26EF5D3A50FFA /* AppMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7BE67B802A8FA7F5580AC3A7 /* AppMenu.swift */; };
 		98BD6F049A72532A01E2D9D8 /* GTVInput.app in Embed Dependencies */ = {isa = PBXBuildFile; fileRef = 5113B87895D95941D7323D26 /* GTVInput.app */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
@@ -109,6 +111,7 @@
 		42EBC293736E90A638F492AF /* Hotkey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Hotkey.swift; sourceTree = "<group>"; };
 		5113B87895D95941D7323D26 /* GTVInput.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = GTVInput.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		52FF0AC8F47708857274EAA6 /* Updater.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Updater.swift; sourceTree = "<group>"; };
+		5BE1D8BC12918D234B906884 /* SwallowedKeysWatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwallowedKeysWatch.swift; sourceTree = "<group>"; };
 		5E3C504A1435BA73CE275369 /* Settings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Settings.swift; sourceTree = "<group>"; };
 		61AA7C5CC11AC3862C10B7D5 /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = AppIcon.icns; sourceTree = "<group>"; };
 		6289F979242AC25DFA564897 /* KeyField.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyField.swift; sourceTree = "<group>"; };
@@ -126,6 +129,7 @@
 		8DCC5FFA32B815F886682598 /* GTV.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = GTV.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		8ED3D05233FB80EEEE39A101 /* KeyPoster.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyPoster.swift; sourceTree = "<group>"; };
 		92A46C139EFA1902702308B9 /* SessionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionTests.swift; sourceTree = "<group>"; };
+		943682334F86E9E4A09B12D0 /* SwallowedKeysWatchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwallowedKeysWatchTests.swift; sourceTree = "<group>"; };
 		9E0AD2333CEFBE4AC1B693A6 /* EngineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EngineTests.swift; sourceTree = "<group>"; };
 		A7201BBDBA5BB66CE17F0318 /* JavaDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JavaDetector.swift; sourceTree = "<group>"; };
 		AEAABA945E74ABAD204362F1 /* vi */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = vi; path = vi.lproj/InfoPlist.strings; sourceTree = "<group>"; };
@@ -185,6 +189,7 @@
 				6289F979242AC25DFA564897 /* KeyField.swift */,
 				36ECC934EBB2131DFC903D8E /* Session.swift */,
 				6E550A019747430540301D38 /* Signals.swift */,
+				5BE1D8BC12918D234B906884 /* SwallowedKeysWatch.swift */,
 				BAD40F1C897E90A79DF03B71 /* Tables.swift */,
 				01DEFB062B38C344BBD0BB2A /* Types.swift */,
 			);
@@ -264,6 +269,7 @@
 				C7CA0FFA9E8477A5F9682457 /* KeyFieldTests.swift */,
 				92A46C139EFA1902702308B9 /* SessionTests.swift */,
 				B6E79A11DD17464ADC8C7062 /* SignalsTests.swift */,
+				943682334F86E9E4A09B12D0 /* SwallowedKeysWatchTests.swift */,
 				EBD9DE142A7C26D8E0595822 /* TerminalScreenTests.swift */,
 			);
 			path = VietEngineTests;
@@ -514,6 +520,7 @@
 				D4462FEAC83962A9E80F02E2 /* KeyFieldTests.swift in Sources */,
 				75A385E61452BF063D50685B /* SessionTests.swift in Sources */,
 				AB3EED20EBB4462FEECDEE1D /* SignalsTests.swift in Sources */,
+				4C7C0A50D7D156A240A0C8C5 /* SwallowedKeysWatchTests.swift in Sources */,
 				85FD4EC9B339DDF645008C36 /* TerminalScreenTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -560,6 +567,7 @@
 				93B5D61AC29F549165047D87 /* KeyField.swift in Sources */,
 				D75477C469A22CF7F93067FB /* Session.swift in Sources */,
 				635A30639264B1338906C7F6 /* Signals.swift in Sources */,
+				8E3536F5B3FD720752B0FDF1 /* SwallowedKeysWatch.swift in Sources */,
 				79C7FA9AAB3F6EEB7F81CEE2 /* Tables.swift in Sources */,
 				6D41862278EEF1AC81C65E0E /* Types.swift in Sources */,
 			);
