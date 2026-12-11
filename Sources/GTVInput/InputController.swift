@@ -26,6 +26,12 @@ private final class ClientAdapter: TextClient {
     /// chứng nào kiểu của Orca để thay cho dấu hiệu đó.
     var xtermForwards = false
     var forwarding = ForwardingTerminalWatch()
+    /// Ô web của trình duyệt mà người dùng gõ ở terminal vẽ trong trang (fx.sh): theo dõi bộ đệm xem ô có NUỐT phím không
+    /// (`SwallowedKeysWatch`). Chỉ có bằng chứng thì ô mới được gõ kiểu terminal; không thì mọi thứ y như không theo dõi.
+    var swallowWatching = false
+    var swallow = SwallowedKeysWatch()
+    /// Trong phím đang xử lý bộ gõ đã thay chữ CÓ vùng thay: Chromium gửi thẳng cho trang, không chèn chữ đoán vào bộ đệm.
+    var replacedInKey = false
     /// Chỗ con trỏ chuột lúc phím trước (toạ độ màn hình): chuột đã dời thì có thể vừa có click sang ô khác.
     var pointerAtLastKey: NSPoint?
     /// Chuỗi bộ gõ đưa cho ô trong phím đang xử lý.
@@ -42,6 +48,7 @@ private final class ClientAdapter: TextClient {
     }
 
     func webTerminal(typedBefore: Bool, atWordStart: Bool) -> Bool? {
+        if swallowWatching { return swallowAnswer(atWordStart: atWordStart) }
         guard client != nil, xtermForwards else { return false }
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "labNoXterm") { return false }       // lượt đối chứng của IME Lab
@@ -57,6 +64,15 @@ private final class ClientAdapter: TextClient {
         }
         DebugLog.write("ô web (lớp nhận chữ riêng): bộ đệm \(head.caret) \((head.text ?? "…").debugDescription), đã gõ trước: \(typedBefore), đầu từ: \(atWordStart), giữ chữ: \(forwarding.plainSeen), không giữ: \(forwarding.terminalSeen)\(asked) → \(answer.map { $0 ? "terminal" : "ô thường" } ?? "chưa nói được")")
         return answer
+    }
+
+    /// Ô web của trình duyệt (`swallowWatching`). Đầu từ: chưa ký tự nào của từ vào ô — "chưa nói được" nếu bộ đệm đang trông
+    /// như ô nuốt phím (lần sửa đầu của từ hỏi lại), không thì "ô thường". Lần sửa đầu của từ: "terminal" chỉ khi có bằng
+    /// chứng ngay ở phím này (`SwallowedKeysWatch.swallowed`), không thì "ô thường" — không bao giờ "chưa nói được".
+    private func swallowAnswer(atWordStart: Bool) -> Bool? {
+        if atWordStart { return swallow.plausible ? nil : false }
+        DebugLog.write("ô web (nuốt phím): lần sửa đầu của từ → \(swallow.swallowed ? "terminal" : "ô thường")")
+        return swallow.swallowed
     }
 
     /// Trang báo có chữ nằm SAU con trỏ: ô đang giữ nội dung — không phải textarea ẩn của terminal (ô đó bị xoá trắng sau
@@ -93,6 +109,7 @@ private final class ClientAdapter: TextClient {
     func replaceText(location: Int, length: Int, with text: String) {
         remembered = nil
         given += text
+        replacedInKey = true
         if javaHelper {
             client?.insertText(JavaWire.encode(location: location, length: length, text: text), replacementRange: notFound)
             return
@@ -144,6 +161,7 @@ private final class ClientAdapter: TextClient {
 
     func replaceViaMarkedText(location: Int, length: Int, with text: String) {
         remembered = nil
+        replacedInKey = true
         client?.setMarkedText(Self.composing(text), selectionRange: NSRange(location: text.utf16.count, length: 0),
                               replacementRange: NSRange(location: location, length: length))
         client?.insertText(text, replacementRange: notFound)
@@ -234,6 +252,7 @@ private final class ClientAdapter: TextClient {
         let ok = usable(line) && index != NSNotFound && took < 1.0
         if ok {
             forwarding.settled(at: clock())
+            swallow.settled(at: clock())
         } else if took < 0.2 {
             forwarding.settleFailed(at: clock())        // trả lời ngay "không hỏi được" — không phải trang treo
         }
@@ -377,6 +396,7 @@ final class GTVInputController: IMKInputController {
         session.reset()
         session.fieldChanged()
         adapter.forwarding.reset()
+        adapter.swallow.reset()
         adapter.pointerAtLastKey = nil
         hotkeyArmedAt = nil
         clientKind = nil
@@ -802,10 +822,35 @@ final class GTVInputController: IMKInputController {
         if web, UserDefaults.standard.bool(forKey: "labXtermForwards") { adapter.xtermForwards = true }
         #endif
         adapter.given = ""
+        adapter.replacedInKey = false
         if adapter.xtermForwards {
             beginForwardingKey(event, unseen: gap == .interrupted || gap == .bypassed)
             // Bộ đệm vừa cho thấy ô không giữ chữ mà phiên gõ đang coi nó là ô thường: hỏi lại ở từ kế tiếp, không đợi.
             if adapter.forwarding.terminalSeen, !session.webTerminal { session.recheckWebTerminal() }
+        }
+        // Trình duyệt người dùng gõ ở terminal vẽ trong trang (fx.sh): ô nào cho thấy nó NUỐT phím thì được hỏi như ô của Orca;
+        // ô nào không thì phiên gõ không nhận `webTerminalStyle` — đúng đường ô web như trước, không một câu hỏi nào thêm.
+        var swallowWatching = web && !adapter.xtermForwards && AppToolkit.swallowTerminalBrowsers.contains(bundleID)
+        #if DEBUG
+        // IME Lab: SWALLOW=all theo dõi mọi ô web Chromium (Chrome thay cho trình duyệt thật); SWALLOW=off là lượt đối chứng.
+        switch UserDefaults.standard.string(forKey: "labSwallow") {
+        case "all": swallowWatching = web && !adapter.xtermForwards && !toolkit.gecko
+        case "off": swallowWatching = false
+        default: break
+        }
+        #endif
+        if adapter.swallowWatching != swallowWatching {
+            adapter.swallowWatching = swallowWatching
+            adapter.swallow.reset()
+        }
+        session.webTerminalStrict = swallowWatching
+        var webTerminalStyle: TerminalStyle? = adapter.xtermForwards ? .inlineKeyed : nil
+        if swallowWatching {
+            beginSwallowKey(event, unseen: gap == .interrupted || gap == .bypassed)
+            if adapter.swallow.plausible, !session.webTerminal { session.recheckWebTerminal() }
+            if adapter.swallow.plausible || session.webTerminal || session.webTerminalIsUndecided {
+                webTerminalStyle = .inlineKeyed
+            }
         }
         #if DEBUG
         // Lượt đo của IME Lab: trang (không phải bộ đệm của Chromium) trả lời gì về ký tự quanh con trỏ — hỏi TRƯỚC khi xử lý
@@ -860,7 +905,7 @@ final class GTVInputController: IMKInputController {
                                      earlyCommit: earlyCommit, gap: gap, legacy: Self.legacyBytes(event, flags),
                                      combinedCommit: toolkit.combinedCommit,
                                      clearAfterCommit: toolkit.clearAfterCommit, trustMarked: toolkit.trustMarked,
-                                     plainViaCommit: winitNow && toolkit.plainViaCommit, keyText: keyText, web: web, webTerminalStyle: adapter.xtermForwards ? .inlineKeyed : nil)
+                                     plainViaCommit: winitNow && toolkit.plainViaCommit, keyText: keyText, web: web, webTerminalStyle: webTerminalStyle)
         #if DEBUG
         if markedProbe {
             let code = event.keyCode
@@ -878,6 +923,10 @@ final class GTVInputController: IMKInputController {
         if adapter.xtermForwards {
             noteForwardingKey(event, flags: flags, given: adapter.given, handled: handled,
                               sessionSettles: session.webTerminalIsUndecided)
+        }
+        if swallowWatching {
+            noteSwallowKey(event, flags: flags, given: adapter.given, handled: handled,
+                           unseen: gap == .interrupted || gap == .bypassed)
         }
         winitRoute = winitNow
         if (javaView == true && !helperRoute) || winitRoute { scheduleIdleCommit(client) }
@@ -1215,6 +1264,51 @@ final class GTVInputController: IMKInputController {
            let head = adapter.cacheHead(), adapter.forwarding.wantsBarrier(caret: head.caret, text: head.text) {
             adapter.scheduleWatchBarrier()
         }
+    }
+
+    /// Một phím vừa tới ô web của trình duyệt đang được theo dõi (`ClientAdapter.swallowWatching`), trước khi xử lý: cho bộ
+    /// theo dõi xem bộ đệm. Ô thường mà con trỏ đã ở xa đầu văn bản thì chỉ tốn một lần hỏi con trỏ; còn trong
+    /// `SwallowedKeysWatch.window` thì thêm một lần đọc chữ trước con trỏ (xem cách đọc ở `SwallowedKeysWatch`). Click / phím
+    /// bộ gõ không thấy, chuột dời chỗ: bỏ những gì đã ghi (như `beginForwardingKey`).
+    private func beginSwallowKey(_ event: NSEvent, unseen: Bool) {
+        let pointer = NSEvent.mouseLocation
+        let moved = adapter.pointerAtLastKey.map { hypot($0.x - pointer.x, $0.y - pointer.y) > 8 } ?? false
+        adapter.pointerAtLastKey = pointer
+        if unseen || moved { adapter.swallow.focusMayHaveMoved() }
+        guard let client = adapter.client else { return }
+        let sel = client.selectedRange()
+        let caret = sel.location != NSNotFound && sel.length == 0 ? sel.location : nil
+        #if DEBUG
+        var reads: [String] = []
+        #else
+        let reads: [String] = []
+        #endif
+        // (Lúc phím được bấm, không phải lúc nó tới bộ gõ — xem `ForwardingTerminalWatch.barrierMargin`.)
+        adapter.swallow.keyBegan(caret: caret, now: event.timestamp) { location, length in
+            let text = client.attributedSubstring(from: NSRange(location: location, length: length))?.string
+            #if DEBUG
+            reads.append("\(location)+\(length)=\(text.map { $0.debugDescription } ?? "nil")")
+            #endif
+            return text
+        }
+        DebugLog.write("ô web (nuốt phím): con trỏ bộ đệm \(caret.map(String.init) ?? "-"), đọc \(reads.joined(separator: " ")), trông như nuốt phím: \(adapter.swallow.plausible), bằng chứng: \(adapter.swallow.swallowed)")
+    }
+
+    /// Phím vừa xử lý xong ở ô web đang được theo dõi: ghi thứ nó đưa vào ô theo cách Chromium có chèn chữ đoán — chuỗi bộ
+    /// gõ chèn không kèm vùng thay, hay ký tự của phím đi thẳng. Lần thay có vùng, phím không ra chữ: không gì — và trừ ⏎ / ⌫
+    /// không kèm phím bổ trợ (ở terminal chúng không đưa focus đi đâu) hay lần thay của chính bộ gõ, những gì đã ghi bị bỏ.
+    /// Phím tắt ⌘: focus có thể đã đổi. Không đặt rào nào ở đây (xem `SwallowedKeysWatch`).
+    private func noteSwallowKey(_ event: NSEvent, flags: NSEvent.ModifierFlags, given: String, handled: Bool, unseen: Bool) {
+        let plain = flags.isDisjoint(with: [.command, .control, .option])
+        var typed: String?
+        if plain, let chars = event.characters, chars.count == 1,
+           let v = chars.unicodeScalars.first?.value, v >= 0x20, v != 0x7f, !(0xF700...0xF8FF).contains(v) {
+            typed = chars
+        }
+        let inserted = adapter.replacedInKey ? nil : !given.isEmpty ? given : handled ? nil : typed
+        let keepsFocus = adapter.replacedInKey || (plain && [36, 76, 51].contains(Int(event.keyCode)))     // ⏎, ⏎ số, ⌫
+        adapter.swallow.keyEnded(inserted: inserted, keepsFocus: keepsFocus, unseen: unseen)
+        if flags.contains(.command) { adapter.swallow.focusMayHaveMoved() }
     }
 
     /// Loại phím cho nhật ký sự kiện — không bao giờ ghi chính ký tự người dùng gõ.
