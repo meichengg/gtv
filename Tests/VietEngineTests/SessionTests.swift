@@ -366,7 +366,19 @@ private final class ChromiumField: TextClient {
     var terminalAsks = 0
     /// Ký tự xoá (DEL của kiểu gõ terminal) mà bộ gõ gửi vào ô này: phải luôn là 0.
     var deletesSent = 0
-    var termStyle: TerminalStyle? { xtermApp ? .inlineKeyed : nil }
+    var termStyle: TerminalStyle? { xtermApp ? .inlineKeyed : swallowStyle }
+    /// Trình duyệt mà ô web được theo dõi xem có nuốt phím không (Helium — `SwallowedKeysWatch`): ô này là ô thường của nó.
+    /// Phần nối với phiên gõ làm đúng như InputController.
+    var swallowWatch = false
+    var swallow = SwallowedKeysWatch()
+    private var swallowStyle: TerminalStyle?
+    /// Trong phím đang xử lý bộ gõ đã thay chữ có vùng thay (Chromium không chèn chữ đoán cho lần thay đó).
+    private var replacedInKey = false
+    /// Phím đang xử lý là ⏎ / ⌫ không kèm phím bổ trợ.
+    var keepsFocusNow = false
+    /// Chữ Chromium tự đoán được chèn ở ĐẦU bộ đệm, con trỏ ngay sau nó (render_widget_host_view_cocoa.mm khi chưa lần soạn
+    /// nào bị huỷ; IME Lab 48740019521) — không phải ở chỗ con trỏ trang báo lần cuối.
+    var guessAtZero = false
     /// Ứng dụng có lớp nhận chữ riêng cho terminal (Orca): bộ gõ nhận ra terminal qua bộ đệm (`ForwardingTerminalWatch`) — ô
     /// này là ô thường của ứng dụng đó. `trailingBreak`: trình soạn kiểu ProseMirror / TipTap (ô chat, ghi chú của Orca) —
     /// trang báo một dấu xuống dòng cuối đoạn SAU con trỏ ngay khi ô có chữ (IME Lab 46415473942); false: textarea / input,
@@ -378,6 +390,10 @@ private final class ChromiumField: TextClient {
     var cacheReported = true
     func webTerminal(typedBefore: Bool, atWordStart: Bool) -> Bool? {
         terminalAsks += 1
+        if swallowWatch {
+            if atWordStart { return swallow.plausible ? nil : false }
+            return swallow.swallowed
+        }
         guard forwards else { return false }            // ứng dụng xterm.js nguyên bản: ô có con trỏ trên màn hình — ô thường
         let head = String(decoding: cUnits.prefix(cCaret), as: UTF16.self)
         let holds = trailingBreak && cacheReported && !cUnits.isEmpty
@@ -396,6 +412,7 @@ private final class ChromiumField: TextClient {
     func replaceText(location: Int, length: Int, with t: String) {
         deletesSent += t.unicodeScalars.filter { $0 == "\u{7f}" }.count
         givenInKey += t
+        replacedInKey = true
         guard location <= units.count else { return }
         if inKey { editsInKey += 1 }
         if gecko, length > 0, cCaret == location, cLen == length {
@@ -434,6 +451,7 @@ private final class ChromiumField: TextClient {
         forced += snapshots
         snapshots = []
         watch.settled(at: now)
+        swallow.settled(at: now)
         return true
     }
     /// Đang trong keyDown của một phím (bộ gõ đang xử lý nó).
@@ -448,8 +466,9 @@ private final class ChromiumField: TextClient {
         givenInKey += t
         if !gecko {
             // Bộ đệm đoán ngay lúc bộ gõ gọi (lab: con trỏ bộ đệm nhích ngay trong cùng phím).
-            cUnits.insert(contentsOf: Array(t.utf16), at: min(base, cUnits.count))
-            cCaret = base + t.utf16.count
+            let at = guessAtZero ? 0 : base
+            cUnits.insert(contentsOf: Array(t.utf16), at: min(at, cUnits.count))
+            cCaret = at + t.utf16.count
             cLen = 0
             cacheReported = false
         }
@@ -483,7 +502,19 @@ private final class ChromiumField: TextClient {
     var givenInKey = ""
     func key(_ handle: () -> Bool) -> Bool {
         if forwards { watch.keyBegan(caret: cCaret, text: String(decoding: cUnits.prefix(cCaret), as: UTF16.self), now: now) }
+        swallowStyle = nil
+        session.webTerminalStrict = swallowWatch
+        if swallowWatch {
+            swallow.keyBegan(caret: cLen == 0 ? cCaret : nil, now: now) { location, length in
+                // Như InputMethodKit: vùng hỏi vượt quá chữ bộ đệm đang có thì không trả lời.
+                guard location >= 0, length > 0, location + length <= cUnits.count else { return nil }
+                return String(decoding: cUnits[location..<(location + length)], as: UTF16.self)
+            }
+            if swallow.plausible, !session.webTerminal { session.recheckWebTerminal() }
+            if swallow.plausible || session.webTerminal || session.webTerminalIsUndecided { swallowStyle = .inlineKeyed }
+        }
         givenInKey = ""
+        replacedInKey = false
         inKey = true
         editsInKey = 0
         let handled = handle()
@@ -503,6 +534,11 @@ private final class ChromiumField: TextClient {
                 schedule(after: 0.006) { [weak self] in _ = self?.settle() }
             }
         }
+        if swallowWatch {
+            swallow.keyEnded(inserted: replacedInKey ? nil : !givenInKey.isEmpty ? givenInKey : handled ? nil : typedNow,
+                             keepsFocus: replacedInKey || keepsFocusNow)
+        }
+        keepsFocusNow = false
         typedNow = nil
         return handled
     }
@@ -564,6 +600,7 @@ private final class ChromiumField: TextClient {
     /// `gap`: sổ phím báo có click / phím tắt bộ gõ không thấy trước phím này.
     func backspace(gap: KeyGap = .none) {
         tick(stepMS)
+        keepsFocusNow = true
         guard !key({ session.handle(.backspace, self, options: options, forceMarked: false, gap: gap, web: true, webTerminalStyle: termStyle) }) else { return }
         if selLen > 0 {
             units.removeSubrange(caret..<min(caret + selLen, units.count))      // ⌫ xoá phần gợi ý đang bôi đen
@@ -3964,6 +4001,50 @@ final class SessionTests: XCTestCase {
                 }
             }
         }
+    }
+
+    /// Trình duyệt có theo dõi ô nuốt phím (Helium, `SwallowedKeysWatch`): ô web THƯỜNG phải gõ y hệt như khi không theo dõi
+    /// — cùng từng trạng thái chữ trên trang, không ký tự xoá nào được gửi, không phím nào đi đường terminal. Cả hai kiểu chữ
+    /// đoán của Chromium (chèn ở chỗ con trỏ trang báo lần cuối / ở đầu bộ đệm), trang nhanh và chậm, có và không có rào.
+    func testSwallowWatchLeavesPlainWebFieldsAlone() {
+        let scripts: [(InputMethod, String)] = [
+            (.vni, "d9a38ng ca61p tuye65t d9o61i "), (.vni, "a1 o6ng u7o71c "), (.vni, "xin cha2o ca1c ba5n "),
+            (.vni, "to6i d9ang go4 tie61ng Vie65t trong o6 web "), (.vni, "tie61ng⌫⌫⌫e61ng vie65t⌫t "),
+            (.vni, "o←d9i a ←←a1 "), (.vni, "d9 d9i d9a6u d9o1 "), (.telex, "xin chaof tieengs vieetj dduwowcj "),
+            (.telex, "uwowcs gif ddaay w ww "), (.vni, "ab1 c2d a1b2c3 "), (.vni, "o6 a1 u7 d9 o72 y1 o6 "),
+            (.telex, "aa ow uw dd ee oo as af "), (.vni, "a o6 e a1 i u7 o "), (.vni, "xin o6 xin a1 xin u7 xin d9 "),
+        ]
+        var runs = 0
+        for (method, keys) in scripts {
+            for lag in 0...2 {
+                for step in [35.0, 90] {
+                    for settles in [false, true] {
+                        for atZero in [false, true] {
+                            for prompt in [false, true] {
+                                func run(_ watching: Bool) -> ChromiumField {
+                                    let f = web(method, lag: lag, step: step)
+                                    f.canSettle = settles
+                                    f.guessAtZero = atZero
+                                    f.promptReports = prompt
+                                    f.swallowWatch = watching
+                                    f.type(keys)
+                                    f.finish()
+                                    return f
+                                }
+                                let plain = run(false), watched = run(true)
+                                let label = "\(keys.debugDescription) \(method), chậm \(lag) phím, \(step) ms, rào \(settles), đoán ở đầu \(atZero), báo ngay \(prompt)"
+                                XCTAssertEqual(watched.shown, plain.shown, label)
+                                XCTAssertEqual(watched.text, plain.text, label)
+                                XCTAssertEqual(watched.deletesSent, 0, label)
+                                XCTAssertFalse(watched.session.webTerminal, label)
+                                runs += 1
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(runs, scripts.count * 3 * 2 * 2 * 2 * 2)
     }
 
     /// Claude desktop (nhật ký 2026-11-19): ⌫ lùi vào chữ cũ sau một lúc nghỉ (chuỗi dựng lại từ bộ đệm), gõ tiếp, nghỉ, ⌥⌫ rồi
