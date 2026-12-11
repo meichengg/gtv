@@ -217,12 +217,19 @@ SLATE_TESTS = [
 WTERM_TESTS = [
     ("wterm-user", "vni", "cha2o", "chào", 120),
     ("wterm-user-words", "vni", "xin cha2o nha ", "xin chào nha ", 100),
-    ("wterm-dang", "vni", "d9a38ng ca61p ", "đẳng cấp ", 100),
-    ("wterm-fast", "vni", "d9a38ng ca61p tuye65t d9o61i ", "đẳng cấp tuyệt đối ", 30),
-    ("wterm-telex", "telex", "ddawngr caaps ", "đẳng cấp ", 100),
-    ("wterm-first-tone", "vni", "a1 o6ng ", "á ông ", 150),
+    ("wterm-dang", "vni", "xin d9a38ng ca61p ", "xin đẳng cấp ", 100),
+    ("wterm-fast", "vni", "xin d9a38ng ca61p tuye65t d9o61i ", "xin đẳng cấp tuyệt đối ", 30),
+    ("wterm-telex", "telex", "xin ddawngr caaps ", "xin đẳng cấp ", 100),
+    ("wterm-first-tone", "vni", "xin a1 o6ng u7 ", "xin á ông ư ", 150),
     ("wterm-backspace", "vni", "tie61ng{BS}{BS}{BS}e65t ", "tiệt ", 100),
     ("wterm-plain", "vni", "xin chao the gioi ", "xin chao the gioi ", 60),
+    # Dòng lệnh thứ hai trở đi (⏎ gửi tin cho chatbot): từ đầu dòng mà phím thứ hai đã là phím dấu.
+    ("wterm-enter", "vni", "xin cha2o{RET}d9a38ng ca61p{RET}a1 ", "xin chào⏎đẳng cấp⏎á ", 100),
+    ("wterm-sentence", "vni", "to6i d9ang go4 tie61ng Vie65t o73 d9a6y, ra61t muo71t ", "tôi đang gõ tiếng Việt ở đây, rất mướt ", 70),
+    ("wterm-retype", "vni", "xin chao{BS}{BS}a2o ba5n ", "xin chào bạn ", 90),
+    # Giới hạn đã biết (ghi lại, chưa sửa): từ ĐẦU TIÊN gõ vào ô ngay sau khi focus mà phím thứ hai đã là phím dấu — chưa đủ
+    # hai lần chèn để có bằng chứng ô nuốt phím, từ đó đi đường ô web như trước.
+    ("wterm-limit-first-word", "vni", "d9a38ng ca61p ", "đẳng cấp ", 100),
 ]
 # Ô chat kiểu Telegram (field --chat): ứng dụng tự xử lý ⏎ trước bộ gõ rồi xoá trắng ô — bộ gõ còn giữ từ cuối của tin vừa gửi
 # mà con trỏ đã về 0. Nhật ký máy người dùng 2026-11-26: từ đầu của tin kế tiếp đi nguyên văn ("d9a38ng"), rồi xoá gõ lại ở đầu ô
@@ -283,12 +290,15 @@ CHROME_ID = "com.google.Chrome"
 # Trình duyệt cho các bài ô web: <trình duyệt><kiểu trang> — "chrome", "chromeslow", "firefoxce"…
 BROWSERS = {
     "chrome": (CHROME, CHROME_ID),
+    # Helium (Chromium; trình duyệt người dùng gõ ở fx.sh — đúng bản họ dùng, cài bằng cask helium-browser).
+    "helium": ("/Applications/Helium.app", "net.imput.helium"),
     # Gecko (Firefox, Zen): trả lời bộ gõ từ một bộ đệm chỉ cập nhật khi trang báo về, không hỏi đồng bộ sang trang được.
     "firefox": ("/Applications/Firefox.app", "org.mozilla.firefox"),
     "zen": ("/Applications/Zen.app", "app.zen-browser.zen"),
     # WebKit (Safari; cùng lõi với WKWebView của các ứng dụng Tauri như Dorion).
     "safari": ("/Applications/Safari.app", "com.apple.Safari"),
 }
+CHROMIUMS = ("chrome", "helium")
 # "slate": ô soạn thảo Slate thật (thư viện của ô soạn tin Discord — Dorion, Serein web…), nạp từ unpkg.
 # "wterm": terminal trong trang kiểu wterm (trang fx.sh), xem `WTERM_TESTS`.
 PAGE_KINDS = {"": "", "slow": "?slow=100", "ec": "?ec=1", "ce": "?ce=1", "ac": "?ac=1", "slate": "?slate=1",
@@ -328,8 +338,8 @@ def open_browser(name, url):
     # Cài bằng Homebrew cask có cờ quarantine: hộp thoại Gatekeeper "downloaded from the Internet" chặn lab.
     if sh(["xattr", "-dr", "com.apple.quarantine", path]).returncode:
         sh(["sudo", "-n", "xattr", "-dr", "com.apple.quarantine", path])
-    if name == "chrome":
-        sh(["open", "-na", path, "--args", "--user-data-dir=/tmp/l/chrome-profile", "--no-first-run",
+    if name in CHROMIUMS:
+        sh(["open", "-na", path, "--args", f"--user-data-dir=/tmp/l/{name}-profile", "--no-first-run",
             "--no-default-browser-check", "--disable-features=Translate", "--new-window", url])
         return
     profile = L / f"{name}-profile"
@@ -1537,7 +1547,7 @@ def run_app_suite(app, only=None, tag=None):
                     time.sleep(1.5)
             configure("vni", "auto")
             ensure_mode(bid, "vi")
-            if browser[0] != "chrome":
+            if browser[0] not in CHROMIUMS:
                 drv(bid, "{ESC}", 60)           # hộp thoại / bảng thông báo lúc mới mở (nếu có) trả focus cho trang
                 time.sleep(0.5)
             drv(bid, "khoi dong ", 45)
@@ -1580,7 +1590,9 @@ def run_app_suite(app, only=None, tag=None):
                 r.update(ime_seen(mark, None if app.startswith("swing") else bid))
                 if browser:
                     r.update(web_flash(mark))
-                    if browser[0] != "chrome":
+                    # Số phím đi đường "terminal trong ô web": ở trang thường phải là 0.
+                    r["web_terminal_keys"] = sum("[terminal trong ô web" in l for l in log_since(mark).splitlines())
+                    if browser[0] not in CHROMIUMS:
                         # Gecko: ghi lại từng phím (đường gõ, con trỏ ô báo ngay sau phím) — xem bộ đệm của nó chậm thế nào.
                         r["keys"] = [re.sub(r"^\S+ \S+ ", "", l)[:110] for l in log_since(mark).splitlines()
                                      if " phím " in l and " sel=" in l][:70]
@@ -1897,6 +1909,13 @@ def main():
     # XTERM_FORWARDS=1: coi mọi ô web như ô của Orca (ứng dụng duy nhất còn được gõ kiểu terminal trong ô web) — ô thường
     # không được nhận ký tự xoá. (Từ 1.14.4 terminal xterm.js nguyên bản — `vscodeterm` — không còn được nhận ra: dấu hiệu
     # "ô không có con trỏ trên màn hình" cũng có ở ô chat thường của ZCode.)
+    # SWALLOW=all: theo dõi ô nuốt phím (terminal vẽ trong trang, `SwallowedKeysWatch`) ở mọi ô web Chromium — Chrome thay
+    # cho trình duyệt thật; SWALLOW=off: lượt đối chứng, không theo dõi ở đâu cả (đường ô web như 1.15.4). Không đặt: như
+    # bản phát hành (chỉ Helium).
+    if os.environ.get("SWALLOW") in ("all", "off"):
+        sh(["defaults", "write", "com.gtv.inputmethod.GTV", "labSwallow", "-string", os.environ["SWALLOW"]])
+    else:
+        sh(["defaults", "delete", "com.gtv.inputmethod.GTV", "labSwallow"])
     for flag, on in (("labNoXterm", os.environ.get("XTERM") == "off"),
                      ("labXtermForwards", os.environ.get("XTERM_FORWARDS") == "1"),
                      # XTERM_KEEP_PROOF=1: phím tắt ⌘ / click không bỏ bằng chứng "ô không giữ chữ" — đo riêng lớp "hỏi trang
