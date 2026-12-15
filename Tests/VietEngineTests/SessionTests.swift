@@ -374,6 +374,7 @@ private final class ChromiumField: TextClient {
     private var swallowStyle: TerminalStyle?
     /// Trong phím đang xử lý bộ gõ đã thay chữ có vùng thay (Chromium không chèn chữ đoán cho lần thay đó).
     private var replacedInKey = false
+    private var swallowRecheck = 0
     /// Phím đang xử lý là ⏎ / ⌫ không kèm phím bổ trợ.
     var keepsFocusNow = false
     /// Chữ Chromium tự đoán được chèn ở ĐẦU bộ đệm, con trỏ ngay sau nó (render_widget_host_view_cocoa.mm khi chưa lần soạn
@@ -510,10 +511,14 @@ private final class ChromiumField: TextClient {
                 guard location >= 0, length > 0, location + length <= cUnits.count else { return nil }
                 return String(decoding: cUnits[location..<(location + length)], as: UTF16.self)
             }
+            swallowRecheck += 1
+            givenInKey = ""
+            if swallow.swallowed, session.webRepairPending { _ = session.repairWebWord(self) }
+            if swallow.pageReported { session.cancelWebRepair() }
             if swallow.plausible, !session.webTerminal { session.recheckWebTerminal() }
             if swallow.plausible || session.webTerminal || session.webTerminalIsUndecided { swallowStyle = .inlineKeyed }
         }
-        givenInKey = ""
+        if !swallowWatch { givenInKey = "" }
         replacedInKey = false
         inKey = true
         editsInKey = 0
@@ -535,8 +540,25 @@ private final class ChromiumField: TextClient {
             }
         }
         if swallowWatch {
-            swallow.keyEnded(inserted: replacedInKey ? nil : !givenInKey.isEmpty ? givenInKey : handled ? nil : typedNow,
-                             keepsFocus: replacedInKey || keepsFocusNow)
+            let inserted = replacedInKey ? nil : !givenInKey.isEmpty ? givenInKey + (handled ? "" : typedNow ?? "") : handled ? nil : typedNow
+            swallow.keyEnded(inserted: inserted, keepsFocus: keepsFocusNow, transparent: replacedInKey)
+            // (Trang chậm — báo về sau ít nhất một phím — thì rào của nó trả lời lâu: InputController không đặt rào xem lại.)
+            if inserted != nil, session.webRepairPending, lag == 0 {
+                // Như InputController: rào sau ký tự vừa gõ, rồi xem lại bộ đệm.
+                let serial = swallowRecheck
+                schedule(after: 0.006) { [weak self] in
+                    guard let self, self.swallowRecheck == serial, self.session.webRepairPending, self.settle() else { return }
+                    self.schedule(after: 0.004) { [weak self] in
+                        guard let self, self.swallowRecheck == serial, self.session.webRepairPending else { return }
+                        let near = self.cLen == 0
+                        let proof = self.swallow.recheck(caret: near ? self.cCaret : nil, now: self.now) { location, length in
+                            guard location >= 0, length > 0, location + length <= self.cUnits.count else { return nil }
+                            return String(decoding: self.cUnits[location..<(location + length)], as: UTF16.self)
+                        }
+                        if proof, let chunk = self.session.repairWebWord(self) { self.swallow.insertedBetweenKeys(chunk) }
+                    }
+                }
+            }
         }
         keepsFocusNow = false
         typedNow = nil
