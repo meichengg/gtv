@@ -4,6 +4,79 @@ Mỗi phiên bản là một mục `## <phiên bản> — <ngày>`. Nội dung c
 note trên trang GitHub Releases (workflow `Release`). Phiên bản phải khớp `MARKETING_VERSION` trong
 `project.yml`.
 
+## 1.15.6 — 2026-12-16
+
+### Sửa lỗi
+- **Zen: terminal vẽ trong trang web (fx.sh) không gõ được dấu** — `cha2o` ra `cha22o`, `d9a38ng` ra `d99a38ng`. Nay Zen gõ
+  được như Helium: GTV tự nhận ra ô NUỐT phím và gõ kiểu terminal (ký tự xoá + chữ mới trong một lần chèn của
+  InputMethodKit) — không gạch chân, không phím giả, không phải bật chế độ nào.
+
+  Gecko không trả lời được câu hỏi đồng bộ nào và bộ đệm của nó chỉ đổi khi trang báo về, nên cách lấy bằng chứng của
+  Helium không dùng được. Ở Zen bằng chứng là một DẤU MỐC (`GeckoSwallowWatch`): sau ký tự thường đầu tiên gõ vào một ô
+  mà 16 ms sau bộ đệm vẫn rỗng, GTV soạn một ký tự không bề rộng (U+200B — không thấy gì trên màn hình), 20 ms sau huỷ
+  nó, rồi đọc ký tự đầu ô. Trang xử lý mọi thứ theo đúng thứ tự gửi; thấy đúng ký tự ấy đứng ĐẦU ô nghĩa là trang đã xử
+  lý tới nó mà không giữ lại ký tự gõ trước — ô nuốt phím. Thấy chữ khác: ô giữ chữ. Không thấy gì: chưa kết luận, không
+  đoán. Kết luận có sau phím đầu chừng 36 ms, trước phím dấu kế tiếp, nên cả từ đầu tiên sau khi click cũng đúng ngay.
+
+  Phải đọc SAU khi huỷ: lúc dấu mốc còn đang soạn, Gecko trả lời câu hỏi "ký tự đầu ô" bằng chuỗi nó tự nhớ — có ngay, dù
+  trang chưa xử lý gì (`IMEInputHandler::GetAttributedSubstringFromRange`; đo ở IME Lab 49576467503). Bản nháp đầu đọc lúc
+  đang soạn và ở trang chậm đã kết luận nhầm một ô thường là ô nuốt phím (IME Lab 49492805182) — bản đó chưa từng phát hành.
+
+  Bằng chứng hết hiệu lực khi bộ đệm có chữ, khi có ⏎ / ⇥ / ⎋ / mũi tên / phím tắt ⌘ / click / chuột dời chỗ, hay ngừng gõ
+  quá 3 giây; ký tự thường kế tiếp lấy bằng chứng mới. Sau ⏎ (gửi tin) hay sau lúc ngừng gõ ở một terminal vừa có bằng chứng,
+  dấu mốc mới được đặt ngay sau ký tự đầu (4 ms) thay vì chờ 16 ms; nếu phím dấu vẫn tới trước kết luận thì phím đó đi
+  nguyên văn và cả từ được sửa lại ở phím kế tiếp — không có chữ thay kiểu ô web nào bị gửi lên dòng lệnh.
+
+  Đo trên IME Lab bằng Zen thật:
+  - chính trang fx.sh: 11 / 11 bài đúng ở cả hai chế độ đếm phím (đối chứng tắt phần mới: 1 / 11), gồm bài nghiệm thu —
+    vừa click vào terminal, gõ `d9a38ng ca61p` làm từ đầu tiên;
+  - trang thử chép lớp nhận chữ của fx.sh: 13 / 13 ở cả hai chế độ (đối chứng 1 / 13), gồm ba bài có ⏎;
+  - 61 dấu mốc trong lượt đó: 60 có kết luận, 1 lần trang chưa kịp báo — lần thử kế tiếp, ở ký tự sau, có kết luận, và
+    phím dấu tới giữa hai lần ấy (dòng sau ⏎) đi nguyên văn rồi được sửa lại: bài vẫn đúng;
+  - trang thường của Zen, sáu kiểu (ô nhập, contenteditable, ô có gợi ý tự điền, Slate, trang chậm, dãy ô tự chuyển
+    focus), 242 hàng ở hai chế độ đếm phím: giống lượt đối chứng từng hàng, kể cả số lần chữ thô loé lên; không phím nào
+    đi đường terminal. Dấu mốc chỉ được đặt ở trang chậm (4 lần trong cả lượt), không lần nào kết luận "nuốt phím";
+  - Firefox (cùng mã nhập liệu; bật bằng công tắc của lab): fx.sh 11 / 11, trang thử 13 / 13, trang thường 242 hàng không
+    khác hàng nào.
+
+- **Helium: từ đầu tiên sau khi click vào terminal trong trang** (`d9a38ng` gõ ngay sau khi click ra `d9a38ng` — giới hạn
+  ghi ở 1.15.5). Bằng chứng của Chromium cần hai lần chèn, nên lần sửa đầu của từ ấy vẫn đi đường ô web; nay khi có bằng
+  chứng ngay sau đó, GTV xoá phần từ đã để lại trên dòng lệnh và gõ lại đúng chữ trong một lần chèn kiểu terminal
+  (`Session.repairWebWord`). Trên màn hình thấy `dđ9` loé lên chừng một nhịp phím rồi thành `đả`. Ô thường của Helium
+  không đổi gì: việc xem lại chỉ chạy khi trang trả lời nhanh và chưa báo chữ nào về sau lần sửa.
+
+  Đo trên IME Lab bằng Helium 0.23 thật, bản này:
+  - chính trang fx.sh: 11 / 11 ở cả hai chế độ đếm phím (1.15.5: 10 / 11); trang thử: 13 / 13 (1.15.5: 12 / 13) — bài
+    còn trượt ở 1.15.5 chính là "từ đầu tiên sau khi click";
+  - trang thường của Helium, bảy kiểu, 300 hàng: giống lượt đối chứng tắt phần mới từng hàng. Lượt chạy lại trên bản cuối
+    khác 1 hàng — `vni-fast3` (3 ms mỗi phím) ở ô EditContext, nơi lab làm rơi 6 / 29 phím giả trước khi tới bộ gõ (hiện
+    tượng đã ghi ở 1.15.5); chạy lại hai kiểu trang đó: 136 hàng không khác hàng nào. Không phím nào ở trang thường đi
+    đường terminal.
+
+  Hồi quy của cả bản này, so từng hàng với 1.15.4: ứng dụng thường và Java 196 hàng, web (Chrome, VS Code) 278 hàng — không
+  khác hàng nào; terminal (Terminal, Ghostty, iTerm2) 90 hàng và Orca 58 hàng — không khác hàng nào ở lượt chạy lại (lượt
+  đầu: Terminal.app của máy lab mất kết nối với bộ gõ ngay sau lần đổi chế độ Anh / Việt đầu tiên, 30 hàng "GTV không thấy
+  phím nào"; và một bài giả lập ứng dụng treo của Orca vốn dao động). Thử đơn vị: 158 556 kiểm tra, không lỗi.
+
+### Giới hạn
+- Zen: phím dấu tới trước khi có kết luận — hai phím đầu của từ đầu tiên sau khi click gõ lăn cách nhau dưới ~40 ms, hay
+  trang đứng hình đúng lúc đó (máy lab: 1 / 60 lần thử đầu) — thì từ ấy đi đường ô web như trước (rác trên dòng lệnh), từ
+  sau đúng.
+- Zen, trang thường mà CHẬM (chưa báo ký tự vừa gõ sau 16 ms): ô rỗng nhận dấu mốc một đến ba lần ở mấy ký tự đầu rồi
+  thôi. Trong 20–45 ms dấu mốc còn đó, phím không ra chữ (⏎, ⌫, mũi tên) bị Gecko coi là của bộ gõ và mất; ký tự thường
+  thì GTV tự đưa vào ô (lab có gặp: chữ vẫn giống lượt đối chứng). IME Lab chưa có bài nào bấm ⏎ / ⌫ đúng trong khoảng
+  đó: chưa đo.
+- Ô không phải terminal nhưng cũng tự bắt phím ở keydown và không giữ chữ (ứng dụng vẽ trên canvas) được coi như terminal
+  và nhận ký tự xoá U+007F. Ở các ô đó đường ô web vốn cũng không gõ được dấu.
+- Terminal xterm.js trong trình duyệt (ô nhập ẩn chạy theo con trỏ): chưa thử, nhiều phần không được nhận ra.
+- Chỉ Helium và Zen. Chrome, trình duyệt Chromium khác và Firefox chạy được cùng cách nhưng chưa bật: chưa ai báo cần.
+
+### Thay đổi
+- IME Lab: bài trên chính trang fx.sh cho Firefox / Zen (`zenfx`, `firefoxfx` — đọc dòng đang gõ qua WebDriver BiDi);
+  trang ghi lại mọi sự kiện nó nhận (`…ev`, `…wtermev`), dãy ô một ký tự tự chuyển focus (`…adv`); công tắc `LAB_PROBE`
+  (`digits`: mỗi phím số chạy một thí nghiệm với bộ đệm của trình duyệt, `term`: mọi ô web gõ kiểu terminal).
+- README: mục terminal trong trang web viết lại cho Helium và Zen, kèm giới hạn.
+
 ## 1.15.5 — 2026-12-11
 
 ### Sửa lỗi
