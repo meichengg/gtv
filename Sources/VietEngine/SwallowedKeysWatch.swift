@@ -40,9 +40,16 @@
 /// mọi phím, giữa các từ — làm bộ đệm của ô thường mới hơn lúc phiên gõ tưởng, và đường ô web sửa nhầm chỗ ở trang chậm
 /// (bài thử `testSwallowWatchLeavesPlainWebFieldsAlone`: "tôi đang" ra "đôi dang").
 ///
+/// Lần sửa đầu của từ ĐẦU TIÊN sau khi focus rơi vào phím thứ hai ("d9…", "a1…") thì mới có một lần chèn — chưa có cặp.
+/// Lần sửa đó đi đường ô web như mọi ô thường (thay chữ có vùng thay: Chromium gửi thẳng cho trang, không chèn chữ đoán). Phím
+/// như vậy là "trong suốt" với cặp (`keyEnded(transparent:)`): ở ô nuốt phím trang không báo gì nên bộ đệm đứng yên, và ký tự
+/// thường kế tiếp ("a") rơi TRƯỚC ký tự đầu ("d") — cặp ngược "a|d". Ô giữ chữ thì trang báo chữ đã thay ("đ"), bộ đệm khác
+/// đi, mọi thứ đã ghi bị bỏ. Có cặp rồi thì phiên gõ sửa lại cả từ trên dòng lệnh (`Session.repairWebWord`): GTVInput xem
+/// lại bộ đệm ngay sau rào của ký tự đó (`recheck`), không đợi phím kế tiếp.
+///
 /// Không nhận ra được (ô đi đường ô web như trước, không tệ hơn): trình duyệt đang chèn chữ đoán ở đúng chỗ con trỏ (bộ đệm
-/// trông như ô giữ chữ); từ đầu tiên sau khi click vào ô mà lần sửa đầu rơi vào ba phím đầu (chưa đủ hai lần chèn và một
-/// rào).
+/// trông như ô giữ chữ); từ đầu tiên sau khi click vào ô mà phím ĐẦU đã là lần sửa (Telex "w" → "ư": chưa ký tự nào của
+/// từ vào ô).
 public struct SwallowedKeysWatch {
     /// Con trỏ bộ đệm ở xa hơn ngần này đơn vị UTF-16 thì chắc chắn là ô giữ chữ — không đọc gì: ở ô nuốt phím con trỏ không
     /// bao giờ ra xa hơn chỗ chèn cộng độ dài một chuỗi bộ gõ đưa.
@@ -56,10 +63,11 @@ public struct SwallowedKeysWatch {
         var caret: Int
     }
 
-    /// Bộ đệm lúc phím trước tới.
+    /// Bộ đệm ở lần xem gần nhất (đầu phím trước, hay lần `recheck` sau đó).
     private var previous: Snapshot?
-    /// Chuỗi phím trước đưa vào ô (nil: không gì), và của phím trước nữa — nil nếu phím đó không đưa gì, hay từ đó đã có
-    /// click / phím tắt xen giữa.
+    /// Chuỗi được chèn vào ô (theo cách Chromium có đoán) từ lần xem đó tới giờ; nil: không gì.
+    private var pending: [UInt16]?
+    /// Hai lần chèn gần nhất không có phím nào khác xen giữa (trừ phím "trong suốt"), và từ đó bộ đệm chưa bị trang thay.
     private var last: [UInt16]?
     private var older: [UInt16]?
     /// Đã có một cặp ngược và từ đó bộ đệm chưa lần nào bị trang thay.
@@ -68,12 +76,15 @@ public struct SwallowedKeysWatch {
     private var keys = 0
     private var barrier: (key: Int, at: Double)?
     private static let barrierMargin = 0.002
-    /// Ở phím đang xử lý: bộ đệm trông như ô nuốt phím, đáng để phiên gõ hỏi (và đặt rào sau từng ký tự của từ). Ô thường
+    /// Ở lần xem gần nhất: bộ đệm trông như ô nuốt phím, đáng để phiên gõ hỏi (và đặt rào sau từng ký tự của từ). Ô thường
     /// đang gõ giữa văn bản thì không bao giờ; ô thường mà trang chưa kịp báo phím trước thì có — câu hỏi sẽ được trả lời
     /// "không".
     public private(set) var plausible = false
-    /// Ở phím đang xử lý: có bằng chứng ô đang gõ nuốt phím.
+    /// Ở lần xem gần nhất: có bằng chứng ô đang gõ nuốt phím.
     public private(set) var swallowed = false
+    /// Ở lần xem gần nhất: bộ đệm KHÔNG còn là "lần xem trước cộng thứ vừa chèn" — trang đã báo gì đó về (ô giữ chữ vừa báo
+    /// chữ mới, focus sang ô khác…).
+    public private(set) var pageReported = false
 
     public init() {}
 
@@ -94,24 +105,50 @@ public struct SwallowedKeysWatch {
     /// Một phím vừa tới (chưa xử lý). `caret`: con trỏ bộ đệm báo (nil: ô không cho biết, hay đang có vùng chọn); `now`: lúc
     /// phím được BẤM; `read(location, length)`: chữ của bộ đệm ở vùng đó — nil nếu vùng vượt quá chữ đang có.
     public mutating func keyBegan(caret: Int?, now: Double, read: (Int, Int) -> String?) {
-        let confirmed = last != nil && (barrier.map { $0.key == keys && now - $0.at >= Self.barrierMargin } ?? false)
+        look(caret: caret, now: now, read: read)
+    }
+
+    /// Xem lại bộ đệm giữa hai phím, sau rào của phím vừa rồi (`now`: lúc này): có bằng chứng chưa. Dùng khi một từ đang chờ
+    /// được sửa lại trên dòng lệnh (`Session.webRepairPending`).
+    public mutating func recheck(caret: Int?, now: Double, read: (Int, Int) -> String?) -> Bool {
+        look(caret: caret, now: now, read: read)
+        return swallowed
+    }
+
+    /// Bộ gõ vừa chèn một chuỗi vào ô NGOÀI lúc xử lý phím (lần sửa lại cả từ), ngay sau một lần `recheck`.
+    public mutating func insertedBetweenKeys(_ text: String) {
+        let units = Array(text.utf16)
+        guard !units.isEmpty else { return }
+        pending = units
+        older = last
+        last = units
+    }
+
+    private mutating func look(caret: Int?, now: Double, read: (Int, Int) -> String?) {
+        let confirmed = barrier.map { $0.key == keys && now - $0.at >= Self.barrierMargin } ?? false
+        let hadPrevious = previous != nil
         plausible = false
         swallowed = false
+        pageReported = false
         guard let caret, caret <= Self.window, let before = caret == 0 ? [] : read(0, caret).map({ Array($0.utf16) }),
               before.count == caret else {
             previous = nil
+            pending = nil
+            last = nil
+            older = nil
             intact = false
+            pageReported = hadPrevious
             return
         }
-        // Bộ đệm phải là gì nếu từ phím trước tới giờ trang không báo gì: bộ đệm lúc đó, cộng lần chèn của phím trước nằm
-        // ngay trước con trỏ hiện giờ (phím trước không đưa gì vào ô: y nguyên).
+        // Bộ đệm phải là gì nếu từ lần xem trước tới giờ trang không báo gì: bộ đệm lúc đó, cộng chuỗi vừa chèn nằm ngay
+        // trước con trỏ hiện giờ (không chèn gì: y nguyên).
         var expected: [UInt16]?
         if let previous {
-            if let last {
-                let at = caret - last.count
+            if let pending {
+                let at = caret - pending.count
                 if at >= 0, at <= previous.known.count {
                     var joined = Array(previous.known[..<at])
-                    joined.append(contentsOf: last)
+                    joined.append(contentsOf: pending)
                     joined.append(contentsOf: previous.known[at...])
                     expected = joined
                 }
@@ -130,11 +167,18 @@ public struct SwallowedKeysWatch {
                 known += after
             }
         }
-        // Trang vừa báo lại đúng chuỗi bộ gõ đưa cho terminal ở phím trước (xem trên): bộ đệm chỉ còn chuỗi đó.
+        // Trang vừa báo lại đúng chuỗi bộ gõ đưa cho terminal (xem trên): bộ đệm chỉ còn chuỗi đó.
         var echoed = false
-        if !unbroken, intact, let last, last.count > 1, last.contains(0x7f), caret == last.count, before == last,
+        if !unbroken, intact, let pending, pending.count > 1, pending.contains(0x7f), caret == pending.count, before == pending,
            read(caret, 1) == nil {
             echoed = true
+        }
+        if !unbroken {
+            // Trang đã báo (bộ đệm không còn là "lần trước cộng thứ vừa chèn"): các lần chèn đã ghi không còn nằm ở chỗ bộ
+            // gõ nghĩ — cặp phải là hai lần chèn SAU lần báo này.
+            last = nil
+            older = nil
+            pageReported = hadPrevious && !echoed
         }
         func has(_ part: [UInt16], at start: Int) -> Bool {
             start >= 0 && start + part.count <= known.count && Array(known[start..<(start + part.count)]) == part
@@ -144,11 +188,11 @@ public struct SwallowedKeysWatch {
             let at = caret - last.count
             let shown = has(last, at: at)
             if let older {
-                reversed = unbroken && shown && !has(older, at: at - older.count) && has(older, at: caret)
+                reversed = shown && !has(older, at: at - older.count) && has(older, at: caret)
             }
-            // Lần chèn không rơi vào chỗ con trỏ của phím trước (ô giữ chữ mà trang đã báo thì luôn rơi đúng đó), hoặc nó là
-            // thứ duy nhất trước con trỏ (ký tự đầu của một ô rỗng — hay của một ô nuốt phím).
-            landedBehind = unbroken && at != previous?.caret
+            // Lần chèn không rơi vào chỗ con trỏ của lần xem trước (ô giữ chữ mà trang đã báo thì luôn rơi đúng đó), hoặc nó
+            // là thứ duy nhất trước con trỏ (ký tự đầu của một ô rỗng — hay của một ô nuốt phím).
+            landedBehind = pending != nil && at != previous?.caret
             alone = shown && at == 0
         }
         let pair = confirmed && reversed
@@ -156,20 +200,27 @@ public struct SwallowedKeysWatch {
         swallowed = pair || (confirmed && intact)
         plausible = intact || landedBehind || alone
         previous = Snapshot(known: known, caret: caret)
+        pending = nil
     }
 
     /// Phím vừa xử lý xong. `inserted`: chuỗi nó đưa vào ô theo cách Chromium có đoán (ký tự của phím đi thẳng, chuỗi bộ gõ
-    /// chèn không kèm vùng thay); nil: không gì — phím không ra chữ, phím bị giữ, hay lần thay CÓ vùng (Chromium gửi thẳng
-    /// cho trang, không đoán). `keepsFocus`: phím không đưa gì vào ô nhưng cũng không thể đưa focus đi đâu nếu ô là terminal
-    /// (⏎, ⌫ không kèm phím bổ trợ; lần thay có vùng của chính bộ gõ). `unseen`: trước phím này có click / phím tắt bộ gõ
-    /// không thấy.
-    public mutating func keyEnded(inserted: String?, keepsFocus: Bool = false, unseen: Bool = false) {
+    /// chèn không kèm vùng thay); nil: không gì. `transparent`: phím không chèn gì theo cách đó mà là một lần thay chữ CÓ
+    /// vùng thay của chính bộ gõ (đường ô web) — nó không ngắt cặp (xem trên). `keepsFocus`: phím không đưa gì vào ô nhưng
+    /// cũng không thể đưa focus đi đâu nếu ô là terminal (⏎, ⌫ không kèm phím bổ trợ) — giữ chuỗi còn nguyên, ngắt cặp.
+    /// `unseen`: trước phím này có click / phím tắt bộ gõ không thấy.
+    public mutating func keyEnded(inserted: String?, keepsFocus: Bool = false, transparent: Bool = false, unseen: Bool = false) {
         keys += 1
         plausible = false
         swallowed = false
         let text = inserted.flatMap { $0.isEmpty ? nil : Array($0.utf16) }
-        if unseen || (text == nil && !keepsFocus) { focusMayHaveMoved() }
-        older = last
-        last = text
+        if unseen || (text == nil && !keepsFocus && !transparent) { focusMayHaveMoved() }
+        pending = text
+        if let text {
+            older = last
+            last = text
+        } else if !transparent {
+            older = nil
+            last = nil
+        }
     }
 }
