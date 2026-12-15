@@ -74,9 +74,14 @@ enum AppToolkit {
 
     /// Trình duyệt Chromium mà ô web được theo dõi xem có NUỐT phím không (terminal vẽ trong trang — fx.sh; xem
     /// `SwallowedKeysWatch`): ô nào có bằng chứng thì gõ kiểu terminal, mọi ô khác đi đúng đường ô web như cũ. Chỉ trình duyệt
-    /// người dùng báo và đã chạy trên IME Lab bằng chính bản đó (Helium 0.23, Chromium 159). Gecko (Zen, Firefox) không có ở
-    /// đây: nó không trả lời được câu hỏi đồng bộ nào, nên không có cách phân biệt ô nuốt phím với trang chưa kịp báo.
+    /// người dùng báo và đã chạy trên IME Lab bằng chính bản đó (Helium 0.23, Chromium 159).
     static let swallowTerminalBrowsers: Set<String> = ["net.imput.helium"]
+
+    /// Trình duyệt Gecko được theo dõi bằng dấu mốc (`GeckoSwallowWatch`): Gecko không trả lời được câu hỏi đồng bộ nào và
+    /// bộ đệm của nó không có chữ tự đoán, nên bằng chứng ô nuốt phím phải lấy bằng một ký tự không bề rộng soạn rồi huỷ.
+    /// Chỉ trình duyệt người dùng báo và đã chạy trên IME Lab (Zen). Firefox cùng mã nhập liệu, IME Lab chạy nó bằng
+    /// SWALLOW=all, nhưng chưa ai báo nên chưa bật.
+    static let swallowTerminalGeckoBrowsers: Set<String> = ["app.zen-browser.zen"]
 
     /// Hồ sơ của ứng dụng; lần đầu thì bắt đầu kiểm tra ở luồng nền và tạm coi như ứng dụng thường.
     static func profile(_ bundleID: String) -> Profile {
