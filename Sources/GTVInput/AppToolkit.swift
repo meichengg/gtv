@@ -78,6 +78,10 @@ enum AppToolkit {
     /// đây: nó không trả lời được câu hỏi đồng bộ nào, nên không có cách phân biệt ô nuốt phím với trang chưa kịp báo.
     static let swallowTerminalBrowsers: Set<String> = ["net.imput.helium"]
 
+    /// Trình duyệt Gecko được theo dõi như vậy, bằng dấu mốc (`GeckoSwallowWatch`): Zen (người dùng báo) và Firefox (cùng
+    /// lõi, trình duyệt đối chiếu của IME Lab).
+    static let swallowTerminalGeckoBrowsers: Set<String> = ["app.zen-browser.zen", "org.mozilla.firefox"]
+
     /// Hồ sơ của ứng dụng; lần đầu thì bắt đầu kiểm tra ở luồng nền và tạm coi như ứng dụng thường.
     static func profile(_ bundleID: String) -> Profile {
         if let known = cache[bundleID] { return known }
