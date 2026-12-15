@@ -376,10 +376,14 @@ private final class WtermPage: TextClient {
         return String(decoding: cache.units[lo..<hi], as: UTF16.self)
     }
     func insertText(_ t: String) {
-        plain += t
         cache.guess(t)
+        if inKey { plain += t } else { app(t) }         // ngoài lúc xử lý phím: tới trang ngay
     }
     func replaceText(location: Int, length: Int, with t: String) { ranged.append(t) }
+    private var inKey = false
+    private var recheckSerial = 0
+    /// Số lần bộ gõ sửa lại cả từ trên dòng lệnh.
+    private(set) var repairs = 0
     func replaceViaMarkedText(location: Int, length: Int, with t: String) { XCTFail("ô web không dùng marked text") }
     func setMarkedText(_ t: String) { XCTFail("không gạch chân ở ô web") }
     func currentTime() -> Double { now }
@@ -422,20 +426,26 @@ private final class WtermPage: TextClient {
         tick(ms)
         session.webTerminalStrict = watching
         var style: TerminalStyle?
+        plain = ""
+        ranged = []
+        inKey = true
         if watching {
+            recheckSerial += 1
             watch.keyBegan(caret: cache.caret, now: now) { cache.read($0, $1) }
+            if watch.swallowed, session.webRepairPending, session.repairWebWord(self) != nil { repairs += 1 }
+            if watch.pageReported { session.cancelWebRepair() }
             if watch.plausible, !session.webTerminal { session.recheckWebTerminal() }
             if watch.plausible || session.webTerminal || session.webTerminalIsUndecided { style = .inlineKeyed }
         }
-        plain = ""
-        ranged = []
         let handled = session.handle(k, self, options: options, forceMarked: false, legacy: bytes, web: true,
                                      webTerminalStyle: style)
+        inKey = false
         if session.webTerminal { terminalKeys += 1 }
         let printable = bytes.unicodeScalars.count == 1 && bytes.unicodeScalars.first!.value >= 0x20
             && bytes.unicodeScalars.first!.value != 0x7f
         ranged.forEach(app)                              // ImeCommitText có vùng: tới trang ngay, chữ mới, không xoá gì
         if !handled {
+            if !plain.isEmpty { app(plain) }             // bộ gõ chèn chuỗi rồi phím vẫn đi thẳng: tới trang cùng một lần
             app(bytes)
             if printable { cache.guess(bytes) }
         } else if plain.utf16.count > 1 {
@@ -443,9 +453,25 @@ private final class WtermPage: TextClient {
         } else {
             app(bytes)                                   // keydown của chính phím đó tới trang, trang tự mã hoá
         }
-        if watching {
-            let inserted = !ranged.isEmpty ? nil : !plain.isEmpty ? plain : handled ? nil : (printable ? bytes : nil)
-            watch.keyEnded(inserted: inserted, keepsFocus: keepsFocus || !ranged.isEmpty)
+        guard watching else { return }
+        let typed = printable ? bytes : nil
+        let inserted = !ranged.isEmpty ? nil : !plain.isEmpty ? plain + (handled ? "" : typed ?? "") : handled ? nil : typed
+        watch.keyEnded(inserted: inserted, keepsFocus: keepsFocus, transparent: !ranged.isEmpty)
+        if inserted != nil, session.webRepairPending {
+            // Như InputController: rào sau ký tự vừa gõ, rồi xem lại bộ đệm — có bằng chứng thì sửa từ ngay.
+            let serial = recheckSerial
+            schedule(after: 0.006) { [weak self] in
+                guard let self, self.recheckSerial == serial, self.session.webRepairPending else { return }
+                _ = self.settle()
+                self.schedule(after: 0.004) { [weak self] in
+                    guard let self, self.recheckSerial == serial, self.session.webRepairPending else { return }
+                    guard self.watch.recheck(caret: self.cache.caret, now: self.now, read: { self.cache.read($0, $1) }) else { return }
+                    if let chunk = self.session.repairWebWord(self) {
+                        self.repairs += 1
+                        self.watch.insertedBetweenKeys(chunk)
+                    }
+                }
+            }
         }
     }
 
@@ -540,11 +566,34 @@ final class WebPageTerminalTests: XCTestCase {
         XCTAssertTrue(page.line.contains("2"), page.line)
     }
 
-    /// Giới hạn đã biết: từ ĐẦU TIÊN gõ vào ô mà phím thứ hai đã là phím dấu — chưa đủ hai lần chèn để có bằng chứng, từ đó
-    /// đi đường ô web như trước; các từ sau đúng.
+    /// Bài nghiệm thu: vừa bấm vào terminal, gõ "d9a38ng ca61p" làm từ đầu tiên. Lần sửa đầu rơi vào phím thứ hai — mới một
+    /// ký tự của từ vào ô, chưa có cặp — nên nó đi đường ô web và để lại "dđ9" trên dòng lệnh; ký tự kế tiếp ("a") cho đủ
+    /// cặp ngược, và ngay sau rào của nó bộ gõ sửa lại cả từ. Từ đó gõ kiểu terminal.
     func testVeryFirstWordWithToneOnSecondKey() {
+        for (method, keys) in [(InputMethod.vni, "d9a38ng ca61p "), (.telex, "ddawngr caaps ")] {
+            for ms in [30.0, 90] {
+                let page = WtermPage(method)
+                page.type(keys, ms: ms)
+                XCTAssertEqual(page.line, "đẳng cấp ", "\(method) \(ms) ms")
+                XCTAssertEqual(page.repairs, 1, "\(method) \(ms) ms")
+            }
+        }
+    }
+
+    /// Từ đầu tiên chỉ có một lần sửa, ở phím thứ hai, rồi hết từ: dấu cách là lần chèn thứ hai — sửa lại ngay sau nó.
+    func testFirstWordEditedOnceThenSpace() {
+        for (keys, expect) in [("a1 xin ", "á xin "), ("d9i d9a6u ", "đi đâu "), ("o6 a1 ", "ô á "), ("a1, a2 ", "á, à ")] {
+            let page = WtermPage(.vni)
+            page.type(keys)
+            XCTAssertEqual(page.line, expect, keys.debugDescription)
+        }
+    }
+
+    /// Từ đầu tiên sửa hai lần liền ("a12": á rồi à) trước khi có ký tự thường nào: không sửa lại được từ đó (không có cặp
+    /// trong lúc từ còn sửa được) — từ kế tiếp trở đi đúng.
+    func testFirstWordEditedTwiceInARow() {
         let page = WtermPage(.vni)
-        page.type("d9a38ng ca61p ")
-        XCTAssertTrue(page.line.hasSuffix(" cấp "), page.line)
+        page.type("a12 xin cha2o ")
+        XCTAssertTrue(page.line.hasSuffix("xin chào "), page.line)
     }
 }
