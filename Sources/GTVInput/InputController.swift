@@ -32,6 +32,11 @@ private final class ClientAdapter: TextClient {
     var swallow = SwallowedKeysWatch()
     /// Trong phím đang xử lý bộ gõ đã thay chữ CÓ vùng thay: Chromium gửi thẳng cho trang, không chèn chữ đoán vào bộ đệm.
     var replacedInKey = false
+    #if DEBUG
+    /// Lượt đo của IME Lab (`labProbe` = "term"): mọi ô web đều được trả lời là terminal — xem trình duyệt làm gì với chuỗi
+    /// kiểu terminal (ký tự mồi + ký tự xoá + chữ mới).
+    var forceTerminal = false
+    #endif
     /// Chỗ con trỏ chuột lúc phím trước (toạ độ màn hình): chuột đã dời thì có thể vừa có click sang ô khác.
     var pointerAtLastKey: NSPoint?
     /// Chuỗi bộ gõ đưa cho ô trong phím đang xử lý.
@@ -48,6 +53,9 @@ private final class ClientAdapter: TextClient {
     }
 
     func webTerminal(typedBefore: Bool, atWordStart: Bool) -> Bool? {
+        #if DEBUG
+        if forceTerminal { return true }
+        #endif
         if swallowWatching { return swallowAnswer(atWordStart: atWordStart) }
         guard client != nil, xtermForwards else { return false }
         #if DEBUG
@@ -853,6 +861,19 @@ final class GTVInputController: IMKInputController {
             }
         }
         #if DEBUG
+        let labProbe = web ? UserDefaults.standard.string(forKey: "labProbe") : nil
+        adapter.forceTerminal = labProbe == "term"
+        if labProbe == "term" {
+            webTerminalStyle = .inlineKeyed
+            session.webTerminalStrict = false
+        }
+        if labProbe == "digits", flags.isDisjoint(with: [.command, .control, .option]),
+           let ch = event.characters?.first, event.characters?.count == 1, ch.isNumber {
+            runLabProbe(ch, client: client)
+            return true
+        }
+        #endif
+        #if DEBUG
         // Lượt đo của IME Lab: trang (không phải bộ đệm của Chromium) trả lời gì về ký tự quanh con trỏ — hỏi TRƯỚC khi xử lý
         // phím này, tức sau khi trang đã xử lý mọi phím trước.
         if web, UserDefaults.standard.bool(forKey: "labRectProbe") {
@@ -906,6 +927,15 @@ final class GTVInputController: IMKInputController {
                                      combinedCommit: toolkit.combinedCommit,
                                      clearAfterCommit: toolkit.clearAfterCommit, trustMarked: toolkit.trustMarked,
                                      plainViaCommit: winitNow && toolkit.plainViaCommit, keyText: keyText, web: web, webTerminalStyle: webTerminalStyle)
+        #if DEBUG
+        if labProbe != nil, !handled, let ch = event.characters, ch.count == 1 {
+            let start = ProcessInfo.processInfo.systemUptime
+            labSnap("phím \(ch.debugDescription) đi thẳng", start: start)
+            for delay in [0.002, 0.005, 0.01, 0.02, 0.04, 0.08] {
+                adapter.schedule(after: delay) { [weak self] in self?.labSnap("phím \(ch.debugDescription) đi thẳng", start: start) }
+            }
+        }
+        #endif
         #if DEBUG
         if markedProbe {
             let code = event.keyCode
@@ -1265,6 +1295,95 @@ final class GTVInputController: IMKInputController {
             adapter.scheduleWatchBarrier()
         }
     }
+
+    #if DEBUG
+    /// Lượt đo của IME Lab: bộ đệm của ô lúc này — vùng chọn, vùng đang soạn, chữ đầu bộ đệm (InputMethodKit không trả lời
+    /// vùng dài hơn chữ đang có, nên hỏi ngắn dần).
+    private func labSnap(_ label: String, start: Double) {
+        guard let c = adapter.client else { return }
+        let ms = (ProcessInfo.processInfo.systemUptime - start) * 1000
+        let sel = c.selectedRange(), marked = c.markedRange()
+        var text = "nil"
+        for n in [32, 16, 8, 6, 5, 4, 3, 2, 1] {
+            if let str = c.attributedSubstring(from: NSRange(location: 0, length: n))?.string {
+                text = str.debugDescription
+                break
+            }
+        }
+        DebugLog.write(String(format: "đo +%.1f ms [%@]: sel=%@ marked=%@ đầu bộ đệm=%@", ms, label, NSStringFromRange(sel),
+                              NSStringFromRange(marked), text))
+    }
+
+    /// Lượt đo của IME Lab (`labProbe` = "digits"): mỗi phím số chạy một thí nghiệm với ô web đang gõ và ghi bộ đệm ở các
+    /// mốc sau đó. Trang thử ghi lại mọi sự kiện nó nhận (`?ev=1`).
+    private func runLabProbe(_ digit: Character, client: Client) {
+        let start = ProcessInfo.processInfo.systemUptime
+        let chunk = "Q\u{7f}R"
+        let zwsp = "\u{200B}"
+        func later(_ delays: [Double], _ label: String) {
+            for d in delays { adapter.schedule(after: d) { [weak self] in self?.labSnap("\(digit): \(label)", start: start) } }
+        }
+        func act(after delay: Double, _ label: String, _ work: @escaping (Client) -> Void) {
+            adapter.schedule(after: delay) { [weak self] in
+                guard let self, let c = self.adapter.client else { return }
+                work(c)
+                self.labSnap("\(digit): \(label)", start: start)
+            }
+        }
+        labSnap("\(digit): trước", start: start)
+        switch digit {
+        case "1":       // dấu mốc: soạn một ký tự không bề rộng, 60 ms sau chốt bằng chuỗi có ký tự xoá
+            client.setMarkedText(zwsp, selectionRange: NSRange(location: 1, length: 0), replacementRange: notFound)
+            labSnap("1: sau setMarkedText ZWSP", start: start)
+            later([0.002, 0.005, 0.01, 0.02, 0.04], "chờ dấu mốc")
+            act(after: 0.06, "sau insertText Q␡R (chốt phần đang soạn)") { $0.insertText(chunk, replacementRange: notFound) }
+            later([0.065, 0.08, 0.1, 0.14], "sau chốt")
+        case "2":       // chèn thẳng chuỗi nhiều ký tự có ký tự xoá, không vùng thay
+            client.insertText(chunk, replacementRange: notFound)
+            later([0, 0.002, 0.005, 0.01, 0.02, 0.04, 0.08], "sau insertText Q␡R")
+        case "3":       // như trên nhưng kèm vùng thay = đúng vùng chọn hiện giờ
+            client.insertText(chunk, replacementRange: client.selectedRange())
+            later([0, 0.002, 0.005, 0.01, 0.02, 0.04, 0.08], "sau insertText Q␡R có vùng thay")
+        case "4":       // chèn một ký tự khác ký tự của phím
+            client.insertText("é", replacementRange: notFound)
+            later([0, 0.002, 0.005, 0.01, 0.02, 0.04, 0.08], "sau insertText é")
+        case "5":       // dấu mốc rồi chốt ngay trong cùng phím
+            client.setMarkedText(zwsp, selectionRange: NSRange(location: 1, length: 0), replacementRange: notFound)
+            client.insertText(chunk, replacementRange: notFound)
+            later([0, 0.002, 0.005, 0.01, 0.02, 0.04, 0.08], "sau ZWSP + Q␡R cùng phím")
+        case "6":       // dấu mốc rồi huỷ (soạn chuỗi rỗng) sau 60 ms
+            client.setMarkedText(zwsp, selectionRange: NSRange(location: 1, length: 0), replacementRange: notFound)
+            later([0, 0.002, 0.005, 0.01, 0.02, 0.04], "chờ dấu mốc")
+            act(after: 0.06, "sau setMarkedText rỗng (huỷ)") {
+                $0.setMarkedText("", selectionRange: NSRange(location: 0, length: 0), replacementRange: notFound)
+            }
+            later([0.065, 0.08, 0.1, 0.14], "sau huỷ")
+        case "7":       // chuỗi không có ký tự điều khiển
+            client.insertText("QR", replacementRange: notFound)
+            later([0, 0.002, 0.005, 0.01, 0.02, 0.04, 0.08], "sau insertText QR")
+        case "8":       // hỏi thẳng trang về ô của ký tự (firstRect) — Chromium đi một vòng đồng bộ sang trang
+            let sel = client.selectedRange()
+            for range in [NSRange(location: 0, length: 1), NSRange(location: max(0, sel.location - 1), length: 1),
+                          NSRange(location: sel.location, length: 1), NSRange(location: 1, length: 1),
+                          NSRange(location: 0, length: 0), NSRange(location: sel.location, length: 0)] {
+                var actual = NSRange(location: NSNotFound, length: 0)
+                let t = ProcessInfo.processInfo.systemUptime
+                let r = client.firstRect(forCharacterRange: range, actualRange: &actual)
+                let us = Int((ProcessInfo.processInfo.systemUptime - t) * 1_000_000)
+                DebugLog.write("đo 8: firstRect \(NSStringFromRange(range)) → \(NSStringFromRect(r)) thật=\(NSStringFromRange(actual)) \(us) µs")
+            }
+            for index in [0, 1, 2, sel.location] {
+                var r = NSRect.zero
+                let t = ProcessInfo.processInfo.systemUptime
+                _ = client.attributes(forCharacterIndex: index, lineHeightRectangle: &r)
+                let us = Int((ProcessInfo.processInfo.systemUptime - t) * 1_000_000)
+                DebugLog.write("đo 8: attributes(forCharacterIndex: \(index)) → \(NSStringFromRect(r)) \(us) µs")
+            }
+        default:
+            break
+        }
+    }
+    #endif
 
     /// Một phím vừa tới ô web của trình duyệt đang được theo dõi (`ClientAdapter.swallowWatching`), trước khi xử lý: cho bộ
     /// theo dõi xem bộ đệm. Ô thường mà con trỏ đã ở xa đầu văn bản thì chỉ tốn một lần hỏi con trỏ; còn trong
