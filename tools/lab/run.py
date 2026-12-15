@@ -233,6 +233,12 @@ WTERM_TESTS = [
     # hai lần chèn để có bằng chứng ô nuốt phím, từ đó đi đường ô web như trước.
     ("wterm-limit-first-word", "vni", "d9a38ng ca61p ", "đẳng cấp ", 100),
 ]
+# Lượt đo (LAB_PROBE=digits): bản Debug chạy một thí nghiệm ở mỗi phím số (`runLabProbe` trong InputController) — bộ đệm
+# của trình duyệt ở các mốc sau đó nằm trong nhật ký Debug, sự kiện trang nhận nằm trong `page_events`. Chỉ ghi, không chấm.
+PROBE_TESTS = [(f"probe-{d}", "vni", f"ab{d} ", None, 350) for d in "12345678"] + [
+    ("probe-raw", "vni", "abc de ", None, 120),
+    ("probe-fresh-8", "vni", "a8 ", None, 350),
+]
 # Trang fx.sh thật (`_FxSite`): cùng các bài của trang kiểu wterm, không bài nào có ⏎ (không gửi gì cho mô hình của trang).
 FX_TESTS = [t for t in WTERM_TESTS if "{RET}" not in t[2]]
 # Ô chat kiểu Telegram (field --chat): ứng dụng tự xử lý ⏎ trước bộ gõ rồi xoá trắng ô — bộ gõ còn giữ từ cuối của tin vừa gửi
@@ -306,8 +312,9 @@ CHROMIUMS = ("chrome", "helium")
 # "slate": ô soạn thảo Slate thật (thư viện của ô soạn tin Discord — Dorion, Serein web…), nạp từ unpkg.
 # "wterm": terminal trong trang kiểu wterm (trang fx.sh), xem `WTERM_TESTS`.
 # "fx": trang fx.sh thật (chỉ trình duyệt Chromium — đọc kết quả qua Chrome DevTools Protocol), xem `_FxSite`.
+# "ev" / "wtermev": ô thường / trang kiểu wterm có ghi lại mọi sự kiện trang nhận (lượt đo, xem `PROBE_TESTS`).
 PAGE_KINDS = {"": "", "slow": "?slow=100", "ec": "?ec=1", "ce": "?ce=1", "ac": "?ac=1", "slate": "?slate=1",
-              "wterm": "?wterm=1", "fx": None}
+              "wterm": "?wterm=1", "fx": None, "ev": "?ev=1", "wtermev": "?wterm=1&ev=1"}
 FIREFOX_PREFS = {
     "browser.shell.checkDefaultBrowser": False, "browser.aboutwelcome.enabled": False,
     "browser.startup.homepage_override.mstone": "ignore", "startup.homepage_welcome_url": "",
@@ -1434,6 +1441,26 @@ if (q.get('ec')) {
   if (slow) t.addEventListener('keydown', () => { const e = performance.now() + slow; while (performance.now() < e) {} });
   t.addEventListener('input', send);
 }
+if (q.get('ev')) {
+  // ?ev=1: ghi lại mọi sự kiện bàn phím / soạn chữ / nhập liệu trang nhận (pha capture ở document, trước mọi trình xử lý của
+  // trang), gửi theo lô về máy chủ thử. Ký tự điều khiển và ký tự không bề rộng được viết thành <mã hex>.
+  let seq = 0, queue = [];
+  const esc = v => v == null ? null : String(v).replace(/[\\x00-\\x1f\\x7f\\u200b]/g, c => '<' + c.charCodeAt(0).toString(16) + '>');
+  const log = e => {
+    const a = document.activeElement;
+    queue.push(JSON.stringify({n: ++seq, t: Math.round(performance.now()), type: e.type, key: esc(e.key), code: e.code,
+      keyCode: e.keyCode, composing: e.isComposing, data: esc(e.data), inputType: e.inputType,
+      value: a && 'value' in a ? esc(a.value) : undefined}));
+  };
+  for (const type of ['keydown', 'keypress', 'beforeinput', 'input', 'compositionstart', 'compositionupdate', 'compositionend'])
+    document.addEventListener(type, log, {capture: true});
+  setInterval(() => {
+    if (!queue.length) return;
+    const body = queue.join('\\n') + '\\n';
+    queue = [];
+    fetch('/ev', {method: 'POST', body});
+  }, 40);
+}
 setInterval(async () => {
   focus();
   const c = await (await fetch('/cmd')).text();
@@ -1471,6 +1498,9 @@ if (!deferReady) fetch('/ready', {method: 'POST', body: '1'});
                 body = self.rfile.read(n).decode("utf-8", "replace")
                 if self.path == "/t":
                     out_file.write_text(body, encoding="utf-8")
+                elif self.path == "/ev":
+                    with open(str(out_file) + ".ev", "a", encoding="utf-8") as f:
+                        f.write(body)
                 elif self.path == "/ready":
                     ready.write_text("ready")
                 self._reply()
@@ -1718,7 +1748,10 @@ def run_app_suite(app, only=None, tag=None):
                 return [{"terminal": app, "test": "-", "error": "trang fx.sh thật chỉ đọc được ở trình duyệt Chromium"}]
             web = _FxSite(out_file, ready) if kind == "fx" else _Web(out_file, ready)
             tests = {"": CHROME_TESTS, "slow": CHROME_SLOW_TESTS, "ac": WEB_AC_TESTS, "fx": FX_TESTS,
-                     "slate": SLATE_TESTS + WEB_EDIT_TESTS, "wterm": WTERM_TESTS}.get(kind, WEB_EDIT_TESTS)
+                     "slate": SLATE_TESTS + WEB_EDIT_TESTS, "wterm": WTERM_TESTS, "wtermev": WTERM_TESTS,
+                     "ev": CHROME_TESTS}.get(kind, WEB_EDIT_TESTS)
+            if os.environ.get("LAB_PROBE") == "digits":
+                tests = PROBE_TESTS
             open_browser(name, _FxSite.URL if kind == "fx" else f"http://127.0.0.1:{web.port}/{PAGE_KINDS[kind]}")
             bid, pid = BROWSERS[name][1], None
         else:
@@ -1777,7 +1810,7 @@ def run_app_suite(app, only=None, tag=None):
                     raise RuntimeError(f"ô {app} không ở phía trước (front={front()}, pid={front_pid()})")
                 configure(method, "auto")
                 ensure_mode(bid, "vi")
-                if browser and browser[1] in ("slate", "wterm", "fx"):
+                if browser and browser[1] in ("slate", "wterm", "fx", "wtermev"):
                     # Bài trước có thể kết thúc giữa một từ (không có dấu cách): một phím mũi tên cho bộ gõ biết từ đó đã hết —
                     # như ⏎ gửi tin hay ⌘⌫ ở ứng dụng thật — trước khi trang tự xoá ô. Không thì bài sau bắt đầu bằng "bộ gõ
                     # còn nhớ một từ mà ô đã trống", không phải kịch bản đang thử.
@@ -1785,6 +1818,8 @@ def run_app_suite(app, only=None, tag=None):
                     time.sleep(0.2)
                 clear_field(out_file, web)
                 mark = log_mark()
+                ev_file = pathlib.Path(str(out_file) + ".ev")
+                ev_from = ev_file.stat().st_size if ev_file.exists() else 0
                 if app.startswith("swing"):
                     append_events(out_file, f"=== {name}")
                 marked_flag = pathlib.Path(str(out_file) + ".marked")
@@ -1802,6 +1837,13 @@ def run_app_suite(app, only=None, tag=None):
                 if underline:
                     r["underline"] = underline
                 r.update(ime_seen(mark, None if app.startswith("swing") else bid))
+                if browser and ev_file.exists():
+                    with open(ev_file, encoding="utf-8") as f:
+                        f.seek(ev_from)
+                        r["page_events"] = [l.strip() for l in f.read().splitlines() if l.strip()][:260]
+                if browser and os.environ.get("LAB_PROBE"):
+                    r["probe_log"] = [re.sub(r"^\S+ ", "", l)[:230] for l in log_since(mark).splitlines()
+                                      if " đo " in l or l.split(" ", 1)[-1].startswith("đo ") or " phím " in l][:260]
                 if browser:
                     r.update(web_flash(mark))
                     # Số phím đi đường "terminal trong ô web": ở trang thường phải là 0.
@@ -2126,6 +2168,11 @@ def main():
     # SWALLOW=all: theo dõi ô nuốt phím (terminal vẽ trong trang, `SwallowedKeysWatch`) ở mọi ô web Chromium — Chrome thay
     # cho trình duyệt thật; SWALLOW=off: lượt đối chứng, không theo dõi ở đâu cả (đường ô web như 1.15.4). Không đặt: như
     # bản phát hành (chỉ Helium).
+    # LAB_PROBE=digits: mỗi phím số chạy một thí nghiệm (`PROBE_TESTS`); LAB_PROBE=term: mọi ô web được gõ kiểu terminal.
+    if os.environ.get("LAB_PROBE") in ("digits", "term"):
+        sh(["defaults", "write", "com.gtv.inputmethod.GTV", "labProbe", "-string", os.environ["LAB_PROBE"]])
+    else:
+        sh(["defaults", "delete", "com.gtv.inputmethod.GTV", "labProbe"])
     if os.environ.get("SWALLOW") in ("all", "off"):
         sh(["defaults", "write", "com.gtv.inputmethod.GTV", "labSwallow", "-string", os.environ["SWALLOW"]])
     else:
