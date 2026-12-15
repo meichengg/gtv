@@ -78,6 +78,12 @@ enum AppToolkit {
     /// đây: nó không trả lời được câu hỏi đồng bộ nào, nên không có cách phân biệt ô nuốt phím với trang chưa kịp báo.
     static let swallowTerminalBrowsers: Set<String> = ["net.imput.helium"]
 
+    /// Trình duyệt Gecko được theo dõi bằng dấu mốc (`GeckoSwallowWatch`). CHƯA bật ở đâu: IME Lab 49492805182 cho thấy
+    /// dấu mốc không phải bằng chứng ở trang chậm — tiến trình cha của Gecko tự đưa phần đang soạn vào bộ đệm trước khi
+    /// trang xử lý, nên "bộ đệm chỉ có dấu mốc" cũng đúng với một ô thường chưa kịp báo ký tự vừa gõ (trang bận 100 ms mỗi
+    /// phím: ô thường nhận ký tự xoá — "d9␡␡đa3␡␡ả…"). Chỉ bản Debug của IME Lab bật được (SWALLOW=all).
+    static let swallowTerminalGeckoBrowsers: Set<String> = []
+
     /// Hồ sơ của ứng dụng; lần đầu thì bắt đầu kiểm tra ở luồng nền và tạm coi như ứng dụng thường.
     static func profile(_ bundleID: String) -> Profile {
         if let known = cache[bundleID] { return known }
