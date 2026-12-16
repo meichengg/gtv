@@ -371,6 +371,14 @@ private final class ChromiumField: TextClient {
     /// Phần nối với phiên gõ làm đúng như InputController.
     var swallowWatch = false
     var swallow = SwallowedKeysWatch()
+    /// Ô căn phải: con trỏ trên màn hình đứng yên khi gõ (chữ dài ra về bên trái).
+    var rightAligned = false
+    /// Chỗ con trỏ trên màn hình theo trình duyệt: lấy từ lần trang báo gần nhất, không có phần đoán.
+    private var reportedCaret = 0
+    private var screenAtLastKey: Int?
+    private var swallowLastKeyAt: Double?
+    /// Như `ClientAdapter.swallowUnmoved`.
+    private var unmoved = false
     private var swallowStyle: TerminalStyle?
     /// Trong phím đang xử lý bộ gõ đã thay chữ có vùng thay (Chromium không chèn chữ đoán cho lần thay đó).
     private var replacedInKey = false
@@ -393,7 +401,7 @@ private final class ChromiumField: TextClient {
         terminalAsks += 1
         if swallowWatch {
             if atWordStart { return swallow.plausible ? nil : false }
-            return swallow.swallowed
+            return swallow.swallowed ? true : unmoved ? nil : false
         }
         guard forwards else { return false }            // ứng dụng xterm.js nguyên bản: ô có con trỏ trên màn hình — ô thường
         let head = String(decoding: cUnits.prefix(cCaret), as: UTF16.self)
@@ -453,6 +461,20 @@ private final class ChromiumField: TextClient {
         snapshots = []
         watch.settled(at: now)
         swallow.settled(at: now)
+        if swallowWatch, session.webRepairPending {
+            // Như InputController (`swallowBarrierAnswered`): một nhịp sau rào, xem lại bộ đệm.
+            let serial = swallowRecheck
+            schedule(after: 0.004) { [weak self] in
+                guard let self, self.swallowRecheck == serial, self.session.webRepairPending else { return }
+                let near = self.cLen == 0
+                let proof = self.swallow.recheck(caret: near ? self.cCaret : nil, now: self.now) { location, length in
+                    guard location >= 0, length > 0, location + length <= self.cUnits.count else { return nil }
+                    return String(decoding: self.cUnits[location..<(location + length)], as: UTF16.self)
+                }
+                if self.swallow.pageReported { self.session.cancelWebRepair() }
+                if proof, let chunk = self.session.repairWebWord(self) { self.swallow.insertedBetweenKeys(chunk) }
+            }
+        }
         return true
     }
     /// Đang trong keyDown của một phím (bộ gõ đang xử lý nó).
@@ -506,11 +528,18 @@ private final class ChromiumField: TextClient {
         swallowStyle = nil
         session.webTerminalStrict = swallowWatch
         if swallowWatch {
+            let barrierAge = swallow.barrierAge(at: now)
             swallow.keyBegan(caret: cLen == 0 ? cCaret : nil, now: now) { location, length in
                 // Như InputMethodKit: vùng hỏi vượt quá chữ bộ đệm đang có thì không trả lời.
                 guard location >= 0, length > 0, location + length <= cUnits.count else { return nil }
                 return String(decoding: cUnits[location..<(location + length)], as: UTF16.self)
             }
+            let screen: Int? = cLen == 0 && cCaret <= SwallowedKeysWatch.window ? (rightAligned ? 0 : reportedCaret) : nil
+            let settledLongAgo = (barrierAge ?? -1) >= 0.03
+            unmoved = swallow.plausible && !swallow.swallowed && settledLongAgo && screen != nil && screen == screenAtLastKey
+            let fresh = settledLongAgo || swallowLastKeyAt.map { now - $0 >= 0.3 } ?? true
+            screenAtLastKey = fresh ? screen : nil
+            swallowLastKeyAt = now
             swallowRecheck += 1
             givenInKey = ""
             if swallow.swallowed, session.webRepairPending { _ = session.repairWebWord(self) }
@@ -547,16 +576,8 @@ private final class ChromiumField: TextClient {
                 // Như InputController: rào sau ký tự vừa gõ, rồi xem lại bộ đệm.
                 let serial = swallowRecheck
                 schedule(after: 0.006) { [weak self] in
-                    guard let self, self.swallowRecheck == serial, self.session.webRepairPending, self.settle() else { return }
-                    self.schedule(after: 0.004) { [weak self] in
-                        guard let self, self.swallowRecheck == serial, self.session.webRepairPending else { return }
-                        let near = self.cLen == 0
-                        let proof = self.swallow.recheck(caret: near ? self.cCaret : nil, now: self.now) { location, length in
-                            guard location >= 0, length > 0, location + length <= self.cUnits.count else { return nil }
-                            return String(decoding: self.cUnits[location..<(location + length)], as: UTF16.self)
-                        }
-                        if proof, let chunk = self.session.repairWebWord(self) { self.swallow.insertedBetweenKeys(chunk) }
-                    }
+                    guard let self, self.swallowRecheck == serial, self.session.webRepairPending else { return }
+                    _ = self.settle()
                 }
             }
         }
@@ -577,7 +598,10 @@ private final class ChromiumField: TextClient {
             snapshots = []
         }
     }
-    func report(_ s: Snap) { cUnits = s.units; cCaret = s.caret; cLen = s.len; base = s.caret; cacheReported = true }
+    func report(_ s: Snap) {
+        cUnits = s.units; cCaret = s.caret; cLen = s.len; base = s.caret; cacheReported = true
+        reportedCaret = s.caret
+    }
 
     /// Thời gian trôi tới phím kế tiếp: trang báo những gì tới hạn, timer tới hạn chạy.
     func tick(_ ms: Double) {
