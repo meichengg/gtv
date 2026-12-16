@@ -158,6 +158,15 @@ private final class SlateLikeField: TextClient {
         units = []
         caret = 0
     }
+
+    /// WebKit gắn bộ gõ muộn: `raw` do người dùng gõ đi thẳng vào trang (không qua bộ gõ), rồi bộ gõ mới được gắn vào ô.
+    /// `resumes`: GTVInput báo phím kế tiếp là phím đầu tiên sau khi gắn (`Session.resumeTypedBeforeAttach`).
+    func typedBeforeAttach(_ raw: String, resumes: Bool = true) {
+        for k in raw { insertText(String(k)) }
+        session.reset()
+        session.fieldChanged()
+        if resumes { session.resumeTypedBeforeAttach(maxLetters: 3) }
+    }
 }
 
 /// Ô có bộ đệm chậm như Chromium / Electron: bộ gõ đọc vị trí con trỏ và chữ từ một bản chụp chỉ cập nhật khi `flush()`
@@ -371,6 +380,14 @@ private final class ChromiumField: TextClient {
     /// Phần nối với phiên gõ làm đúng như InputController.
     var swallowWatch = false
     var swallow = SwallowedKeysWatch()
+    /// Ô căn phải: con trỏ trên màn hình đứng yên khi gõ (chữ dài ra về bên trái).
+    var rightAligned = false
+    /// Chỗ con trỏ trên màn hình theo trình duyệt: lấy từ lần trang báo gần nhất, không có phần đoán.
+    private var reportedCaret = 0
+    private var screenAtLastKey: Int?
+    private var swallowLastKeyAt: Double?
+    /// Như `ClientAdapter.swallowUnmoved`.
+    private var unmoved = false
     private var swallowStyle: TerminalStyle?
     /// Trong phím đang xử lý bộ gõ đã thay chữ có vùng thay (Chromium không chèn chữ đoán cho lần thay đó).
     private var replacedInKey = false
@@ -393,7 +410,7 @@ private final class ChromiumField: TextClient {
         terminalAsks += 1
         if swallowWatch {
             if atWordStart { return swallow.plausible ? nil : false }
-            return swallow.swallowed
+            return swallow.swallowed ? true : unmoved ? nil : false
         }
         guard forwards else { return false }            // ứng dụng xterm.js nguyên bản: ô có con trỏ trên màn hình — ô thường
         let head = String(decoding: cUnits.prefix(cCaret), as: UTF16.self)
@@ -453,6 +470,20 @@ private final class ChromiumField: TextClient {
         snapshots = []
         watch.settled(at: now)
         swallow.settled(at: now)
+        if swallowWatch, session.webRepairPending {
+            // Như InputController (`swallowBarrierAnswered`): một nhịp sau rào, xem lại bộ đệm.
+            let serial = swallowRecheck
+            schedule(after: 0.004) { [weak self] in
+                guard let self, self.swallowRecheck == serial, self.session.webRepairPending else { return }
+                let near = self.cLen == 0
+                let proof = self.swallow.recheck(caret: near ? self.cCaret : nil, now: self.now) { location, length in
+                    guard location >= 0, length > 0, location + length <= self.cUnits.count else { return nil }
+                    return String(decoding: self.cUnits[location..<(location + length)], as: UTF16.self)
+                }
+                if self.swallow.pageReported { self.session.cancelWebRepair() }
+                if proof, let chunk = self.session.repairWebWord(self) { self.swallow.insertedBetweenKeys(chunk) }
+            }
+        }
         return true
     }
     /// Đang trong keyDown của một phím (bộ gõ đang xử lý nó).
@@ -506,11 +537,18 @@ private final class ChromiumField: TextClient {
         swallowStyle = nil
         session.webTerminalStrict = swallowWatch
         if swallowWatch {
+            let barrierAge = swallow.barrierAge(at: now)
             swallow.keyBegan(caret: cLen == 0 ? cCaret : nil, now: now) { location, length in
                 // Như InputMethodKit: vùng hỏi vượt quá chữ bộ đệm đang có thì không trả lời.
                 guard location >= 0, length > 0, location + length <= cUnits.count else { return nil }
                 return String(decoding: cUnits[location..<(location + length)], as: UTF16.self)
             }
+            let screen: Int? = cLen == 0 && cCaret <= SwallowedKeysWatch.window ? (rightAligned ? 0 : reportedCaret) : nil
+            let settledLongAgo = (barrierAge ?? -1) >= 0.03
+            unmoved = swallow.plausible && !swallow.swallowed && settledLongAgo && screen != nil && screen == screenAtLastKey
+            let fresh = settledLongAgo || swallowLastKeyAt.map { now - $0 >= 0.3 } ?? true
+            screenAtLastKey = fresh ? screen : nil
+            swallowLastKeyAt = now
             swallowRecheck += 1
             givenInKey = ""
             if swallow.swallowed, session.webRepairPending { _ = session.repairWebWord(self) }
@@ -547,16 +585,8 @@ private final class ChromiumField: TextClient {
                 // Như InputController: rào sau ký tự vừa gõ, rồi xem lại bộ đệm.
                 let serial = swallowRecheck
                 schedule(after: 0.006) { [weak self] in
-                    guard let self, self.swallowRecheck == serial, self.session.webRepairPending, self.settle() else { return }
-                    self.schedule(after: 0.004) { [weak self] in
-                        guard let self, self.swallowRecheck == serial, self.session.webRepairPending else { return }
-                        let near = self.cLen == 0
-                        let proof = self.swallow.recheck(caret: near ? self.cCaret : nil, now: self.now) { location, length in
-                            guard location >= 0, length > 0, location + length <= self.cUnits.count else { return nil }
-                            return String(decoding: self.cUnits[location..<(location + length)], as: UTF16.self)
-                        }
-                        if proof, let chunk = self.session.repairWebWord(self) { self.swallow.insertedBetweenKeys(chunk) }
-                    }
+                    guard let self, self.swallowRecheck == serial, self.session.webRepairPending else { return }
+                    _ = self.settle()
                 }
             }
         }
@@ -577,7 +607,10 @@ private final class ChromiumField: TextClient {
             snapshots = []
         }
     }
-    func report(_ s: Snap) { cUnits = s.units; cCaret = s.caret; cLen = s.len; base = s.caret; cacheReported = true }
+    func report(_ s: Snap) {
+        cUnits = s.units; cCaret = s.caret; cLen = s.len; base = s.caret; cacheReported = true
+        reportedCaret = s.caret
+    }
 
     /// Thời gian trôi tới phím kế tiếp: trang báo những gì tới hạn, timer tới hạn chạy.
     func tick(_ ms: Double) {
@@ -3016,6 +3049,60 @@ final class SessionTests: XCTestCase {
         XCTAssertEqual(f.text, "đẳng tuyệt đối")
     }
 
+    /// Dorion (nhật ký máy người dùng 2026-12-16): chọn kênh rồi gõ ngay — ký tự đầu đi thẳng vào trang trước khi WebKit gắn
+    /// bộ gõ vào ô, bộ gõ thấy phím thứ hai là phím đầu tiên. "d9a38ng" ra "d9ẳng". Bộ gõ gõ tiếp vào chữ cái đứng ngay trước
+    /// con trỏ.
+    func testFirstLetterTypedBeforeLateAttach() {
+        let rows: [(InputMethod, String, String, String)] = [
+            (.vni, "d", "9a38ng ca61p ", "đẳng cấp "), (.telex, "d", "dawngr caaps ", "đẳng cấp "),
+            (.vni, "t", "ie61ng vie65t ", "tiếng việt "), (.telex, "q", "uas ", "quá "), (.vni, "a", "1 ", "á "),
+            (.vni, "x", "in cha2o ", "xin chào "), (.vni, "D", "9a5i ", "Đại "), (.vni, "to", "6i ", "tôi "),
+        ]
+        for (method, raw, keys, expect) in rows {
+            for gap in [0.04, 0.12, 0.3] {
+                let f = SlateLikeField()
+                f.options.method = method
+                f.typedBeforeAttach(raw)
+                f.type(keys, gap: gap)
+                XCTAssertEqual(f.text, expect, "\(raw)+\(keys.debugDescription) \(method) \(gap)")
+            }
+        }
+        // Đối chứng: không có bước đó thì đúng lỗi người dùng báo.
+        let old = SlateLikeField()
+        old.options.method = .vni
+        old.typedBeforeAttach("d", resumes: false)
+        old.type("9a38ng ")
+        XCTAssertEqual(old.text, "d9ẳng ")
+    }
+
+    /// Chữ có sẵn trước con trỏ không phải thứ vừa gõ thì không bị đụng tới: dài hơn 3 chữ cái, có dấu sẵn, có chữ số, hay
+    /// đứng sau một chữ cái khác — từ gõ thêm bắt đầu ở con trỏ như mọi lần. Và chỉ phím ĐẦU TIÊN sau khi gắn mới đọc lại.
+    func testLateAttachLeavesExistingTextAlone() {
+        func after(_ existing: String, _ keys: String, method: InputMethod = .vni) -> String {
+            let f = SlateLikeField()
+            f.options.method = method
+            f.typedBeforeAttach(existing)
+            f.type(keys)
+            return f.text
+        }
+        XCTAssertEqual(after("xin chao", "2 "), "xin chao2 ", "từ dài hơn 3 chữ cái: chữ có từ trước")
+        XCTAssertEqual(after("xin đa", "3 "), "xin đa3 ", "có dấu sẵn: không phải phím vừa lọt")
+        XCTAssertEqual(after("a1", "b2 "), "a1b2 ", "có chữ số")
+        XCTAssertEqual(after("xin ", "d9i "), "xin đi ", "trước con trỏ là dấu cách: từ mới như thường")
+        XCTAssertEqual(after("", "d9i "), "đi ", "ô rỗng")
+        XCTAssertEqual(after("ban", " a1 "), "ban á ", "phím đầu là dấu cách: không đụng từ có sẵn")
+        XCTAssertEqual(after("comment", "s ", method: .telex), "comments ", "từ tiếng Anh dài")
+        // Phím thứ hai trở đi không đọc lại nữa.
+        let f = SlateLikeField()
+        f.options.method = .vni
+        f.typedBeforeAttach("xin ")
+        f.type("d9i ")
+        f.clearedByPage()
+        f.typedBeforeAttach("o", resumes: false)
+        f.type("6 ")
+        XCTAssertEqual(f.text, "o6 ")
+    }
+
     func testSlateLikeFieldFastAndTelex() {
         for gap in [0.03, 0.12, 0.4] {
             let f = SlateLikeField()
@@ -4067,6 +4154,43 @@ final class SessionTests: XCTestCase {
             }
         }
         XCTAssertEqual(runs, scripts.count * 3 * 2 * 2 * 2 * 2)
+    }
+
+    /// Ô thường mà con trỏ trên màn hình KHÔNG dời khi gõ (ô căn phải) trong trình duyệt có theo dõi ô nuốt phím: từ đầu
+    /// tiên của ô rỗng mà phím thứ hai đã là phím dấu thì được trả lời "chưa nói được" — phím đi nguyên văn rồi đường ô web
+    /// sửa lại ngay khi trang báo chữ về. Chữ cuối cùng phải y như khi không theo dõi, không ký tự xoá nào được gửi, không
+    /// phím nào đi đường terminal; trên đường đi chỉ được có thêm trạng thái chữ thô của chính từ đó.
+    func testSwallowWatchRightAlignedFieldGetsTheSameText() {
+        let scripts: [(InputMethod, String)] = [
+            (.vni, "d9a38ng ca61p tuye65t d9o61i "), (.vni, "a1 o6ng u7o71c "), (.vni, "o6 a1 u7 d9 "),
+            (.telex, "ddawngr caaps "), (.vni, "d9i⌫⌫d9a6u "), (.vni, "xin cha2o ca1c ba5n "), (.vni, "a12 o6 "),
+        ]
+        var undecided = 0
+        for (method, keys) in scripts {
+            for lag in 0...2 {
+                for step in [35.0, 90, 160] {
+                    for atZero in [false, true] {
+                        func run(_ watching: Bool) -> ChromiumField {
+                            let f = web(method, lag: lag, step: step)
+                            f.canSettle = true
+                            f.guessAtZero = atZero
+                            f.rightAligned = true
+                            f.swallowWatch = watching
+                            f.type(keys)
+                            f.finish()
+                            return f
+                        }
+                        let plain = run(false), watched = run(true)
+                        let label = "\(keys.debugDescription) \(method), chậm \(lag) phím, \(step) ms, đoán ở đầu \(atZero)"
+                        XCTAssertEqual(watched.text, plain.text, label)
+                        XCTAssertEqual(watched.deletesSent, 0, label)
+                        XCTAssertFalse(watched.session.webTerminal, label)
+                        if watched.shown != plain.shown { undecided += 1 }
+                    }
+                }
+            }
+        }
+        XCTAssertTrue(undecided > 0, "bài này phải có lần đi nhánh \"chưa nói được\"")
     }
 
     /// Claude desktop (nhật ký 2026-11-19): ⌫ lùi vào chữ cũ sau một lúc nghỉ (chuỗi dựng lại từ bộ đệm), gõ tiếp, nghỉ, ⌥⌫ rồi
