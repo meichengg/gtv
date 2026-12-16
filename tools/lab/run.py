@@ -314,13 +314,17 @@ BROWSERS = {
     "chrome": (CHROME, CHROME_ID),
     # Helium (Chromium; trình duyệt người dùng gõ ở fx.sh — đúng bản họ dùng, cài bằng cask helium-browser).
     "helium": ("/Applications/Helium.app", "net.imput.helium"),
+    # Brave: một bản Chromium của hãng khác, để chắc cách nhận ra ô nuốt phím không dựa vào riêng Chrome / Helium.
+    "brave": ("/Applications/Brave Browser.app", "com.brave.Browser"),
     # Gecko (Firefox, Zen): trả lời bộ gõ từ một bộ đệm chỉ cập nhật khi trang báo về, không hỏi đồng bộ sang trang được.
     "firefox": ("/Applications/Firefox.app", "org.mozilla.firefox"),
     "zen": ("/Applications/Zen.app", "app.zen-browser.zen"),
+    # LibreWolf (Gecko, bật sẵn chống lấy dấu vân tay — privacy.resistFingerprinting): trình duyệt người dùng báo lỗi fx.sh.
+    "librewolf": ("/Applications/LibreWolf.app", "net.librewolf.librewolf"),
     # WebKit (Safari; cùng lõi với WKWebView của các ứng dụng Tauri như Dorion).
     "safari": ("/Applications/Safari.app", "com.apple.Safari"),
 }
-CHROMIUMS = ("chrome", "helium")
+CHROMIUMS = ("chrome", "helium", "brave")
 # "slate": ô soạn thảo Slate thật (thư viện của ô soạn tin Discord — Dorion, Serein web…), nạp từ unpkg.
 # "wterm": terminal trong trang kiểu wterm (trang fx.sh), xem `WTERM_TESTS`.
 # "fx": trang fx.sh thật (chỉ trình duyệt Chromium — đọc kết quả qua Chrome DevTools Protocol), xem `_FxSite`.

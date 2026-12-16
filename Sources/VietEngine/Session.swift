@@ -256,6 +256,8 @@ public final class Session {
     private var webRepair: (count: Int, intended: String?, tail: String)?
     /// Chữ lần thay có vùng thay gần nhất đưa vào ô trong phím đang xử lý (`webReplace`).
     private var webReplacedText: String?
+    /// Chữ định gõ của từ vừa thành "còn nợ" (`webShadowCarry`).
+    private var webCarried: String?
 
     /// Có một từ đang chờ được sửa lại nếu ô hoá ra là ô nuốt phím.
     public var webRepairPending: Bool { webTerminalStrict && webRepair != nil }
@@ -2258,12 +2260,14 @@ public final class Session {
                 startWebWord(client, options: options, resume: resume, dropped: dropped, left: left)
                 webWordEdited = !engine.isEmpty         // gõ tiếp một từ có sẵn trên trang: không phải chỉ các phím vừa gõ
             }
-            if webShadow != nil {
-                webRepair = nil
+            if let shown = webShadow {
                 // Vẫn chưa biết từ nằm đâu: phím này cũng đi nguyên văn, `engine` gõ tiếp từ định gõ.
+                let repairing = webRepair != nil
+                webRepair = nil
                 guard engine.process(ch) != nil else {
                     if Self.producesText(ch), !"\r\n\t".contains(ch), webShadowCarry(ch) {
                         // Hết từ bằng dấu cách / dấu câu mà trang chưa cho thấy nó: từ đó còn nợ, sửa cùng từ sau khi có bằng chứng.
+                        if repairing, let intended = webCarried { webRepair = (shown.unicodeScalars.count, intended, String(ch)) }
                         webNoteInsert(String(ch))
                         webShadowWatch(client)
                         return false
@@ -2273,8 +2277,9 @@ public final class Session {
                     if Self.producesText(ch) { webNoteInsert(String(ch)) }
                     return false
                 }
-                let page = (webShadow ?? "") + String(ch)
+                let page = shown + String(ch)
                 webShadow = page
+                if repairing { webRepair = (page.unicodeScalars.count, nil, "") }
                 webPush(webBefore + page)
                 web?.caret = anchor + page.utf16.count
                 webNoteInsert(String(ch))
@@ -2627,6 +2632,11 @@ public final class Session {
                 // keydown rồi lại nhận cả chữ bộ gõ chèn: chèn là ký tự ra hai lần ("d99" — IME Lab 49492798698).
                 trace?("ô web: chưa rõ ô là terminal hay ô thường — phím đi nguyên văn, có bằng chứng thì sửa lại")
                 webShadowStart(client, old: old, typed: typed, insert: !webGuessFree)
+                // Trình duyệt Chromium: nếu ô hoá ra nuốt phím thì dòng lệnh đang có đúng các phím đã gõ — GTVInput xem lại
+                // ngay sau rào của phím này và gọi `repairWebWord`, không đợi phím kế tiếp.
+                if webTerminalStrict, !webGuessFree, let shown = webShadow {
+                    webRepair = (shown.unicodeScalars.count, nil, "")
+                }
                 return !webGuessFree
             }
         }
@@ -2963,6 +2973,7 @@ public final class Session {
         var intended = finished.text
         if case let .replace(_, new) = finished.action { intended = new }
         let sep = String(ch)
+        webCarried = intended
         var owed = webOwedValid ?? ("", "")
         owed.raw += page + sep
         owed.intended += intended + sep
