@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""Chốt chặn "lỗi cũ không được tái lại": chấm các hàng lab giữ từng lỗi người dùng đã báo.
+
+    guard.py <thư mục kết quả lab> [<thư mục> ...]
+
+Mỗi thư mục là một lượt IME Lab đã tải về (có `results.json` ở đâu đó bên trong). Mỗi mục trong `GUARDS` là một lỗi đã sửa,
+kèm các hàng (ô / bài, theo mẫu `fnmatch`) phải ĐỖ và số hàng tối thiểu phải có mặt — thiếu hàng cũng là trượt, để một lượt
+bỏ sót ứng dụng không thể qua chốt. Hàng chỉ ghi (không có `expect`) không tính.
+
+Dùng trước MỖI lần phát hành, trên các lượt chạy đúng cây mã sắp phát hành. Thoát mã 1 nếu có mục nào trượt.
+"""
+import fnmatch
+import glob
+import json
+import sys
+
+# (lỗi người dùng báo, [(mẫu ô, mẫu bài), ...], số hàng tối thiểu)
+GUARDS = [
+    ("fx.sh ở Helium / Chromium: không gõ được dấu — \"cha2o cha2ào\" (2026-12-11)",
+     [("helium*wterm*", "wterm-*"), ("helium*fx*", "wterm-*"), ("chrome*wterm*", "wterm-*"), ("chrome*fx*", "wterm-*"),
+      ("brave*wterm*", "wterm-*"), ("brave*fx*", "wterm-*")], 200),
+    ("fx.sh ở Zen / Firefox / LibreWolf: \"d99a38ng cap11\" (2026-12-11, 2026-12-16)",
+     [("zen*wterm*", "wterm-*"), ("zen*fx*", "wterm-*"), ("firefox*wterm*", "wterm-*"), ("firefox*fx*", "wterm-*"),
+      ("librewolf*wterm*", "wterm-*"), ("librewolf*fx*", "wterm-*")], 220),
+    ("Từ đầu tiên sau khi bấm vào terminal trong trang: \"dđ9a3ảẳ8ng\" (2026-12-15, 2026-12-16)",
+     [("*wterm*", "wterm-limit-first-word"), ("*fx*", "wterm-limit-first-word"),
+      ("*wterm*", "wterm-cold-*"), ("*fx*", "wterm-cold-*")], 140),
+    ("Dorion: chọn kênh rồi gõ \"đẳng\" ra \"d9ẳng\" — WebKit gắn bộ gõ muộn (2026-12-16)",
+     [("safari*", "late-focus-*"), ("safari*", "late-attach-*")], 24),
+    ("Dorion / Discord: từ đầu của mỗi tin đi nguyên văn ở trình soạn Slate (2026-12-08)",
+     [("*slate*", "slate-*")], 40),
+    ("Ô có gợi ý tự điền: gợi ý dính lại thành chữ thật (\"á xyz\")",
+     [("*ac*", "ac-*")], 30),
+    ("RustCord / Serein (winit): gõ dấu, ⌥⌫ rồi gõ tiếp (2026-12-08, 2026-12-09)",
+     [("rustcord*", "*")], 20),
+    ("Terminal của Orca: gõ kiểu terminal, ô ghi chú gõ như ô thường",
+     [("orca*", "*")], 40),
+]
+
+
+# Giới hạn đã biết, ghi công khai trong README: hàng khớp ở đây không tính vào chốt (vẫn được in ra, kèm kết quả).
+# Mỗi mục: (mẫu ô, mẫu bài, lý do). Chỉ thêm vào đây thứ CHƯA TỪNG chạy được — không bao giờ để che một lỗi mới.
+KNOWN_LIMITS = [
+    ("*", "wterm*-telex-w-first",
+     "từ mà phím đầu đã phải sửa (Telex w → ư) ở terminal trong trang — có từ 1.15.5, chưa sửa"),
+]
+
+
+def known_limit(r):
+    for t, n, why in KNOWN_LIMITS:
+        if fnmatch.fnmatch(r.get("terminal") or "", t) and fnmatch.fnmatch(r.get("test") or "", n):
+            return why
+    return None
+
+
+def load(dirs):
+    rows = []
+    for d in dirs:
+        found = glob.glob(d.rstrip("/") + "/**/results.json", recursive=True)
+        if not found:
+            print(f"!! không có results.json trong {d}")
+        for path in found:
+            for r in json.load(open(path, encoding="utf-8")):
+                r["_run"] = d.rstrip("/").split("/")[-1]
+                rows.append(r)
+    return rows
+
+
+def main():
+    if len(sys.argv) < 2:
+        sys.exit(__doc__)
+    rows = load(sys.argv[1:])
+    bad = 0
+    for title, patterns, minimum in GUARDS:
+        hit = [r for r in rows if r.get("expect") is not None and r.get("test") not in (None, "-")
+               and any(fnmatch.fnmatch(r.get("terminal") or "", t) and fnmatch.fnmatch(r.get("test") or "", n)
+                       for t, n in patterns)]
+        # Ứng dụng không mở được cũng là trượt (hàng lỗi mang tên ô, bài "-").
+        errors = [r for r in rows if r.get("test") == "-" and r.get("error")
+                  and any(fnmatch.fnmatch(r.get("terminal") or "", t) for t, _ in patterns)]
+        limits = [r for r in hit if known_limit(r)]
+        hit = [r for r in hit if not known_limit(r)]
+        failed = [r for r in hit if not r.get("pass")]
+        ok = not failed and not errors and len(hit) >= minimum
+        bad += 0 if ok else 1
+        print(f"{'ĐỖ  ' if ok else 'TRƯỢT'} {title}\n      {len(hit) - len(failed)}/{len(hit)} hàng đỗ (cần ít nhất {minimum} hàng)")
+        if limits:
+            still = sum(1 for r in limits if not r.get("pass"))
+            print(f"      (giới hạn đã biết, không tính: {len(limits)} hàng, {still} còn trượt — {known_limit(limits[0])})")
+        for r in errors:
+            print(f"      ! {r['_run']} {r.get('terminal')}: {r.get('error')}")
+        for r in failed:
+            print(f"      ✗ {r['_run']} {r.get('terminal')} / {r.get('test')}: {r.get('final')!r} — muốn {r.get('expect')!r}"
+                  f"{' — ' + str(r['error']) if r.get('error') else ''}{' — ' + str(r['info'])[:120] if r.get('info') else ''}")
+    print(f"\n{len(GUARDS) - bad}/{len(GUARDS)} mục đỗ")
+    sys.exit(1 if bad else 0)
+
+
+if __name__ == "__main__":
+    main()
