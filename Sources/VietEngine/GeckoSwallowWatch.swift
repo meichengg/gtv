@@ -43,16 +43,35 @@
 /// Vì sao phải có bằng chứng TRƯỚC lần sửa đầu của từ: ở Gecko chuỗi sửa kiểu terminal (ký tự mồi + ký tự xoá + chữ mới) chỉ
 /// giữ được ký tự xoá khi được chèn ngay trong lúc xử lý một phím và không có gì đang soạn — khi đó Gecko phát từng ký tự như
 /// một phím. Đi đường soạn chữ thì Gecko lọc mọi ký tự điều khiển (TextComposition::RemoveControlCharactersFrom).
+///
+/// DẤU MỐC KHÔNG VÔ HẠI Ở Ô THƯỜNG (IME Lab 49998100221, Firefox, trang thường — 6 dấu mốc trong 242 bài, một bài hỏng):
+/// nó là một lần soạn chữ thật — trang nhận sự kiện soạn / nhập, vùng đang bôi đen (gợi ý tự điền) bị thay, phím tới lúc nó
+/// còn đang soạn bị Gecko coi là phím của bộ gõ (phím không ra chữ mất hẳn), và nó chỉ được đặt đúng lúc trang đang chậm. Vì
+/// vậy:
+/// - trình duyệt CHƯA có bằng chứng ô nuốt phím nào gần đây (`eager` = false; GTVInput: `GeckoSwallowProof`) chờ
+///   `unprovenDelay` thay vì `probeDelay` rồi mới đặt dấu mốc: ô thường báo chữ về trong 4–18 ms, trang hụt một hai khung
+///   hình cũng kịp báo — chỉ trang đứng hình thật mới nhận dấu mốc. Kết luận tới sau ký tự đầu chừng 70 ms, vẫn trước phím
+///   dấu đầu tiên ở nhịp gõ thường. Trình duyệt đã có bằng chứng (người dùng có gõ ở terminal vẽ trong trang) thì đặt sớm
+///   như mô tả ở trên;
+/// - ô vừa cho thấy nó giữ chữ rồi ⏎ / ngừng gõ (`calm` — ô chat sau khi gửi tin) không được đặt dấu mốc sớm nữa;
+/// - phím dấu tới TRƯỚC kết luận: lần sửa đầu của từ đi đường ô web y như khi không theo dõi (ô thường: đúng chữ ngay), và
+///   nếu bộ đệm lúc đó còn rỗng thì cần kết luận về ô (`keyEnded(asked:)`: hẹn dấu mốc nếu chưa có lần hẹn nào). Ô hoá ra
+///   nuốt phím thì dòng lệnh đang có rác của lần sửa kiểu ô web — phiên gõ sửa lại cả từ ở phím kế tiếp
+///   (`Session.webFieldSwallows`). Đo trên Firefox / LibreWolf / Zen thật (IME Lab 50013753855, 63 lần): rác nằm trên dòng
+///   lệnh đúng một nhịp phím (124–213 ms ở nhịp gõ của lab); gõ xong từ rồi dừng hẳn thì nó nằm lại tới phím kế tiếp — chuỗi
+///   có ký tự xoá chỉ gửi được trong lúc xử lý một phím. Đó là lý do dấu mốc phải đi TRƯỚC phím dấu chứ không chờ nó.
 public struct GeckoSwallowWatch {
     /// Ký tự không bề rộng dùng làm dấu mốc.
     public static let marker = "\u{200B}"
     /// Từ ký tự thường đi thẳng vào ô rỗng tới lúc đặt dấu mốc (giây).
     public static let probeDelay = 0.016
+    /// Như `probeDelay`, ở trình duyệt chưa có bằng chứng ô nuốt phím nào gần đây: hơn hai khung hình (60 Hz).
+    public static let unprovenDelay = 0.04
     /// Dấu mốc nằm trong ô bao lâu rồi huỷ (giây), ở lần thử thứ nhất, thứ hai, thứ ba kể từ lần focus có thể đổi gần nhất.
     /// Trang phải báo dấu mốc về TRƯỚC khi xử lý lần huỷ thì mới đọc thấy nó, và trong lúc dấu mốc còn đó không có cách nào
     /// biết trang đã báo chưa (ô của con trỏ theo bộ đệm không đổi — IME Lab 49604365982, 59 / 59 lần). Zen trên máy lab: để
     /// 12 ms thì 9 / 67 lần trang chưa kịp báo (49598502928), 20 ms thì 1 / 59.
-    public static let dwell: [Double] = [0.020, 0.030, 0.045]
+    public static let dwell: [Double] = [0.020, 0.030]
     /// Từ ký tự thường tới lúc đặt dấu mốc khi ô nhiều phần vẫn là terminal vừa có bằng chứng (`suspect`).
     public static let confirmDelay = 0.004
     /// Các mốc đọc lại ký tự đầu ô sau khi huỷ dấu mốc (giây kể từ lúc huỷ; lần đọc đầu tiên là ngay lúc huỷ).
@@ -62,6 +81,13 @@ public struct GeckoSwallowWatch {
     /// Sau khi thử hết các mức `dwell` mà vẫn chưa kết luận được: nghỉ ngần này giây. (Ô thường mà trang chậm thì trong lúc
     /// đó đã báo chữ về — `kept` — và không bị thử nữa; chỉ ô vẫn rỗng mãi mới được thử lại.)
     public static let backoff = 1.0
+    /// Một dấu mốc vừa KHÔNG cho kết luận "nuốt phím" (trang chưa báo gì, hay ô giữ chữ): trang đang chậm, hoặc đây là ô
+    /// thường — trong ngần này giây không đặt dấu mốc SỚM nào nữa, kể cả sau ⏎ / click (chỉ còn dấu mốc theo yêu cầu của
+    /// lần sửa đầu của từ — `asked` — và dấu mốc xác nhận lại một terminal vừa có bằng chứng — `suspect`). Dấu mốc nằm
+    /// trong ô 20–30 ms; phím không ra chữ tới đúng lúc đó (⏎ ngay sau một chữ) bị trình duyệt coi là phím của bộ gõ. Ở
+    /// trang chậm mọi dấu mốc đều lỡ, nên cứ thử lại ở từng ký tự là lặp lại đúng rủi ro đó (bài thử
+    /// `testSlowKeepingFieldsWithoutProof`: ⏎ gửi tin bị mất).
+    public static let eagerQuiet = 5.0
 
     public enum KeyKind {
         /// Phím đi thẳng, đưa vào ô đúng ký tự thường của nó.
@@ -99,10 +125,22 @@ public struct GeckoSwallowWatch {
     private var attempts = 0
     /// Bằng chứng vừa hết chỉ vì ⏎ / ngừng gõ lâu: ô nhiều phần vẫn là terminal ấy.
     private var suspect = false
+    /// Ô vừa cho thấy nó giữ chữ, rồi ⏎ / ngừng gõ lâu (không có click, chuột dời chỗ hay phím nào khác): nhiều phần vẫn là ô
+    /// thường ấy (ô chat sau khi gửi tin). Dù ở mức `eager` cũng KHÔNG đặt dấu mốc sớm ở đó — không thì ở trang hơi chậm mỗi
+    /// tin nhắn nhận một dấu mốc ngay sau ký tự đầu, đúng lúc người dùng có thể bấm ⏎. Focus lặng lẽ sang một terminal thì
+    /// lần sửa đầu của từ lấy kết luận như ở trình duyệt chưa có bằng chứng (`keyEnded(asked:)`).
+    private var calm = false
     private var lastKeyAt = -Double.infinity
+    /// Phiên gõ đã tới lần sửa đầu của một từ lúc bộ đệm còn rỗng (`keyEnded(asked:)`) và chưa có kết luận nào từ đó: ký tự
+    /// thường kế tiếp cũng hẹn dấu mốc (lần thử trước lỡ thì thử lại), dù không ở mức `eager`.
+    private var inquiring = false
     private var serial = 0
     private var armed: Int?
     private var quietUntil = -Double.infinity
+    /// Không đặt dấu mốc sớm trước lúc này (`eagerQuiet`). KHÔNG bị xoá khi focus có thể đã đổi: trang chậm thì ô nào của nó
+    /// cũng chậm. `eagerQuietPending`: vừa có một dấu mốc không cho kết luận "nuốt phím" — mốc thời gian lấy ở phím kế tiếp.
+    private var eagerQuietUntil = -Double.infinity
+    private var eagerQuietPending = false
 
     public init() {}
 
@@ -116,6 +154,11 @@ public struct GeckoSwallowWatch {
     /// phím kế tiếp (`Session.webEdit`) — gửi chữ thay kiểu ô web vào terminal là thêm rác lên dòng lệnh.
     public var likely: Bool { suspect && !latched && !kept && emptyAtKey }
 
+    /// Ở phím đang xử lý bộ đệm rỗng và ô chưa từng cho thấy nó giữ chữ: có thể là ô nuốt phím. Chưa phải bằng chứng gì — ô
+    /// thường đang rỗng, hay trang chưa kịp báo, cũng vậy: phiên gõ vẫn đi đường ô web, nhưng nhớ lại để sửa nếu sau đó có
+    /// bằng chứng (`Session.webFieldSwallows`).
+    public var looksEmpty: Bool { emptyAtKey && !kept && !probing }
+
     /// Focus có thể đã sang ô khác mà bộ gõ không được gắn lại.
     public mutating func focusMayHaveMoved() {
         latched = false
@@ -124,18 +167,32 @@ public struct GeckoSwallowWatch {
         suspect = false
         attempts = 0
         armed = nil
+        inquiring = false
+        calm = false
         quietUntil = -.infinity
+    }
+
+    /// Một dấu mốc vừa không cho kết luận "nuốt phím".
+    private mutating func markerWasNotASwallow() { eagerQuietPending = true }
+
+    private mutating func stamp(_ now: Double) {
+        guard eagerQuietPending else { return }
+        eagerQuietPending = false
+        eagerQuietUntil = now + Self.eagerQuiet
     }
 
     /// Bằng chứng hết vì một lý do không kèm dấu hiệu focus đổi (⏎, ngừng gõ lâu).
     private mutating func lapse() {
         let likely = latched || suspect
+        let keeping = kept || calm
         focusMayHaveMoved()
         suspect = likely
+        calm = keeping && !likely
     }
 
     /// Một phím vừa tới (chưa xử lý). `cacheEmpty`: bộ đệm báo ô không có chữ nào, không có gì đang soạn, không vùng chọn.
     public mutating func keyBegan(cacheEmpty: Bool, now: Double) {
+        stamp(now)
         if now - lastKeyAt > Self.idleLimit { lapse() }
         lastKeyAt = now
         emptyAtKey = cacheEmpty
@@ -147,6 +204,7 @@ public struct GeckoSwallowWatch {
     /// này đưa vào ô tới trang SAU lần huỷ. (Phím này GTVInput không cho gõ kiểu terminal dù vừa có bằng chứng: chuỗi có ký
     /// tự xoá chỉ đi được khi trong phím không có gì vừa soạn.)
     public mutating func keyBeganDuringProbe(first: String?, now: Double) -> Verdict? {
+        stamp(now)
         lastKeyAt = now
         probing = false
         let verdict = Self.verdict(first)
@@ -155,19 +213,36 @@ public struct GeckoSwallowWatch {
         return verdict
     }
 
-    /// Phím vừa xử lý xong. Trả về một lần hẹn nếu nên đặt dấu mốc (`probeDue` lúc tới giờ).
-    public mutating func keyEnded(_ kind: KeyKind, unseen: Bool = false, now: Double) -> Probe? {
+    /// Phím vừa xử lý xong. Trả về một lần hẹn nếu nên đặt dấu mốc (`probeDue` lúc tới giờ). `eager`: đặt sớm, ngay sau ký
+    /// tự thường đầu tiên vào ô rỗng (xem đầu file); `asked`: ở phím này phiên gõ tới lần sửa đầu của một từ lúc bộ đệm còn
+    /// rỗng — dù phím đã đi đường nào (thay chữ kiểu ô web, giữ lại chờ trang, đi nguyên văn), cần kết luận về ô.
+    public mutating func keyEnded(_ kind: KeyKind, unseen: Bool = false, eager: Bool = true, asked: Bool = false,
+                                  now: Double) -> Probe? {
+        stamp(now)
         if unseen || kind == .other { focusMayHaveMoved() }
         if kind == .lineEnd { lapse() }
-        guard kind == .rawText else {
-            if kind != .chunk { armed = nil }       // ô vừa đổi theo cách khác: lần hẹn cũ không còn đúng ngữ cảnh
+        let wanted: Bool
+        switch kind {
+        case .rawText: wanted = (!calm && now >= eagerQuietUntil) || suspect || asked || inquiring
+        // Lần sửa đầu của từ vừa đi đường ô web vào một ô còn rỗng. Ô không `calm` thì không hẹn thêm (ký tự thường đứng
+        // trước đã hẹn rồi — lần hẹn ấy được giữ; đã lỡ thì ký tự thường kế tiếp hẹn lại): số dấu mốc ở ô thường không tăng.
+        case .keepsFocus: wanted = asked && (calm || now < eagerQuietUntil)
+        case .chunk, .lineEnd, .other: wanted = false
+        }
+        guard wanted else {
+            // Ô vừa đổi theo cách khác (⌫, lần thay chữ giữa từ…): lần hẹn cũ không còn đúng ngữ cảnh. Riêng lần sửa đầu của từ
+            // vào ô còn rỗng thì giữ lần hẹn: bộ đệm vẫn rỗng sau nó càng là dấu hiệu ô nuốt phím.
+            if kind != .chunk, kind != .rawText, !(kind == .keepsFocus && asked) { armed = nil }
             return nil
         }
         guard !latched, !probing, !reading, !kept, emptyAtKey, armed == nil, now >= quietUntil else { return nil }
+        if asked { inquiring = true }
         serial += 1
         armed = serial
         // (Lần thử sớm đã lỡ thì trang đang chậm: các lần sau chờ như thường, để dấu mốc còn đó lúc trang rảnh.)
-        return Probe(number: serial, delay: suspect && attempts == 0 ? Self.confirmDelay : Self.probeDelay)
+        let delay = suspect && attempts == 0 ? Self.confirmDelay
+            : eager || asked || inquiring ? Self.probeDelay : Self.unprovenDelay
+        return Probe(number: serial, delay: delay)
     }
 
     /// Tới giờ hẹn: có đặt dấu mốc không — trả về thời gian để nó nằm trong ô (giây), nil: không đặt. `cacheEmpty` như ở
@@ -208,11 +283,20 @@ public struct GeckoSwallowWatch {
     }
 
     private mutating func missed(now: Double) {
+        markerWasNotASwallow()
         attempts += 1
         if attempts >= Self.dwell.count {
             attempts = 0
             quietUntil = now + Self.backoff
         }
+    }
+
+    /// GTVInput vừa huỷ dấu mốc đang soạn vì chính bộ gõ sắp đưa chữ vào ô: lần thử này bỏ, không kết luận gì, không tính là
+    /// một lần lỡ.
+    public mutating func interrupted() {
+        probing = false
+        reading = false
+        armed = nil
     }
 
     /// Bộ gõ rời ô / bị yêu cầu chốt lúc dấu mốc còn đang soạn hay đang đọc: bỏ, không kết luận gì.
@@ -230,8 +314,10 @@ public struct GeckoSwallowWatch {
         switch verdict {
         case .swallow:
             latched = true
+            inquiring = false
             attempts = 0
         case .keeping:
+            markerWasNotASwallow()
             keeps()
         }
     }
@@ -240,6 +326,7 @@ public struct GeckoSwallowWatch {
         latched = false
         reading = false
         suspect = false
+        inquiring = false
         kept = true
     }
 }
