@@ -170,6 +170,23 @@ public final class Session {
     /// Vừa xoá lùi khi không có từ nào đang gõ (vd. "hoir " → xoá " " và "r" → còn "hoi"): ở phím chữ tiếp
     /// theo, đọc lại từ trước con trỏ để gõ tiếp (gõ "r" → "hỏi") thay vì bắt đầu từ mới.
     private var continueWordOnNextChar = false
+    /// Bộ gõ vừa được gắn vào một ô mà ứng dụng gắn MUỘN (xem `resumeTypedBeforeAttach`): ở phím kế tiếp — và chỉ phím đó —
+    /// đọc tối đa ngần này chữ cái đứng ngay trước con trỏ làm phần đầu của từ đang gõ.
+    private var adoptBeforeCaret: Int?
+
+    /// Phím sắp xử lý là phím ĐẦU TIÊN bộ gõ thấy ở một ô vừa được gắn, và ô thuộc loại gắn bộ gõ muộn: WebKit (WKWebView —
+    /// Dorion và các ứng dụng Tauri khác, Safari) chỉ đưa phím cho bộ gõ khi tiến trình giao diện đã biết ô đang soạn được;
+    /// ô được trang tự focus (Discord: chọn kênh xong ô soạn tin nhận focus) thì nó chỉ biết SAU ký tự đầu tiên người dùng gõ
+    /// — ký tự đó đi thẳng vào trang, không qua bộ gõ nào (nhật ký máy người dùng 2026-12-16, Dorion: `activateServer` của ô
+    /// tới 23–39 ms trước khi phím THỨ HAI xử lý xong; phím đầu không hề tới bộ gõ; "d9a38ng" ra "d9ẳng". IME Lab dựng lại
+    /// được đúng chuỗi sự kiện đó ở Safari — `LATE_ATTACH_TESTS`). Bộ gõ nhận chữ cái đứng ngay trước con trỏ làm phần đầu
+    /// của từ, như đã thấy nó được gõ: "d" + "9" → "đ". GTVInput chỉ gọi khi phím này được bấm trước lúc ô được gắn.
+    ///
+    /// Chỉ nhận khi đó là 1 tới `maxLetters` chữ cái ASCII đứng một mình (trước nó không phải chữ cái) và nạp được vào bộ máy
+    /// gõ — phím lọt ra ngoài chỉ có thể là một hai phím gõ trong mấy chục mili giây trước khi ô được gắn. Dài hơn, có dấu sẵn,
+    /// hay có chữ số: là chữ có từ trước, không đụng tới. Không sửa gì trên màn hình ở bước này; chỉ phím dấu người dùng gõ
+    /// sau đó mới đổi chữ, như khi gõ liền một từ.
+    public func resumeTypedBeforeAttach(maxLetters: Int) { adoptBeforeCaret = maxLetters }
     /// Ô nhập liệu đã từng báo đúng là đang có marked text của bộ gõ (`hasMarkedText`): từ đó, không thấy marked text nữa nghĩa
     /// là ứng dụng đã tự chốt / bỏ nó. Ô không báo (hay báo sai) thì không bao giờ dựa vào dấu hiệu này.
     private var markedReported = false
@@ -256,6 +273,8 @@ public final class Session {
     private var webRepair: (count: Int, intended: String?, tail: String)?
     /// Chữ lần thay có vùng thay gần nhất đưa vào ô trong phím đang xử lý (`webReplace`).
     private var webReplacedText: String?
+    /// Chữ định gõ của từ vừa thành "còn nợ" (`webShadowCarry`).
+    private var webCarried: String?
 
     /// Có một từ đang chờ được sửa lại nếu ô hoá ra là ô nuốt phím.
     public var webRepairPending: Bool { webTerminalStrict && webRepair != nil }
@@ -587,6 +606,8 @@ public final class Session {
                        combinedCommit: Bool = false, clearAfterCommit: Bool = false,
                        trustMarked: Bool = false, plainViaCommit: Bool = false, keyText: String? = nil,
                        web: Bool = false, webTerminalStyle: TerminalStyle? = nil) -> Bool {
+        let adopting = adoptBeforeCaret         // chỉ cho đúng phím này
+        adoptBeforeCaret = nil
         if blindLatched, terminal == nil, !web, engine.isEmpty, !marked, case .char = key {
             let sel = client.selectedRange()
             if sel?.location != blindSel?.location || sel?.length != blindSel?.length {
@@ -793,6 +814,8 @@ public final class Session {
                     } else if !resync(client), Self.continuesWord(ch) {
                         return loseTrack("ngay trước con trỏ là chữ không nạp lại được")
                     }
+                } else if let limit = adopting, !marked, Self.continuesWord(ch), let sel, sel.length == 0 {
+                    adoptTypedBeforeAttach(sel.location, client, limit: limit)
                 }
                 continueWordOnNextChar = false
             } else if !marked {
@@ -1962,6 +1985,25 @@ public final class Session {
         return false
     }
 
+    /// Phím đầu tiên ở một ô gắn bộ gõ muộn (`resumeTypedBeforeAttach`): nhận 1 tới `limit` chữ cái ASCII đứng một mình ngay
+    /// trước con trỏ làm phần đầu của từ đang gõ. Không đúng dạng đó thì không làm gì: từ bắt đầu ở con trỏ như mọi lần.
+    private func adoptTypedBeforeAttach(_ caret: Int, _ client: TextClient, limit: Int) {
+        guard caret > 0 else { return }
+        let len = min(caret, limit + 1)
+        guard let text = client.text(location: caret - len, length: len) else { return }
+        let run = String(text.reversed().prefix(while: { $0.isLetter }).reversed())
+        // Phải thấy trọn cụm chữ (đứng sau ký tự không phải chữ cái, hoặc ở đầu văn bản), ngắn, toàn chữ ASCII.
+        guard !run.isEmpty, run.count <= limit, run.utf16.count < len || len == caret,
+              run.allSatisfy({ $0.isASCII }) else { return }
+        if let directOptions { engine.options = directOptions }
+        guard engine.seed(run) else {
+            engine.reset()
+            return
+        }
+        anchor = caret - run.utf16.count
+        trace?("gõ trực tiếp: ô được gắn sau khi đã có chữ gõ vào — gõ tiếp từ \(run.count) chữ cái ngay trước con trỏ")
+    }
+
     /// Bỏ trạng thái hiện tại, nạp lại từ đang nằm ngay trước con trỏ (nếu đọc được).
     /// Trả về false khi ngay trước con trỏ là chữ của một từ không phải tiếng Việt mà không nạp lại được (dài quá, có chữ
     /// ngoài bảng tiếng Việt — "responsibilit", "naïv"): gõ tiếp là gõ giữa từ đó, không được bắt đầu âm tiết mới
@@ -2039,6 +2081,12 @@ public final class Session {
         /// 0; click / phím tắt bộ gõ không thấy giữa chuỗi: độ dài chuỗi lúc đó). Chỉ chữ gõ SAU mốc này mới là bằng chứng vị
         /// trí, và phải thấy từ hai ký tự trở lên (một ký tự có thể chỉ là Chromium tự đoán trên bộ đệm cũ).
         var evidenceFrom = 0
+        /// Gecko: lúc chuỗi bắt đầu, ngay trước đầu chuỗi là ký tự giữ chỗ không bề rộng (U+FEFF) của một trình soạn đang RỖNG
+        /// kiểu Slate (ô soạn tin Discord): chữ cái đầu gõ vào sẽ THAY ký tự đó, con trỏ vẫn báo ở chỗ cũ — chuỗi thật ra bắt
+        /// đầu sớm hơn một ký tự. Không biết điều này thì lần sửa ở phím thứ hai rơi ra sau chữ cái đầu ("d9" ra "dđ" — IME
+        /// Lab, Zen / Firefox / LibreWolf với Slate thật: 20 / 36 hàng). Chromium thì rào đồng bộ đã sửa vị trí (`webTryAnchor`).
+        /// Đặt ở `startWebWord`.
+        var hole = false
     }
 
     private enum WebRead { case current, lag, moved(Int), foreign }
@@ -2258,12 +2306,14 @@ public final class Session {
                 startWebWord(client, options: options, resume: resume, dropped: dropped, left: left)
                 webWordEdited = !engine.isEmpty         // gõ tiếp một từ có sẵn trên trang: không phải chỉ các phím vừa gõ
             }
-            if webShadow != nil {
-                webRepair = nil
+            if let shown = webShadow {
                 // Vẫn chưa biết từ nằm đâu: phím này cũng đi nguyên văn, `engine` gõ tiếp từ định gõ.
+                let repairing = webRepair != nil
+                webRepair = nil
                 guard engine.process(ch) != nil else {
                     if Self.producesText(ch), !"\r\n\t".contains(ch), webShadowCarry(ch) {
                         // Hết từ bằng dấu cách / dấu câu mà trang chưa cho thấy nó: từ đó còn nợ, sửa cùng từ sau khi có bằng chứng.
+                        if repairing, let intended = webCarried { webRepair = (shown.unicodeScalars.count, intended, String(ch)) }
                         webNoteInsert(String(ch))
                         webShadowWatch(client)
                         return false
@@ -2273,8 +2323,9 @@ public final class Session {
                     if Self.producesText(ch) { webNoteInsert(String(ch)) }
                     return false
                 }
-                let page = (webShadow ?? "") + String(ch)
+                let page = shown + String(ch)
                 webShadow = page
+                if repairing { webRepair = (page.unicodeScalars.count, nil, "") }
                 webPush(webBefore + page)
                 web?.caret = anchor + page.utf16.count
                 webNoteInsert(String(ch))
@@ -2364,6 +2415,18 @@ public final class Session {
             if resume, !dropped, let sel = client.selectedRange(), sel.length == 0 {
                 _ = webRebuild(client, at: sel.location)
             }
+        }
+        // Gecko, trình soạn kiểu Slate đang RỖNG ở chỗ con trỏ (`WebChain.hole`): ngay trước con trỏ là ký tự giữ chỗ không bề
+        // rộng. Chuỗi cũ (nếu còn — bộ gõ không thấy trang tự xoá ô sau khi gửi tin) không thể đang nằm trước con trỏ: chuỗi mới
+        // bắt đầu ở đây, và vị trí thật của nó sẽ lùi một ký tự khi chữ cái đầu vào ô. (Đo trên Zen thật, IME Lab
+        // 49720325295: ô Slate rỗng báo con trỏ ở 2 — xuống dòng của đoạn, rồi ký tự giữ chỗ — và vẫn ở 2 sau chữ cái đầu.)
+        if webGuessFree, let sel = client.selectedRange(), sel.length == 0, sel.location >= 1,
+           client.text(location: sel.location - 1, length: 1) == "\u{FEFF}" {
+            webNextExpect = nil
+            startWebChain(at: sel.location, trusted: true, clean: true)
+            web?.hole = true
+            webNoteSuffix(client, at: sel.location)
+            return
         }
         guard let chain = web else {
             // Đầu chuỗi đọc từ bộ đệm: tin khi đã ngừng gõ lâu và không có click / phím tắt bộ gõ không thấy ngay trước — hoặc khi
@@ -2477,6 +2540,15 @@ public final class Session {
             webNoteSuffix(client, at: sel.location)
             webGapSerial = nil
             return .current
+        }
+        // Trình soạn rỗng kiểu Slate (`WebChain.hole`): con trỏ vẫn ở đầu chuỗi mà ngay trước nó đã là đúng chữ của chuỗi —
+        // chữ cái đầu đã thay ký tự giữ chỗ. Chuỗi bắt đầu ở đó. (Còn thấy ký tự giữ chỗ: trang chưa báo — "chậm" như thường.)
+        if chain.hole, m == 0, webBefore.isEmpty, !word.isEmpty {
+            let n = word.utf16.count
+            if base >= n, client.text(location: base - n, length: n) == word {
+                webMovedTail = 0
+                return .moved(base - n)
+            }
         }
         if webAcceptOlder(client, t, location: sel.location, m: m, model: model) { return .lag }
         return webMoved(client, sel, word)
@@ -2627,6 +2699,11 @@ public final class Session {
                 // keydown rồi lại nhận cả chữ bộ gõ chèn: chèn là ký tự ra hai lần ("d99" — IME Lab 49492798698).
                 trace?("ô web: chưa rõ ô là terminal hay ô thường — phím đi nguyên văn, có bằng chứng thì sửa lại")
                 webShadowStart(client, old: old, typed: typed, insert: !webGuessFree)
+                // Trình duyệt Chromium: nếu ô hoá ra nuốt phím thì dòng lệnh đang có đúng các phím đã gõ — GTVInput xem lại
+                // ngay sau rào của phím này và gọi `repairWebWord`, không đợi phím kế tiếp.
+                if webTerminalStrict, !webGuessFree, let shown = webShadow {
+                    webRepair = (shown.unicodeScalars.count, nil, "")
+                }
                 return !webGuessFree
             }
         }
@@ -2652,9 +2729,11 @@ public final class Session {
                 if webEvident(client, word: old) {
                     web?.proven = true
                     web?.trusted = true
-                } else if webGuessFree, trusted {
+                } else if webGuessFree, trusted, !(web?.hole ?? false) {
                     // Gecko: đầu chuỗi đáng tin là vị trí trang đã báo thật (bộ đệm không tự đoán) — sửa ngay theo vị trí của bộ
                     // gõ, không giữ phím chờ (phím còn giữ mà gặp phím tắt kế tiếp thì phải trả trong keyDown của phím tắt đó).
+                    // (Trừ đầu chuỗi đứng sau ký tự giữ chỗ của một trình soạn rỗng — `WebChain.hole`: vị trí đó sẽ lệch
+                    // ngay khi trang báo chữ cái đầu; giữ phím chờ lần báo ấy.)
                     web?.proven = true
                 } else if !trusted, webBefore.utf16.count + old.utf16.count < webProofUnits, !webSettles {
                     // Đầu chuỗi chưa đáng tin mà trên trang mới có một ký tự của chuỗi: chờ cũng không có bằng chứng (cần hai ký
@@ -2963,6 +3042,7 @@ public final class Session {
         var intended = finished.text
         if case let .replace(_, new) = finished.action { intended = new }
         let sep = String(ch)
+        webCarried = intended
         var owed = webOwedValid ?? ("", "")
         owed.raw += page + sep
         owed.intended += intended + sep
