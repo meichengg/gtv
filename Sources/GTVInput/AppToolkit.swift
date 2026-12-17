@@ -51,9 +51,14 @@ enum AppToolkit {
         /// Firefox, Zen, LibreWolf, Thunderbird (Gecko, XUL): ô web khai báo đúng 4 thuộc tính như Chromium và cũng trả lời bộ gõ
         /// từ một bộ đệm phía trình duyệt — đi đường `Session.handleWeb` với các khác biệt của Gecko (`Session.webGuessFree`).
         var gecko = false
+        /// Ứng dụng tự khai là trình duyệt web: gói của nó nhận mở liên kết http / https (Info.plist, `CFBundleURLTypes`).
+        /// Chrome, Brave, Edge, Arc, Vivaldi, Cốc Cốc, Helium, Firefox, Zen, LibreWolf… đều khai; ứng dụng Electron (VS Code,
+        /// Claude, Zalo, Discord…) và Thunderbird thì không. Chỉ ở trình duyệt ô web mới được theo dõi xem có NUỐT phím không
+        /// (terminal vẽ trong trang — `SwallowedKeysWatch`, `GeckoSwallowWatch`).
+        var browser = false
 
         var description: String {
-            "qt=\(qt) gtk=\(gtk) winit=\(winit) gecko=\(gecko) markedOnly=\(markedOnly) combined=\(combinedCommit) flutter=\(flutter)/\(flutterTerminal) swiftTerm=\(swiftTerm)"
+            "qt=\(qt) gtk=\(gtk) winit=\(winit) gecko=\(gecko) browser=\(browser) markedOnly=\(markedOnly) combined=\(combinedCommit) flutter=\(flutter)/\(flutterTerminal) swiftTerm=\(swiftTerm)"
         }
     }
 
@@ -72,16 +77,16 @@ enum AppToolkit {
     /// dụng đã đo: egui bản mới (Serein, 0.37) tính chữ có dấu là chữ, ⌥⌫ ở đó đúng sẵn.
     static let asciiWordApps: Set<String> = ["dev.RustCord.RustCord"]
 
-    /// Trình duyệt Chromium mà ô web được theo dõi xem có NUỐT phím không (terminal vẽ trong trang — fx.sh; xem
-    /// `SwallowedKeysWatch`): ô nào có bằng chứng thì gõ kiểu terminal, mọi ô khác đi đúng đường ô web như cũ. Chỉ trình duyệt
-    /// người dùng báo và đã chạy trên IME Lab bằng chính bản đó (Helium 0.23, Chromium 159).
-    static let swallowTerminalBrowsers: Set<String> = ["net.imput.helium"]
-
-    /// Trình duyệt Gecko được theo dõi bằng dấu mốc (`GeckoSwallowWatch`): Gecko không trả lời được câu hỏi đồng bộ nào và
-    /// bộ đệm của nó không có chữ tự đoán, nên bằng chứng ô nuốt phím phải lấy bằng một ký tự không bề rộng soạn rồi huỷ.
-    /// Chỉ trình duyệt người dùng báo và đã chạy trên IME Lab (Zen). Firefox cùng mã nhập liệu, IME Lab chạy nó bằng
-    /// SWALLOW=all, nhưng chưa ai báo nên chưa bật.
-    static let swallowTerminalGeckoBrowsers: Set<String> = ["app.zen-browser.zen"]
+    /// Gói ứng dụng khai nhận liên kết http / https (xem `Profile.browser`).
+    private static func opensWebLinks(_ app: URL) -> Bool {
+        let plist = app.appendingPathComponent("Contents/Info.plist")
+        guard let info = NSDictionary(contentsOf: plist), let types = info["CFBundleURLTypes"] as? [[String: Any]] else {
+            return false
+        }
+        return types.contains { type in
+            (type["CFBundleURLSchemes"] as? [String] ?? []).contains { ["http", "https"].contains($0.lowercased()) }
+        }
+    }
 
     /// Hồ sơ của ứng dụng; lần đầu thì bắt đầu kiểm tra ở luồng nền và tạm coi như ứng dụng thường.
     static func profile(_ bundleID: String) -> Profile {
@@ -117,6 +122,7 @@ enum AppToolkit {
         let contents = app.path + "/Contents/"
         let frameworks = contents + "Frameworks/"
         if fm.fileExists(atPath: contents + "MacOS/XUL") { p.gecko = true }
+        p.browser = opensWebLinks(app)
         if fm.fileExists(atPath: frameworks + "libvcllo.dylib") { p.markedOnly = true }
         for name in ["QtCore.framework", "QtGui.framework"] where fm.fileExists(atPath: frameworks + name) {
             p.qt = true
@@ -145,6 +151,7 @@ enum AppToolkit {
         let contents = bundle.bundlePath + "/Contents/"
         let frameworks = contents + "Frameworks/"
         if fm.fileExists(atPath: contents + "MacOS/XUL") { p.gecko = true }
+        p.browser = opensWebLinks(app)
         if fm.fileExists(atPath: frameworks + "libvcllo.dylib") { p.markedOnly = true }      // LibreOffice
         for name in ["QtCore.framework", "QtGui.framework"] where fm.fileExists(atPath: frameworks + name) {
             p.qt = true
