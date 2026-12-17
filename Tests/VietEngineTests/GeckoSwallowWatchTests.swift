@@ -1,3 +1,4 @@
+import Foundation
 import XCTest
 @testable import VietEngine
 
@@ -245,6 +246,10 @@ final class GeckoSwallowWatchTests: XCTestCase {
 /// - phím đi thẳng: trang nhận keydown rồi ký tự của phím;
 /// - bộ gõ chèn chuỗi KHÔNG kèm vùng thay trong lúc xử lý phím, không có gì đang soạn hay vừa soạn trong phím: Gecko phát
 ///   từng ký tự của chuỗi như một phím (kể cả ký tự xoá U+007F, nguyên văn);
+/// - lần đầu bộ gõ đưa chữ vào ô trong một phím (chèn hay thay), Gecko phát keydown của phím với `key` = chính chuỗi đó
+///   (`KeyEventState::InitKeyEvent(…, mInsertString)`): trang kiểu fx.sh in phím một ký tự ngay ở keydown, rồi lại nhận chuỗi
+///   qua sự kiện input — chuỗi MỘT ký tự ra dòng lệnh HAI lần (IME Lab `g-wterm-off`, Zen / Firefox thật: "dđđaảảẳẳng",
+///   "d99a38ng"); chuỗi dài hơn, lần chèn sau của phím, lần chèn ngoài phím: một lần;
 /// - chèn có vùng thay, hay chèn lúc đang soạn / ngoài phím: đi đường soạn chữ — Gecko lọc mọi ký tự điều khiển.
 /// `swallow`: trang kiểu fx.sh — phím thường và chữ chốt được gửi cho ứng dụng trong terminal (ký tự xoá xoá một ký tự), ô
 /// nhập không bao giờ giữ gì ngoài chữ đang soạn. Không thì là ô thường giữ chữ.
@@ -259,11 +264,20 @@ private final class GeckoPage: TextClient {
     var busy: Double
     /// Ô tự chuyển focus sang ô kế tiếp (rỗng) sau mỗi ký tự; bộ gõ không được gắn lại, chỉ thấy ô của con trỏ đổi chỗ.
     var autoAdvance = false
+    /// Trình duyệt này vừa có bằng chứng ô nuốt phím gần đây (`GeckoSwallowProof` của GTVInput): dấu mốc đặt sớm. Một kết
+    /// luận "nuốt phím" bật nó lên (`learns`), như ở GTVInput.
+    var eager: Bool
+    var learns = true
+    /// Gợi ý tự điền kiểu thanh địa chỉ (trang ?ac=1 của IME Lab): sau mỗi lần nhập, nếu từ cuối là phần đầu của một gợi ý
+    /// và con trỏ ở cuối ô thì trang điền nốt và bôi đen phần điền thêm.
+    var suggestions: [String] = []
 
     private var watch = GeckoSwallowWatch()
     // Trang thật.
     private(set) var units: [UInt16] = []
     private(set) var caret = 0
+    /// Vùng bôi đen ngay sau con trỏ (gợi ý tự điền).
+    private(set) var selLen = 0
     private var composition: Range<Int>?
     private var busyUntil = 0.0
     private(set) var cells: [String] = []
@@ -273,6 +287,7 @@ private final class GeckoPage: TextClient {
     // Bộ đệm phía trình duyệt: thứ trang báo về gần nhất.
     private var cUnits: [UInt16] = []
     private var cCaret = 0
+    private var cSelLen = 0
     private var cComposition: Int?
     private var cCell = 0
     // Phần đang soạn trình duyệt tự nhớ: chỗ bộ gõ đặt dấu mốc, theo con trỏ bộ đệm lúc đó.
@@ -294,16 +309,29 @@ private final class GeckoPage: TextClient {
     private var rangedInKey = false
     private var caretAtKey = 0
     private var epoch = 0
+    private var keyAt = 0.0
+    private var asked = false
+    private var sendsInKey = 0
+    private var cancelledInKey = false
+    /// Số lần phiên gõ thay chữ lúc dấu mốc còn hiện trong bộ đệm (phải là 0).
+    private(set) var editsOnStaleCache = 0
+    /// Số lần từ đã đi đường ô web được sửa lại trên dòng lệnh khi có bằng chứng (`Session.webFieldSwallows`).
+    private(set) var repairs = 0
 
-    init(_ method: InputMethod, swallow: Bool, lag: Double = 0.006, busy: Double = 0) {
+    init(_ method: InputMethod, swallow: Bool, lag: Double = 0.006, busy: Double = 0, eager: Bool = true) {
         options.method = method
         session.webGuessFree = true
         self.swallow = swallow
         self.lag = lag
         self.busy = busy
+        self.eager = eager
     }
 
     var text: String { String(decoding: units, as: UTF16.self) }
+    /// Chữ người dùng thấy là của mình (như IME Lab chấm trang ?ac=1): bỏ phần gợi ý còn đang bôi đen ở cuối ô.
+    var typed: String {
+        selLen > 0 && caret + selLen == units.count ? String(decoding: units[..<caret], as: UTF16.self) : text
+    }
 
     // MARK: Trình duyệt trả lời InputMethodKit
 
@@ -333,30 +361,61 @@ private final class GeckoPage: TextClient {
         return (u, cCaret > i ? cCaret - 1 : cCaret)
     }
 
-    func selectedRange() -> (location: Int, length: Int)? { (seen.caret, 0) }
+    /// Như `ClientAdapter.webCacheUnsettled`. (Biến môi trường GTV_NO_HOLD: lượt đối chứng — bỏ việc giữ lần sửa, như 1.15.6.)
+    var webCacheUnsettled: Bool {
+        if Self.noHold { return false }
+        return watching && (watch.probing || cancelledInKey || cUnits.contains(0x200B))
+    }
+    private static let noHold = ProcessInfo.processInfo.environment["GTV_NO_HOLD"] != nil
+
+    /// Như `ClientAdapter.dropGeckoMarkerBeforeEdit`.
+    private func dropMarkerBeforeEdit() {
+        guard watching, watch.probing else { return }
+        _ = cancelMarker()
+        epoch += 1
+        watch.interrupted()
+    }
+
+    func selectedRange() -> (location: Int, length: Int)? { (seen.caret, cSelLen) }
     func text(location: Int, length: Int) -> String? {
         let units = seen.units
         guard location >= 0, length >= 0, location + length <= units.count else { return nil }
         return String(decoding: units[location..<(location + length)], as: UTF16.self)
     }
+    /// Trang kiểu fx.sh in chuỗi này thêm một lần ở keydown (xem đầu lớp).
+    private func printedAtKeydown(_ t: String) -> Bool {
+        let first = inKey && sendsInKey == 0 && !composedInKey
+        if inKey { sendsInKey += 1 }
+        return swallow && first && t.unicodeScalars.count == 1
+    }
+
     func insertText(_ t: String) {
+        dropMarkerBeforeEdit()
+        let twice = printedAtKeydown(t)
         if inKey, wMarker == nil, !composedInKey {
             plainInKey += t
-            deliver { self.typeAsKeys(t) }
+            deliver { self.typeAsKeys(twice ? t + t : t) }
         } else {
             deliver { self.commit(t) }
         }
     }
     func replaceText(location: Int, length: Int, with t: String) {
+        if cUnits.contains(0x200B) { editsOnStaleCache += 1 }
+        dropMarkerBeforeEdit()
+        let twice = printedAtKeydown(t)
         rangedInKey = true
         let clean = Self.sanitized(t)
         deliver {
             if self.swallow {
-                self.app(clean)
+                self.app(twice ? clean + clean : clean)
             } else {
+                // Trang đặt vùng chọn theo vùng thay rồi chèn chữ: vùng bôi đen cũ (gợi ý) nằm ngoài vùng thay thì ở lại
+                // thành chữ thật.
                 let lo = min(location, self.units.count), hi = min(location + length, self.units.count)
                 self.units.replaceSubrange(lo..<hi, with: Array(clean.utf16))
                 self.caret = lo + clean.utf16.count
+                self.selLen = 0
+                self.suggest()
                 self.changed()
             }
         }
@@ -372,8 +431,10 @@ private final class GeckoPage: TextClient {
     func webTerminal(typedBefore: Bool, atWordStart: Bool) -> Bool? {
         guard watching else { return false }
         let open = watch.swallowed || watch.likely
-        if atWordStart { return open ? nil : false }
-        return watch.swallowed && !composedInKey ? true : open ? nil : false
+        if atWordStart { return open || watch.looksEmpty ? nil : false }
+        let answer: Bool? = watch.swallowed && !composedInKey ? true : open ? nil : false
+        if answer != true, watch.looksEmpty { asked = true }
+        return answer
     }
 
     // MARK: Trang
@@ -410,12 +471,30 @@ private final class GeckoPage: TextClient {
 
     /// Trang vừa đổi: `lag` giây sau bộ đệm nhận đúng trạng thái lúc này.
     private func changed() {
-        shown.append(text)
-        let snapshot = (units, caret, composition?.lowerBound, cells.count)
+        shown.append(typed)
+        let snapshot = (units, caret, selLen, composition?.lowerBound, cells.count)
         schedule(after: lag) { [weak self] in
             guard let self else { return }
-            (self.cUnits, self.cCaret, self.cComposition, self.cCell) = snapshot
+            (self.cUnits, self.cCaret, self.cSelLen, self.cComposition, self.cCell) = snapshot
         }
+    }
+
+    /// Chữ sắp vào ô thay vùng đang bôi đen.
+    private func dropSelection() {
+        guard selLen > 0 else { return }
+        units.removeSubrange(caret..<min(caret + selLen, units.count))
+        selLen = 0
+    }
+
+    /// Trình xử lý `input` của trang có gợi ý tự điền (không chạy ở lần nhập kiểu xoá).
+    private func suggest() {
+        guard !suggestions.isEmpty, !swallow, selLen == 0, caret == units.count else { return }
+        let all = text
+        let word = String(all[(all.lastIndex(of: " ").map { all.index(after: $0) } ?? all.startIndex)...])
+        guard !word.isEmpty, let hit = suggestions.first(where: { $0.hasPrefix(word) && $0 != word }) else { return }
+        let rest = Array(hit.dropFirst(word.count).utf16)
+        units.append(contentsOf: rest)
+        selLen = rest.count
     }
 
     /// Từng ký tự như một phím.
@@ -424,6 +503,7 @@ private final class GeckoPage: TextClient {
             app(t)
             return
         }
+        dropSelection()
         for u in t.utf16 {
             units.insert(u, at: caret)
             caret += 1
@@ -433,6 +513,7 @@ private final class GeckoPage: TextClient {
                 caret = 0
             }
         }
+        suggest()
         changed()
     }
 
@@ -443,12 +524,15 @@ private final class GeckoPage: TextClient {
             units.replaceSubrange(range, with: [])
             caret = range.lowerBound
             composition = nil
+        } else {
+            dropSelection()
         }
         if swallow {
             app(clean)
         } else {
             units.insert(contentsOf: Array(clean.utf16), at: caret)
             caret += clean.utf16.count
+            suggest()
         }
         changed()
     }
@@ -458,6 +542,8 @@ private final class GeckoPage: TextClient {
         wMarker = cCaret
         markerEchoUntil = now + 3
         deliver {
+            // Phần đang soạn thay vùng đang bôi đen (gợi ý tự điền), như mọi chữ gõ vào.
+            self.dropSelection()
             let m = Array(GeckoSwallowWatch.marker.utf16)
             self.units.insert(contentsOf: m, at: self.caret)
             self.composition = self.caret..<(self.caret + m.count)
@@ -475,6 +561,8 @@ private final class GeckoPage: TextClient {
             self.units.replaceSubrange(range, with: [])
             self.caret = range.lowerBound
             self.composition = nil
+            // Lần huỷ cũng là một lần nhập với trang (Firefox thật: gợi ý tự điền được điền lại — IME Lab 49998100221).
+            if !self.swallow { self.suggest() }
             self.changed()
         }
         return imk(0, 1)
@@ -497,9 +585,14 @@ private final class GeckoPage: TextClient {
         now = end
     }
 
+    private func note(_ verdict: GeckoSwallowWatch.Verdict) {
+        verdicts.append(verdict)
+        if verdict == .swallow, learns { eager = true }
+    }
+
     private func read(_ first: String?, step: Int, epoch: Int) {
         if let verdict = watch.read(first: first) {
-            verdicts.append(verdict)
+            note(verdict)
             return
         }
         let steps = GeckoSwallowWatch.readSteps
@@ -523,29 +616,44 @@ private final class GeckoPage: TextClient {
         var collision = false
         session.webTerminalStrict = watching
         composedInKey = false
+        asked = false
+        keyAt = now
         if watching {
             if watch.probing {
-                if let verdict = watch.keyBeganDuringProbe(first: cancelMarker(), now: now) { verdicts.append(verdict) }
+                if let verdict = watch.keyBeganDuringProbe(first: cancelMarker(), now: now) { note(verdict) }
                 if watch.reading { read(nil, step: 0, epoch: epoch) }
                 collision = true
                 composedInKey = true
+                cancelledInKey = true
                 collisions += 1
             } else {
                 if watch.reading {
-                    if let verdict = watch.read(first: imk(0, 1)) { verdicts.append(verdict) } else { watch.readsEnded(now: now) }
+                    if let verdict = watch.read(first: imk(0, 1)) { note(verdict) } else { watch.readsEnded(now: now) }
                 }
                 watch.keyBegan(cacheEmpty: cacheEmpty, now: now)
                 caretAtKey = cCell
             }
-            let open = watch.swallowed || watch.likely
+            inKey = true
+            plainInKey = ""
+            rangedInKey = false
+            sendsInKey = 0
+            if watch.swallowed, !collision, session.webWordAwaitsVerdict {
+                if session.webFieldSwallows(self, style: .inlineKeyed) { repairs += 1 }
+            } else if !watch.swallowed, !watch.likely, !watch.looksEmpty, !collision {
+                session.webFieldKeeps()
+            }
+            let open = watch.swallowed || watch.likely || watch.looksEmpty
             if open, !session.webTerminal { session.recheckWebTerminal() }
             if open || session.webTerminal || session.webTerminalIsUndecided, !(collision && session.webTerminal) {
                 style = .inlineKeyed
             }
         }
+        if !watching {
+            plainInKey = ""
+            rangedInKey = false
+            sendsInKey = 0
+        }
         inKey = true
-        plainInKey = ""
-        rangedInKey = false
         let handled: Bool
         var typed: String?
         switch stroke {
@@ -564,6 +672,7 @@ private final class GeckoPage: TextClient {
                                      webTerminalStyle: style)
         }
         inKey = false
+        cancelledInKey = false
         if session.webTerminal { terminalKeys += 1 }
         if !handled {
             if collision {
@@ -576,6 +685,9 @@ private final class GeckoPage: TextClient {
                     case .backspace:
                         if self.swallow {
                             self.app("\u{7f}")
+                        } else if self.selLen > 0 {
+                            self.dropSelection()
+                            self.changed()
                         } else if self.caret > 0 {
                             self.units.remove(at: self.caret - 1)
                             self.caret -= 1
@@ -585,9 +697,10 @@ private final class GeckoPage: TextClient {
                         if self.swallow {
                             self.app("\r")
                         } else {
-                            self.cells.append(self.text)
+                            self.cells.append(self.typed)
                             self.units = []
                             self.caret = 0
+                            self.selLen = 0
                             self.changed()
                         }
                     case .tab:
@@ -611,7 +724,7 @@ private final class GeckoPage: TextClient {
         } else {
             kind = .other
         }
-        if let probe = watch.keyEnded(kind, now: now) {
+        if let probe = watch.keyEnded(kind, eager: eager, asked: asked, now: now) {
             let epoch = self.epoch
             schedule(after: probe.delay) { [weak self] in
                 guard let self, self.epoch == epoch else { return }
@@ -647,6 +760,15 @@ private final class GeckoPage: TextClient {
         swallow = false
         units = []
         caret = 0
+    }
+
+    /// Focus sang textarea ẩn của một terminal trong trang (rỗng) mà bộ gõ không được gắn lại; ô trước đang rỗng.
+    func silentlyBecomeSwallowing() {
+        swallow = true
+        units = []
+        caret = 0
+        selLen = 0
+        line = ""
     }
 }
 
@@ -883,6 +1005,216 @@ final class GeckoWebPageTerminalTests: XCTestCase {
         page.finish()
         XCTAssertEqual(page.text, " đẳng cấp ")
         XCTAssertFalse(hasControl(page.text))
+    }
+
+    // MARK: Dấu mốc ở ô thường không được làm hỏng gì (IME Lab 49998100221)
+
+    private static let suggestions = ["axyz", "tiendo", "toolbar", "tieuhoc"]
+
+    /// Hàng `firefoxac·coarse ac-tone` của IME Lab 49998100221, đúng trình tự trong nhật ký: ô có gợi ý tự điền, trang báo
+    /// "a" về chậm hơn 16 ms nên dấu mốc được đặt (thay luôn phần gợi ý đang bôi đen), phím "1" tới lúc dấu mốc còn đang
+    /// soạn. Bộ gõ huỷ dấu mốc trong phím đó; trang xử lý lần huỷ thì điền lại gợi ý — bản trước thay "a" bằng "á" ngay,
+    /// tính trên bộ đệm chưa có gợi ý ấy, và gợi ý dính lại thành chữ thật ("á xyz"). Giờ lần sửa chờ trang báo.
+    func testToneKeyArrivesWhileMarkerIsThereInAFieldWithSuggestions() {
+        let page = GeckoPage(.vni, swallow: false, lag: 0.006, busy: 0.012)
+        page.suggestions = Self.suggestions
+        page.type("a1 ", ms: 30)
+        page.finish()
+        XCTAssertEqual(page.collisions, 1, "bài này phải có phím tới lúc dấu mốc còn đang soạn")
+        XCTAssertEqual(page.typed, "á ", "gợi ý không được dính lại: \(page.text.debugDescription)")
+        XCTAssertEqual(page.editsOnStaleCache, 0)
+        XCTAssertFalse(hasControl(page.text))
+    }
+
+    /// Cùng ô đó, mọi nhịp gõ và độ chậm của trang: chỗ nào không theo dõi ra đúng thì có theo dõi cũng phải ra đúng — kể cả
+    /// khi có dấu mốc, phím tới lúc dấu mốc còn đó, hay bộ đệm còn hiện dấu mốc lúc phím dấu tới. Không lần thay chữ nào
+    /// được gửi lúc bộ đệm còn hiện dấu mốc.
+    func testFieldWithSuggestionsIsNeverWorseThanWithoutTheWatch() {
+        var withMarker = 0, withCollision = 0, checked = 0
+        for (keys, expect) in [("a1 ", "á "), ("tie61ng ", "tiếng "), ("a1 tie61ng to6i a2 ", "á tiếng tôi à "), ("to6i ", "tôi ")] {
+            for busy in [0.0, 0.008, 0.012, 0.02, 0.04] {
+                for lag in [0.003, 0.006, 0.012, 0.02] {
+                    for ms in [22.0, 30, 38, 50, 80, 130] {
+                        func run(_ watching: Bool) -> GeckoPage {
+                            let page = GeckoPage(.vni, swallow: false, lag: lag, busy: busy)
+                            page.suggestions = Self.suggestions
+                            page.watching = watching
+                            page.type(keys, ms: ms)
+                            page.finish()
+                            page.pause(busy * 1000 * Double(keys.count))
+                            return page
+                        }
+                        let plain = run(false), watched = run(true)
+                        let label = "\(keys.debugDescription) bận \(busy * 1000) ms, trễ \(lag * 1000) ms, \(ms) ms mỗi phím"
+                        if watched.markers > 0 { withMarker += 1 }
+                        if watched.collisions > 0 { withCollision += 1 }
+                        XCTAssertEqual(watched.editsOnStaleCache, 0, label)
+                        XCTAssertFalse(hasControl(watched.text), "\(label): \(watched.text.debugDescription)")
+                        XCTAssertFalse(watched.verdicts.contains(.swallow), label)
+                        XCTAssertEqual(watched.terminalKeys, 0, label)
+                        guard plain.typed == expect else { continue }
+                        checked += 1
+                        XCTAssertEqual(watched.typed, expect, "\(label) (\(watched.markers) dấu mốc, \(watched.collisions) lần chạm)")
+                    }
+                }
+            }
+        }
+        XCTAssertTrue(withMarker > 20 && withCollision > 5 && checked > 100,
+                      "bài phải có đủ trường hợp có dấu mốc: \(withMarker) có dấu mốc, \(withCollision) chạm phím, \(checked) trường hợp chấm")
+    }
+
+    /// Trình duyệt chưa từng có bằng chứng ô nuốt phím (mặc định của mọi người dùng không gõ ở terminal trong trang): ô
+    /// thường không nhận dấu mốc nào, chữ trên trang giống hệt khi không theo dõi, từng bước — kể cả khi trang báo về chậm
+    /// hơn 16 ms (mức mà bản 1.15.6 đã đặt dấu mốc).
+    func testNoMarkerInKeepingFieldsUntilTheBrowserHasShownAWebTerminal() {
+        let scripts: [(InputMethod, String)] = [
+            (.vni, "d9a38ng ca61p tuye65t d9o61i "), (.vni, "a1 o6ng u7o71c "), (.vni, "xin cha2o ca1c ba5n "),
+            (.vni, "tie61ng⌫⌫⌫e61ng vie65t⌫t "), (.vni, "o6 a1 u7 d9 "), (.telex, "xin chaof tieengs vieetj dduwowcj "),
+            (.vni, "d9i⏎d9a6u⏎"), (.telex, "uwowcs gif ddaay w ww "), (.vni, "hello world, xin cha2o "),
+        ]
+        for (method, keys) in scripts {
+            for lag in [0.002, 0.006, 0.012, 0.018, 0.022] {
+                for ms in [35.0, 60, 90, 160] {
+                    func run(_ watching: Bool) -> GeckoPage {
+                        let page = GeckoPage(method, swallow: false, lag: lag, eager: false)
+                        page.watching = watching
+                        page.type(keys, ms: ms)
+                        page.finish()
+                        return page
+                    }
+                    let plain = run(false), watched = run(true)
+                    let label = "\(keys.debugDescription) \(method), trễ \(lag * 1000) ms, \(ms) ms mỗi phím"
+                    XCTAssertEqual(watched.shown, plain.shown, label)
+                    XCTAssertEqual(watched.cells, plain.cells, label)
+                    XCTAssertEqual(watched.markers, 0, label)
+                    XCTAssertEqual(watched.terminalKeys, 0, label)
+                    XCTAssertFalse(hasControl(watched.text), label)
+                }
+            }
+        }
+    }
+
+    /// Chưa có bằng chứng nào, trang CHẬM hay BẬN: dấu mốc chỉ có thể tới sau một phím dấu gặp ô còn rỗng (nhiều nhất ba
+    /// lần rồi nghỉ); chữ cuối cùng giống hệt khi không theo dõi, không ký tự lạ nào, không bao giờ "nuốt phím".
+    func testSlowKeepingFieldsWithoutProof() {
+        for (lag, busy) in [(0.03, 0.0), (0.06, 0), (0.12, 0), (0.2, 0), (0.004, 0.03), (0.004, 0.06), (0.004, 0.1), (0.004, 0.2)] {
+            for ms in [35.0, 60, 90, 160] {
+                for keys in ["d9a38ng ca61p ", "xin cha2o d9a38ng ", "a1 o6 ", "d9i⏎d9a6u ", "hello world "] {
+                    func run(_ watching: Bool) -> GeckoPage {
+                        let page = GeckoPage(.vni, swallow: false, lag: lag, busy: busy, eager: false)
+                        page.watching = watching
+                        page.type(keys, ms: ms)
+                        page.finish()
+                        page.pause(busy * 1000 * Double(keys.count) + 600)
+                        return page
+                    }
+                    let plain = run(false), watched = run(true)
+                    let label = "\(keys.debugDescription) trễ \(lag * 1000) ms, bận \(busy * 1000) ms, \(ms) ms mỗi phím"
+                    XCTAssertFalse(watched.verdicts.contains(.swallow), label)
+                    XCTAssertEqual(watched.terminalKeys, 0, label)
+                    XCTAssertEqual(watched.editsOnStaleCache, 0, label)
+                    XCTAssertFalse(hasControl(watched.text), "\(label): \(watched.text.debugDescription)")
+                    XCTAssertEqual(watched.text, plain.text, label)
+                    XCTAssertEqual(watched.cells, plain.cells, label)
+                    XCTAssertTrue(watched.markers <= GeckoSwallowWatch.dwell.count, "\(label): \(watched.markers) dấu mốc")
+                    if !keys.contains(where: { $0.isNumber }) { XCTAssertEqual(watched.markers, 0, "\(label): không phím dấu nào") }
+                }
+            }
+        }
+    }
+
+    /// Lần đầu gõ ở một terminal vẽ trong trang (trình duyệt chưa từng có bằng chứng): lần sửa đầu của từ đi đường ô web như
+    /// trước (dòng lệnh nhận rác một nhịp), dấu mốc được đặt sau nó, và cả từ được sửa lại ngay ở phím kế tiếp — dòng lệnh
+    /// cuối cùng đúng, không ký tự xoá nào gửi khi chưa chắc. Từ đó trình duyệt "đã có bằng chứng": các lần sau (kể cả sau ⏎)
+    /// không rác, không phím thô nào hiện ra nữa.
+    func testFirstEverWordInAWebTerminal() {
+        let cases: [(InputMethod, String, String, String)] = [
+            (.vni, "d9a38ng ca61p ", "đẳng cấp ", "d9a38ng ca61p "), (.telex, "ddawngr caaps ", "đẳng cấp ", "ddawngr caaps "),
+            (.vni, "xin cha2o ", "xin chào ", "d9a38ng ca61p "), (.vni, "a1 nhe1 ", "á nhé ", "d9a38ng ca61p "),
+            (.telex, "uwowcs gif ", "ước gì ", "ddawngr caaps "),
+        ]
+        for (method, keys, want, next) in cases {
+            for ms in [60.0, 90, 160] {
+                let page = GeckoPage(method, swallow: true, eager: false)
+                page.type(keys, ms: ms)
+                page.finish()
+                let label = "\(keys.debugDescription) \(method), \(ms) ms mỗi phím"
+                XCTAssertEqual(page.line, want, "\(label): \(page.shown)")
+                XCTAssertEqual(page.markers, 1, label)
+                XCTAssertEqual(page.repairs, 1, "\(label): từ đầu được sửa lại một lần khi có bằng chứng")
+                XCTAssertTrue(page.eager, label)
+                if keys == "d9a38ng ca61p " {
+                    // Rác của lần sửa kiểu ô web đúng như đo trên Zen thật: chữ thay một ký tự ra dòng lệnh hai lần.
+                    XCTAssertTrue(page.shown.contains("dđđ"), "\(label): \(page.shown)")
+                    XCTAssertFalse(page.shown.contains { $0.hasPrefix("dđ") && $0.count > 3 }, "\(label): rác không được dài thêm — \(page.shown)")
+                }
+                // Dòng kế tiếp: đã có bằng chứng — dấu mốc sớm, không rác, không phím thô nào.
+                let before = page.shown.count
+                page.type("⏎" + next, ms: ms)
+                page.finish()
+                XCTAssertEqual(page.line, "đẳng cấp ", label)
+                XCTAssertEqual(page.repairs, 1, label)
+                XCTAssertTrue(page.shown[before...].allSatisfy { s in !s.contains { $0.isNumber } && !s.contains("dd") && !s.contains("dđ") && !s.contains("w") },
+                              "\(label): \(page.shown[before...])")
+            }
+        }
+    }
+
+    /// Chưa có bằng chứng, gõ lệnh không dấu ở terminal: không dấu mốc nào cả (không có gì phải sửa).
+    func testPlainCommandsInAWebTerminalNeedNoMarker() {
+        let page = GeckoPage(.vni, swallow: true, eager: false)
+        page.type("ls -la /tmp⏎git status⏎echo hello world⏎")
+        page.finish()
+        XCTAssertEqual(page.lines, ["ls -la /tmp", "git status", "echo hello world"])
+        XCTAssertEqual(page.markers, 0)
+    }
+
+    /// Chưa có bằng chứng, terminal trong trang CHẬM: phím dấu đầu đi nguyên văn; kết luận tới muộn thì từ được sửa ở phím
+    /// kế tiếp sau khi có kết luận — dòng lệnh cuối cùng đúng, không rác.
+    func testFirstEverWordInASlowWebTerminal() {
+        for busy in [0.03, 0.04, 0.05] {
+            for ms in [60.0, 90, 160] {
+                let page = GeckoPage(.vni, swallow: true, lag: 0.004, busy: busy, eager: false)
+                page.type("d9a38ng ca61p tuye65t d9o61i ", ms: ms)
+                page.pause(400)
+                XCTAssertEqual(page.line, "đẳng cấp tuyệt đối ", "bận \(busy * 1000) ms, \(ms) ms mỗi phím: \(page.markers) dấu mốc, \(page.repairs) lần sửa lại, \(page.verdicts)")
+            }
+        }
+    }
+
+    /// Ô chat thường ở trình duyệt đã có bằng chứng (dấu mốc sớm), trang báo chậm hơn 16 ms: tin đầu có thể nhận một dấu
+    /// mốc, nhưng sau ⏎ gửi tin ô ấy đã cho thấy chữ — các tin sau không nhận dấu mốc nào nữa (bản 1.15.6: mỗi tin một cái).
+    func testChatFieldGetsNoMarkerAfterItHasShownText() {
+        for lag in [0.018, 0.025, 0.035] {
+            let page = GeckoPage(.vni, swallow: false, lag: lag)
+            page.type("xin cha2o⏎")
+            let first = page.markers
+            XCTAssertTrue(first <= 1, "trễ \(lag * 1000) ms: \(first) dấu mốc ở tin đầu")
+            page.type("d9a38ng ca61p⏎to6i d9i nhe1⏎a1⏎")
+            page.pause(GeckoSwallowWatch.idleLimit * 1000 + 500)
+            page.type("tie61ng vie65t ")
+            page.finish()
+            XCTAssertEqual(page.cells, ["xin chào", "đẳng cấp", "tôi đi nhé", "á"], "trễ \(lag * 1000) ms")
+            XCTAssertEqual(page.typed, "tiếng việt ", "trễ \(lag * 1000) ms")
+            XCTAssertEqual(page.markers, first, "trễ \(lag * 1000) ms: không thêm dấu mốc nào sau khi ô đã cho thấy chữ")
+        }
+    }
+
+    /// Ô thường vừa cho thấy chữ, ⏎, rồi focus lặng lẽ sang một terminal trong trang (bộ gõ không được gắn lại, không click):
+    /// dấu mốc tới muộn hơn, nhưng dòng lệnh vẫn đúng — lần sửa đầu tới trước kết luận thì từ được sửa lại ở phím kế tiếp.
+    func testKeepingFieldThenSilentMoveToAWebTerminal() {
+        for ms in [45.0, 90, 160] {
+            let page = GeckoPage(.vni, swallow: false)
+            page.type("xin cha2o⏎", ms: ms)
+            page.pause(100)
+            page.silentlyBecomeSwallowing()
+            page.type("d9a38ng ca61p ", ms: ms)
+            page.finish()
+            XCTAssertEqual(page.line, "đẳng cấp ", "\(ms) ms mỗi phím: \(page.shown.suffix(10))")
+            page.type("⏎tuye65t d9o61i ", ms: ms)
+            page.finish()
+            XCTAssertEqual(page.line, "tuyệt đối ", "\(ms) ms mỗi phím")
+        }
     }
 
     /// Đối chứng: không theo dõi (1.15.5) thì trang kiểu fx.sh nhận phím thô.
