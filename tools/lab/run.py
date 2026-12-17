@@ -251,6 +251,27 @@ PROBE_TESTS = [(f"probe-{d}", "vni", f"ab{d} ", None, 350) for d in "9012345678"
     ("probe-fast-0", "vni", "a0{WAIT700} ", None, 40),
     ("probe-empty-9", "vni", "9{WAIT700} ", None, 350),
 ]
+# WebKit gắn bộ gõ MUỘN vào ô được trang tự focus (Dorion: chọn kênh xong gõ ngay — nhật ký máy người dùng 2026-12-16): ký
+# tự đầu người dùng gõ đi thẳng vào trang, bộ gõ thấy phím thứ hai là phím đầu tiên ("d9a38ng" ra "d9ẳng").
+# {LATE}: trang bỏ focus, một phím mũi tên cho AppKit thấy không còn ô soạn thảo (bộ gõ bị gỡ khỏi ô), rồi trang TỰ focus lại
+# ô; mọi phím sau đó là phím thật — đúng chuỗi việc ở Dorion.
+# {RAW:x}: như trên nhưng trang còn tự chèn x bằng JavaScript (ký tự đã lọt ra ngoài), rồi các phím sau gõ thật — không dùng
+# cho ô Slate (chèn bằng JavaScript vào Slate không đặt con trỏ như một phím gõ thật). Hai bài cuối: chữ có sẵn dài / phím
+# đầu là dấu cách thì chữ có sẵn không được đụng tới.
+LATE_FOCUS_TESTS = [
+    ("late-focus-vni", "vni", "{LATE}d9a38ng ca61p ", "đẳng cấp ", 110),
+    ("late-focus-telex", "telex", "{LATE}ddawngr caaps ", "đẳng cấp ", 110),
+    ("late-focus-slow", "vni", "{LATE}d9a38ng ", "đẳng ", 250),
+    ("late-focus-plain", "vni", "{LATE}xin cha2o to6i ", "xin chào tôi ", 110),
+]
+LATE_ATTACH_TESTS = [
+    ("late-attach-vni", "vni", "{RAW:d}9a38ng ca61p ", "đẳng cấp ", 110),
+    ("late-attach-telex", "telex", "{RAW:d}dawngr caaps ", "đẳng cấp ", 110),
+    ("late-attach-slow", "vni", "{RAW:d}{WAIT450}9a38ng ", "đẳng ", 160),
+    ("late-attach-two", "vni", "{RAW:to}6i d9i ", "tôi đi ", 110),
+    ("late-attach-existing", "vni", "{RAW:xin chao}2 d9i ", "xin chao2 đi ", 110),
+    ("late-attach-space", "vni", "{RAW:ban} a1 ", "ban á ", 110),
+]
 # Trang fx.sh thật (`_FxSite`): cùng các bài của trang kiểu wterm, không bài nào có ⏎ (không gửi gì cho mô hình của trang).
 FX_TESTS = [t for t in WTERM_TESTS if "{RET}" not in t[2]]
 # Ô chat kiểu Telegram (field --chat): ứng dụng tự xử lý ⏎ trước bộ gõ rồi xoá trắng ô — bộ gõ còn giữ từ cuối của tin vừa gửi
@@ -314,13 +335,17 @@ BROWSERS = {
     "chrome": (CHROME, CHROME_ID),
     # Helium (Chromium; trình duyệt người dùng gõ ở fx.sh — đúng bản họ dùng, cài bằng cask helium-browser).
     "helium": ("/Applications/Helium.app", "net.imput.helium"),
+    # Brave: một bản Chromium của hãng khác, để chắc cách nhận ra ô nuốt phím không dựa vào riêng Chrome / Helium.
+    "brave": ("/Applications/Brave Browser.app", "com.brave.Browser"),
     # Gecko (Firefox, Zen): trả lời bộ gõ từ một bộ đệm chỉ cập nhật khi trang báo về, không hỏi đồng bộ sang trang được.
     "firefox": ("/Applications/Firefox.app", "org.mozilla.firefox"),
     "zen": ("/Applications/Zen.app", "app.zen-browser.zen"),
+    # LibreWolf (Gecko, bật sẵn chống lấy dấu vân tay — privacy.resistFingerprinting): trình duyệt người dùng báo lỗi fx.sh.
+    "librewolf": ("/Applications/LibreWolf.app", "net.librewolf.librewolf"),
     # WebKit (Safari; cùng lõi với WKWebView của các ứng dụng Tauri như Dorion).
     "safari": ("/Applications/Safari.app", "com.apple.Safari"),
 }
-CHROMIUMS = ("chrome", "helium")
+CHROMIUMS = ("chrome", "helium", "brave")
 # "slate": ô soạn thảo Slate thật (thư viện của ô soạn tin Discord — Dorion, Serein web…), nạp từ unpkg.
 # "wterm": terminal trong trang kiểu wterm (trang fx.sh), xem `WTERM_TESTS`.
 # "fx": trang fx.sh thật (chỉ trình duyệt Chromium — đọc kết quả qua Chrome DevTools Protocol), xem `_FxSite`.
@@ -1258,6 +1283,25 @@ def clear_field(out_file, web=None):
     raise RuntimeError(f"không xoá được ô (còn {read_text(out_file)!r})")
 
 
+def late_attach(bid, web, raw):
+    """Dựng lại cảnh WebKit gắn bộ gõ muộn (xem `LATE_FOCUS_TESTS`): ô mất focus, bộ gõ bị gỡ khỏi ô, rồi trang tự focus
+    lại ô — và, nếu có `raw`, tự chèn nó mà không qua bộ gõ."""
+    def sent(cmd):
+        web.cmd = cmd
+        for _ in range(60):
+            if not web.cmd:
+                break
+            time.sleep(0.05)
+        else:
+            raise RuntimeError(f"trang không nhận lệnh {cmd!r}")
+    sent("blur")
+    time.sleep(0.3)
+    drv(bid, "{RIGHT}", 30)             # một phím lúc không có ô soạn thảo nào: AppKit bỏ ngữ cảnh nhập của ô cũ
+    time.sleep(0.3)
+    sent("refocus" if raw is None else "raw:" + raw)
+    time.sleep(0.15)
+
+
 class _Web:
     """Máy chủ nhỏ cho trang thử trong Chrome: trang gửi nội dung ô (POST /t), lấy lệnh xoá (GET /cmd)."""
     PAGE = """<!doctype html><meta charset=utf-8><title>GTV Lab web</title>
@@ -1267,6 +1311,8 @@ class _Web:
 const q = new URLSearchParams(location.search);
 const t = document.getElementById('t');
 let value = () => t.value, clear = () => { t.value = ''; }, focus = () => t.focus();
+// Chèn chữ như một phím đi thẳng vào trang, không qua bộ gõ (lệnh 'raw:' — xem `LATE_ATTACH_TESTS`).
+let insertRaw = s => document.execCommand('insertText', false, s);
 const send = () => fetch('/t', {method: 'POST', body: value()});
 // ?slow=N: trang bận N ms ở mỗi phím (như VS Code / Zalo lúc nặng) — bộ đệm của Chromium chậm vài phím.
 const slow = +(q.get('slow') || 0);
@@ -1340,6 +1386,11 @@ if (q.get('ec')) {
     Slate.Transforms.delete(editor);
   };
   focus = () => { if (editor) { try { SlateReact.ReactEditor.focus(editor); } catch (e) {} } };
+  insertRaw = s => {
+    if (!editor) return;
+    Slate.Transforms.select(editor, Slate.Editor.end(editor, []));
+    Slate.Transforms.insertText(editor, s);
+  };
   (async () => {
     await load('https://unpkg.com/react@18.3.1/umd/react.production.min.js');
     await load('https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js');
@@ -1495,10 +1546,16 @@ if (q.get('ev')) {
     fetch('/ev', {method: 'POST', body});
   }, 40);
 }
+// Lệnh 'blur': bỏ focus khỏi ô và thôi tự focus lại; 'raw:<chữ>': focus ô rồi chèn <chữ> bằng JavaScript — như ký tự người
+// dùng gõ đi thẳng vào trang lúc WebKit chưa gắn bộ gõ vào ô (ô được trang tự focus; xem `LATE_ATTACH_TESTS`).
+let held = false;
 setInterval(async () => {
-  focus();
+  if (!held) focus();
   const c = await (await fetch('/cmd')).text();
   if (c === 'clear') { clear(); send(); }
+  else if (c === 'blur') { held = true; if (document.activeElement) document.activeElement.blur(); }
+  else if (c.startsWith('raw:')) { focus(); insertRaw(c.slice(4)); held = false; send(); }
+  else if (c === 'refocus') { focus(); held = false; }
 }, 100);
 if (!deferReady) fetch('/ready', {method: 'POST', body: '1'});
 </script>"""
@@ -1841,6 +1898,8 @@ def run_app_suite(app, only=None, tag=None):
                      "ev": CHROME_TESTS, "adv": ADV_TESTS}.get(kind, WEB_EDIT_TESTS)
             if os.environ.get("LAB_PROBE") == "digits":
                 tests = PROBE_TESTS
+            if name == "safari" and kind in ("", "slate", "ce"):
+                tests = tests + LATE_FOCUS_TESTS + ([] if kind == "slate" else LATE_ATTACH_TESTS)
             open_browser(name, _FxSite.URL if kind == "fx" else f"http://127.0.0.1:{web.port}/{PAGE_KINDS[kind]}")
             bid, pid = BROWSERS[name][1], None
         else:
@@ -1913,6 +1972,10 @@ def run_app_suite(app, only=None, tag=None):
                     append_events(out_file, f"=== {name}")
                 marked_flag = pathlib.Path(str(out_file) + ".marked")
                 marked_flag.unlink(missing_ok=True)
+                raw = re.match(r"\{RAW:([^}]*)\}|\{LATE\}", keys)
+                if raw and isinstance(web, _Web):
+                    late_attach(bid, web, raw.group(1))
+                    keys = keys[raw.end():]
                 drive(bid, keys, ms, out_file)
                 time.sleep(0.8)
                 if isinstance(web, _FxSite):
@@ -2265,6 +2328,11 @@ def main():
         sh(["defaults", "write", "com.gtv.inputmethod.GTV", "labProbe", "-string", os.environ["LAB_PROBE"]])
     else:
         sh(["defaults", "delete", "com.gtv.inputmethod.GTV", "labProbe"])
+    # ATTACH_RESUME=off: lượt đối chứng — không gõ tiếp vào chữ cái đã lọt ra ngoài trước khi ô WebKit được gắn.
+    if os.environ.get("ATTACH_RESUME") == "off":
+        sh(["defaults", "write", "com.gtv.inputmethod.GTV", "labNoAttachResume", "-bool", "YES"])
+    else:
+        sh(["defaults", "delete", "com.gtv.inputmethod.GTV", "labNoAttachResume"])
     if os.environ.get("SWALLOW") in ("all", "off"):
         sh(["defaults", "write", "com.gtv.inputmethod.GTV", "labSwallow", "-string", os.environ["SWALLOW"]])
     else:
