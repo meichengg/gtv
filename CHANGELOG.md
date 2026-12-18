@@ -4,6 +4,86 @@ Mỗi phiên bản là một mục `## <phiên bản> — <ngày>`. Nội dung c
 note trên trang GitHub Releases (workflow `Release`). Phiên bản phải khớp `MARKETING_VERSION` trong
 `project.yml`.
 
+## 1.15.7 — 2026-12-18
+
+### Sửa lỗi
+- **Terminal vẽ trong trang web (fx.sh) gõ được dấu ở MỌI trình duyệt**, không còn chỉ Helium và Zen. LibreWolf ra
+  `d99a38ng cap11 tuye665t d99oi16` vì 1.15.6 chỉ bật phần này cho đúng hai ứng dụng. Nay ứng dụng nào khai nhận liên kết
+  `http` / `https` trong `Info.plist` (tức là một trình duyệt) đều được: nhân Chromium (Chrome, Brave, Edge, Arc, Vivaldi,
+  Helium…) dùng bằng chứng của Helium, nhân Gecko (Firefox, LibreWolf, Zen, Floorp, Waterfox…) dùng cách dò mới bên dưới.
+  Ứng dụng Electron không phải trình duyệt nên không đổi gì. GTV vẫn chỉ gõ kiểu terminal khi có bằng chứng ô NUỐT phím.
+
+- **Helium: từ đầu tiên sau khi bấm vào terminal ra `dđ9a3ảẳ8ng`** (máy người dùng, 1.15.6). Việc "xem lại rồi sửa từ"
+  của 1.15.6 chỉ chạy khi trang trả lời rào đồng bộ trong 10 ms; Helium trên máy thật trả lời sau 17–21 ms nên rác ở lại.
+  Nay có thêm một dấu hiệu đọc được ngay ở phím dấu đầu tiên: con trỏ TRÊN MÀN HÌNH của ô không dời sau ký tự vừa gõ dù
+  trang đã xử lý xong phím đó từ lâu (ô thường thì con trỏ đi theo chữ — IME Lab 49489984585: ô thường 37 → 47 → 58…, ô của
+  terminal đứng yên). Gặp vậy thì phím dấu đi nguyên văn (không gửi chữ thay kiểu ô web), và ngay sau câu trả lời của rào
+  kế tiếp — bất kể nó tới sau bao lâu — cả từ được sửa lại trong một lần chèn. Trên màn hình thấy `d9` chừng 15–29 ms.
+
+- **Dorion: bấm vào server, chọn kênh rồi gõ `đẳng` ra `d9ẳng`.** Khác nguyên nhân với lỗi Slate đã sửa ở 1.15.2: khi
+  trang TỰ focus ô soạn tin (đổi kênh), WebKit chưa gắn bộ gõ vào ô — nó chỉ gắn ở phím kế tiếp. Ký tự đầu người dùng gõ
+  đi thẳng vào trang, bộ gõ không hề thấy; nó thấy `9` là phím đầu tiên. Nay phím đầu tiên bộ gõ nhận ở một ô WebKit vừa
+  được gắn trong 0,1 giây (và không phải gắn vì một cú bấm chuột) gõ tiếp vào 1–3 chữ cái đứng một mình ngay trước con
+  trỏ. Dựng lại được trên IME Lab bằng Safari: bản đối chứng ra đúng `d9ẳng cấp` / `ddẳng cấp` / `to6i đi`, bản này ra
+  `đẳng cấp` / `tôi đi`. Ô có sẵn chữ dài, hay phím đầu là dấu cách, không bị đụng tới.
+
+- **Firefox / Zen / LibreWolf: từ đầu tiên của tin nhắn ở trình soạn kiểu Slate (Discord trên web) ra `dđẳng`.** Ô Slate
+  rỗng của Gecko báo con trỏ đứng SAU một ký tự giữ chỗ không bề rộng; chữ cái đầu thay chỗ ký tự đó nên vị trí bộ gõ nhớ
+  lệch một ký tự. Nay GTV nhận ra ký tự giữ chỗ ngay trước con trỏ ở đầu mỗi từ và chờ trang báo chữ cái đầu rồi mới sửa.
+
+- **Firefox / Zen / LibreWolf: bỏ hẳn "dấu mốc" vô hình của 1.15.6 — nó có thể nằm lại trong ô thành chữ thật.** 1.15.6
+  (chỉ ở Zen) nhận ra terminal vẽ trong trang bằng cách soạn một ký tự không bề rộng (U+200B) 20 ms rồi huỷ. Lượt lab của
+  chính bản này bắt được hai chỗ hỏng ở ô thường: ô có gợi ý tự điền, `a1 ` ra `á xyz` (IME Lab 49998100221); và — nặng hơn
+  — ô nhập mã từng ký tự tự nhảy sang ô kế tiếp nhận `h|e|<U+200B>|l|l|o` (IME Lab 50069135202): ký tự vô hình ở lại trong
+  một ô. Cơ chế, đối chiếu với mã nguồn Firefox: trang tự kết thúc lần soạn (chuyển focus hay viết lại `value` trong trình
+  xử lý `input`) đúng lúc trình duyệt đã nhận lệnh huỷ của bộ gõ mà trang chưa xử lý tới, thì tiến trình trang chốt luôn
+  chuỗi nó đang có (`TextComposition::RequestToCommit` khi `ContentCacheInParent::RequestIMEToCommitComposition` trả lời
+  "đã chốt rồi"). Không có cách nào từ phía bộ gõ để đóng kẽ hở đó, nên cách dò được thiết kế lại:
+  - *Không bao giờ đưa vào trang một ký tự người dùng không gõ.* Bằng chứng nay lấy bằng CHÍNH chữ cái vừa gõ: bộ gõ soạn
+    đúng chữ cái đó (thay vì trả phím cho trình duyệt), 20 ms sau chốt lại đúng nó, rồi đọc đầu ô. Terminal vẽ trong trang
+    nhận chữ lúc chốt rồi tự xoá trắng ô nhập ẩn của nó; ô thường giữ chữ. Dù bộ gõ chốt, trình duyệt tự chốt hay trang tự
+    kết thúc lần soạn thì ô cũng nhận đúng chữ ấy, một lần. Đo trên Firefox / Zen / LibreWolf thật (IME Lab 50101320351,
+    112 bài): chữ ra đúng và đủ ở trang kiểu wterm, fx.sh thật, ô thường và ô nhập mã tự nhảy ô; ở terminal 76 / 76 lần
+    chữ của mình đứng một mình trong ô lúc chốt rồi ô rỗng lại sau 1–14 ms (trung vị 2,4 ms), ở ô thường 19 / 19 lần nó ở
+    lại.
+  - *Ô thường đang chạy bình thường không bị đụng tới.* Chỉ chữ cái mới được soạn hộ — chữ số, dấu câu thì không bao giờ
+    (ô nhập mã xác nhận gõ y như khi không có phần này); và chỉ khi ô rỗng mà: vừa có bằng chứng nó là terminal (sau ⏎,
+    sau một lúc nghỉ, sau click); hoặc con trỏ nằm đúng chỗ một terminal đã biết (GTV nhớ chỗ con trỏ của terminal đã có
+    bằng chứng, ba ngày); hoặc một chữ gõ trước đó đã 40 ms mà trang vẫn chưa báo gì về. Ô đã cho thấy chữ thì thôi hẳn.
+  - *Giữ độ mượt ở fx.sh.* Mỗi lần focus sang ô khác Gecko luôn rời rồi gắn lại bộ gõ
+    (`IMEInputHandler::NotifyIMEOfFocusChangeInGecko`), nên click, rê chuột, mũi tên, ⇥ mà bộ gõ không bị gắn lại nghĩa
+    là vẫn ô cũ: bằng chứng chỉ bị hạ xuống "nhiều phần vẫn là terminal" và chữ cái kế tiếp lấy lại ngay, trước phím dấu.
+  - *Lần sửa chờ bộ đệm yên.* Chữ cái còn đang soạn, hay vừa được chốt ngay trong phím đang xử lý, thì lần thay chữ theo
+    vị trí được GIỮ lại (xem lại sau 6 / 14 / 30 / 70 ms) và gửi khi trang đã báo xong, kèm vùng bôi đen trang vừa báo;
+    phím kế tiếp tới mà trang vẫn chưa báo thì lần sửa đi đúng như khi không theo dõi.
+  - *Phím dấu tới trước kết luận không còn để lại rác.* Lần sửa đầu của từ vẫn đi đường ô web như ở ô thường; nếu ô hoá
+    ra là terminal thì GTV biết dòng lệnh đang có gì (`Session.webLine`) và sửa lại cả từ ở phím kế tiếp sau khi có kết
+    luận (`Session.webFieldSwallows`) — 1.15.6 để nguyên rác của từ đó.
+  - *Nhẹ hơn ở mỗi phím.* Phần theo dõi của 1.15.6 hỏi trình duyệt bốn câu ở MỌI phím gõ vào ô web của Zen (đo trên lab:
+    phím đi thẳng 1,05 → 2,9 ms). Nay ô đang có chữ trước con trỏ chỉ tốn một câu.
+
+### Giới hạn đã biết
+- Terminal vẽ trong trang, kiểu gõ Telex: từ mà phím ĐẦU đã phải sửa (`w` → `ư`: `ư`, `ưu`, `ừ`…) còn ra sai ở mọi trình
+  duyệt (`xin w tuw` ra `xin w tư`). Có từ 1.15.5; lab của bản này mới có bài đo. Chưa sửa trong bản này.
+- Gecko, lần ĐẦU gõ ở một terminal trong trang (chỗ chưa được nhớ): từ mà phím thứ hai đã là phím dấu (`d9…`, `dd…`,
+  `a1`) hiện rác trên dòng lệnh trong một hai nhịp phím rồi được sửa lại; các lần sau ở chỗ đó thì không.
+- Gecko: phím không ra chữ (⏎, ⌫, mũi tên) bấm trong vòng 20 ms ngay sau chữ cái đang được soạn hộ bị trình duyệt coi là
+  phím của bộ gõ và mất. GTV không soạn hộ khi đang gõ lăn (phím tới cách phím trước dưới 45 ms) và không để chữ cái nằm
+  quá 60 % nhịp gõ vừa rồi.
+- Gecko: trang xử lý mỗi phím lâu hơn 40 ms thì không lấy được bằng chứng ở đó — gõ như khi không theo dõi.
+- Safari: terminal vẽ trong trang được soạn từng từ — chữ tới terminal khi hết từ.
+
+### Kiểm thử
+- `tools/lab/guard.py`: chốt chặn "lỗi cũ không tái lại" — mỗi lỗi đã báo có một nhóm hàng lab phải đỗ và phải có mặt
+  (thiếu hàng cũng là trượt); chạy trên các lượt lab của đúng cây mã sắp phát hành trước mỗi lần phát hành. Có thêm mục
+  "ký tự vô hình nằm lại trong ô".
+- IME Lab: thêm Brave và LibreWolf; bài `{LATE}` (trang tự focus ô — cảnh của Dorion), `{COLD}` (chỗ chưa được nhớ), công
+  tắc `GECKO_PROOF`, `ATTACH_RESUME`; trang ô nhập mã tự nhảy ô nay được CHẤM (trước chỉ ghi), thêm bản chậm của nó và
+  trang ô tự viết hoa; bài nào bị hộp thoại hệ thống của máy lab chen ngang, hay trượt lúc trình duyệt đứng hình rồi nhận
+  phím dồn cục, thì được gõ lại (lần hỏng vẫn nằm trong kết quả).
+
+TODO-SỐ
+
 ## 1.15.6 — 2026-12-16
 
 ### Sửa lỗi
