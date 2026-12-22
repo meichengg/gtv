@@ -78,6 +78,7 @@ enum AppMenu {
         // giữ tên trong bộ đệm tới khi đăng xuất, sau mỗi lần cập nhật sẽ hiện phiên bản cũ.)
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
         header("Phiên bản \(version)")
+        Updater.shared.start()              // không làm gì nếu đã chạy
         if Updater.shared.isAvailable {
             // Bản mới tìm thấy lúc người dùng đang gõ: Sparkle không giành focus, chỉ nhắc ở đây.
             add(Updater.shared.pendingVersion.map { "Có bản mới \($0): cài đặt…" } ?? "Kiểm tra cập nhật…",
@@ -255,7 +256,8 @@ enum AppMenu {
             // Bật: nạp ngay vào ứng dụng đang dùng. Tắt: máy ảo đã có trợ thủ vẫn giữ nó tới khi ứng dụng đó thoát.
             JavaDetector.loadHelper(appBundleID)
         case .quit:
-            InputSources.selectSystemKeyboard()
+            // Đang ở bộ gõ khác (tiếng Nhật, ABC…; menu của biểu tượng V/E mở được ở mọi bộ gõ) thì để nguyên nó.
+            if InputSources.isGTVSelected { InputSources.selectSystemKeyboard() }
             NSApp.terminate(nil)
         }
     }
