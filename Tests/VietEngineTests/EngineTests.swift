@@ -357,9 +357,9 @@ final class EscapeRestoreTests: XCTestCase {
         }
         let kept: [(String, String)] = [
             ("ass", "as"), ("lass", "las"), ("boss", "bos"), ("bosss", "boss"), ("posssible", "possible"),
-            ("Misssissippi", "Mississippi"), ("tests", "tets"),
-            // Gõ lặp để thoát khi gõ thẳng ra tiếng Việt ("test" → "tét") hay mất chữ ("tests" → "tets"): giữ nguyên,
-            // không thì các từ này không còn cách nào gõ được.
+            ("Misssissippi", "Mississippi"),
+            // Gõ lặp để thoát khi gõ thẳng ra tiếng Việt ("test" → "tét"): giữ nguyên, không thì các từ này không còn cách nào
+            // gõ được. ("tests" từ 1.15.7 gõ thẳng cũng ra đúng, cách gõ lặp cũ vẫn dùng được.)
             ("tesst", "test"), ("tessts", "tests"), ("therre", "there"), ("thesse", "these"), ("mosst", "most"),
             ("russt", "rust"), ("resset", "reset"), ("zerro", "zero"), ("cossts", "costs"), ("mirrza", "mirza"),
             // "eror" gõ thẳng ra "eor": chữ đôi của "error" giống cách thoát, giữ như trước; gõ lặp ba vẫn được.
@@ -628,5 +628,127 @@ final class MiscEngineTests: XCTestCase {
         XCTAssertEqual(e.displayed, "khoẻ")                    // đúng chữ đang có trên màn hình
         XCTAssertEqual(e.backspace(), Action.replace(old: "khoẻ", new: "khỏ"))
         XCTAssertFalse(Engine().seed("aká"))                   // thanh nằm ngoài vần: không nhận
+    }
+}
+
+/// Các lỗi của lần rà bộ máy gõ 2026-12-22: gõ xuôi không sai, chỉ sai khi sửa từ, bấm nhầm phím dấu, và ở từ ngoại.
+final class EngineReviewTests: XCTestCase {
+    private let vni = EngineOptions(method: .vni)
+
+    /// Xoá chữ cuối của từ mang huyền / hỏi / ngã rồi gõ phụ âm tắc: phím thanh kế tiếp sửa được thanh cũ.
+    func testOldToneDoesNotBlockANewStopCoda() {
+        for (k, v) in [("hoi3<c5", "học"), ("cam3<p1", "cáp"), ("nhin2<et65", "nhiệt"), ("o6n2<c0", "ôc")] {
+            XCTAssertEqual(type(k, vni), v, k)
+        }
+        for (k, v) in [("hoir<cj", "học"), ("camr<ps", "cáp"), ("nhinf<eetj", "nhiệt")] { XCTAssertEqual(type(k), v, k) }
+        // Gõ xuôi thì không: phụ âm tắc sau thanh hỏi là từ ngoại, trả lại phím.
+        for k in ["ca3p1", "co3c5"] { XCTAssertEqual(type(k, vni), k, k) }
+        for k in ["parts", "texts", "corps"] { XCTAssertEqual(type(k), k, k) }
+        // Từ đọc lại từ màn hình cũng vậy.
+        for (word, keys, want) in [("nhà", "t5", "nhạt"), ("cả", "p1", "cáp"), ("hỏ", "c5", "học")] {
+            let e = Engine(options: vni)
+            XCTAssertTrue(e.seed(word), word)
+            for c in keys { _ = e.process(c) }
+            XCTAssertEqual(e.finishWord().text, want, word + keys)
+        }
+    }
+
+    /// Bấm nhầm phím dấu cạnh bên (VNI 6 7 8) rồi bấm luôn phím đúng: phím sau thay phím trước.
+    func testWrongMarkKeyThenTheRightOne() {
+        for (k, v) in [("nhieu762", "nhiều"), ("xuat761", "xuất"), ("xua76t1", "xuất"), ("chua67", "chưa"), ("chua87", "chưa"), ("tuan762", "tuần"),
+                       ("d9ieu762", "điều"), ("neu761", "nếu"), ("hoac785", "hoặc"), ("chuyen763", "chuyển"), ("luon762", "luồn"),
+                       ("nguoi672", "người"), ("d9au762", "đầu")] {
+            XCTAssertEqual(type(k, vni), v, k)
+        }
+        for (k, v) in [("xuawats", "xuất"), ("chuaaw", "chưa")] { XCTAssertEqual(type(k), v, k) }
+        for k in ["sweet", "sweat"] { XCTAssertEqual(type(k), k, k) }        // ư do phím w đứng riêng tạo ra: không phải bấm nhầm
+    }
+
+    /// "thươ", "hươ", "khươ" còn lại sau khi xoá chữ cuối: gõ tiếp thành từ khác được.
+    func testResumesOpenHornedUo() {
+        for (word, keys, want) in [("thươ", "c1", "thước"), ("thươ", "ng2", "thường"), ("hươ", "ng1", "hướng"), ("khươ", "ng", "khương")] {
+            let e = Engine(options: vni)
+            XCTAssertTrue(e.seed(word), word)
+            XCTAssertEqual(e.displayed, word)
+            for c in keys { _ = e.process(c) }
+            XCTAssertEqual(e.finishWord().text, want, word + keys)
+        }
+        let e = Engine(options: vni)                      // từ đứng một mình thì vẫn hiện như cũ
+        for c in "thuo73" { _ = e.process(c) }
+        XCTAssertEqual(e.finishWord().text, "thuở")
+    }
+
+    /// Vần không có trong tiếng Việt: từ ngoại được trả lại phím đã gõ.
+    func testForeignRimesAreRestored() {
+        for w in ["Wi-Fi", "Wi", "wow", "LWP", "things", "Things", "rings", "disc", "misc", "RISC", "gyms", "Qwen", "qwerty", "www", "WWW"] {
+            XCTAssertEqual(type(w), w, w)
+        }
+        XCTAssertEqual(type("www.google.com "), "www.google.com ")
+        for w in ["room1", "king1", "disc1"] { XCTAssertEqual(type(w, vni), w, w) }
+        // Vần thật có cùng chữ thì không đổi.
+        for (k, v) in [("xooong", "xoong"), ("ichs", "ích"), ("quyts", "quýt"), ("quynhf", "quỳnh"), ("lys", "lý"), ("gieengs", "giếng"), ("uwi", "ưi"),
+                       ("w", "ư"), ("wng", "ưng"), ("wngs", "ứng"), ("ww", "w"), ("tw", "tư"), ("uowng", "ương"), ("wowng", "ương")] {
+            XCTAssertEqual(type(k), v, k)
+        }
+    }
+
+    /// Phím thanh lặp mà không liền nhau là chữ của từ tiếng Anh ("uses", "lists"); lặp liền vẫn là huỷ dấu.
+    func testRepeatedToneKeyApart() {
+        for w in ["uses", "lists", "tests", "hosts", "basis", "versus", "posts", "curses", "bursts", "guests"] { XCTAssertEqual(type(w), w, w) }
+        for (k, v) in [("tessts", "tests"), ("tesst", "test"), ("ass", "as"), ("bosss", "boss"), ("password", "password")] { XCTAssertEqual(type(k), v, k) }
+        for (k, v) in [("cacs", "các"), ("casc", "các"), ("tieesng", "tiếng"), ("as", "á")] { XCTAssertEqual(type(k), v, k) }
+    }
+
+    /// Tên trong mã nguồn.
+    func testIdentifiers() {
+        for w in ["stddef", "fddist", "rwxrwxrwx", "WSW"] { XCTAssertEqual(type(w), w, w) }
+        for (k, v) in [("HDDND", "HĐND"), ("QDD", "QĐ"), ("nddt", "nđt"), ("STDD", "STĐ")] { XCTAssertEqual(type(k), v, k) }
+    }
+
+    /// Caps Lock: `[ ]` ra chữ hoa như các phím chữ; `{ }` (có ⇧) thì luôn hoa.
+    func testBracketsUnderCapsLock() {
+        func typed(_ keys: String, caps: Bool) -> String {
+            let e = Engine()
+            e.capsLock = caps
+            for c in keys { _ = e.process(c) }
+            return e.finishWord().text
+        }
+        XCTAssertEqual(typed("NG][IF", caps: true), "NGƯỜI")
+        XCTAssertEqual(typed("DD][CJ", caps: true), "ĐƯỢC")
+        XCTAssertEqual(typed("NG}{IF", caps: true), "NGƯỜI")
+        XCTAssertEqual(typed("ng][if", caps: false), "người")
+        XCTAssertEqual(typed("NG}{IF", caps: false), "NGƯỜI")
+        XCTAssertEqual(typed("[[", caps: true), "[")
+    }
+
+    /// Ở đầu từ chỉ `wordStartEdits` làm đổi chữ — ô mật khẩu còn rỗng dựa vào đúng danh sách đó (InputController.inPasswordField).
+    func testOnlyWordStartEditsChangeTheFirstKey() {
+        for telex in [true, false] {
+            for caps in [true, false] {
+                for v in 0x20..<0x7f {
+                    let ch = Character(UnicodeScalar(UInt8(v)))
+                    let e = Engine()
+                    e.options.method = telex ? .telex : .vni
+                    e.capsLock = caps
+                    var edits = false
+                    if case .replace? = e.process(ch) { edits = true }
+                    XCTAssertEqual(edits, telex && Engine.wordStartEdits.contains(ch), "\(ch) telex=\(telex)")
+                }
+            }
+        }
+    }
+
+    /// `isFinal`: chữ gõ sau chỉ được nối thêm, hết từ không đổi gì.
+    func testFinalWordsNeverChange() {
+        func final(_ keys: String) -> Bool {
+            let e = Engine()
+            for c in keys { _ = e.process(c) }
+            return e.isFinal
+        }
+        XCTAssertFalse(final("ww"))          // "www"
+        XCTAssertFalse(final("www"))         // đang hiện "ww", hết từ thì ra "www"
+        XCTAssertFalse(final("stdd"))        // "stddef"
+        XCTAssertTrue(final("wws"))
+        XCTAssertTrue(final("ls"))
     }
 }
