@@ -1,0 +1,440 @@
+import XCTest
+import Foundation
+@testable import VietEngine
+
+/// Giữ chế độ Việt / Anh khi người dùng không định đổi (`ModeGuard.swift`).
+final class ModeGuardTests: XCTestCase {
+    // MARK: ⌘Tab bấm hụt thành ⌘⇧
+
+    /// Đúng các lần đo trên máy người dùng: phím tắt, 0,4 – 0,7 s sau nhấn lại ⌘, rồi tới ứng dụng khác (hay bảng chuyển ứng
+    /// dụng) — quay về tiếng Việt.
+    func testToggleRightBeforeAppSwitchIsASlip() {
+        for (retry, arrive) in [(0.25, 0.42), (0.3, 0.38), (0.58, 0.65), (1.1, 4.0)] {
+            var u = UnusedToggle()
+            u.modeChanged()
+            u.toggledToEnglish(at: 100, in: "app.zen-browser.zen")
+            u.modifierPressed(at: 100 + retry)
+            XCTAssertTrue(u.arrived(in: "pro.bettercmdtab.BetterCmdTab", at: 100 + arrive), "\(retry) \(arrive)")
+            XCTAssertFalse(u.arrived(in: "com.vng.zalo", at: 100 + arrive + 1), "chỉ một lần")
+        }
+    }
+
+    /// Lần đổi chế độ thật thì giữ: đã gõ ở chế độ mới; chuyển ứng dụng không bằng ⌘ (bấm chuột); ⌘ được nhấn sau hơn
+    /// `retryWindow`; vẫn ở ứng dụng cũ; chế độ đã đổi vì lý do khác.
+    func testRealToggleIsKept() {
+        func toggled() -> UnusedToggle {
+            var u = UnusedToggle()
+            u.toggledToEnglish(at: 100, in: "A")
+            return u
+        }
+        var typed = toggled()
+        XCTAssertFalse(typed.keyTyped())
+        typed.modifierPressed(at: 100.4)
+        XCTAssertFalse(typed.arrived(in: "B", at: 100.6))
+        var clicked = toggled()
+        XCTAssertFalse(clicked.arrived(in: "B", at: 100.5))
+        var later = toggled()
+        later.modifierPressed(at: 100 + UnusedToggle.retryWindow + 0.1)
+        XCTAssertFalse(later.arrived(in: "B", at: 102))
+        var same = toggled()
+        same.modifierPressed(at: 100.3)
+        XCTAssertFalse(same.arrived(in: "A", at: 100.5), "gắn lại vào ô của chính ứng dụng đó: chưa nói gì")
+        XCTAssertTrue(same.arrived(in: "B", at: 100.9))
+        var changed = toggled()
+        changed.modifierPressed(at: 100.3)
+        changed.modeChanged()
+        XCTAssertFalse(changed.arrived(in: "B", at: 100.5))
+        var held = toggled()
+        held.modifierPressed(at: 100.3)
+        XCTAssertFalse(held.arrived(in: "B", at: 100.3 + UnusedToggle.switchWindow + 1))
+        // ⌘ nhấn nhiều lần: tính lần đầu.
+        var twice = toggled()
+        twice.modifierPressed(at: 100.4)
+        twice.modifierPressed(at: 103)
+        XCTAssertTrue(twice.arrived(in: "B", at: 104))
+    }
+
+    /// Người muốn tiếng Anh thật bấm lại phím tắt rồi gõ: thôi dùng quy tắc. Bấm lại mà lại chuyển ứng dụng ngay (cú hụt thứ
+    /// hai), hay gõ vài phím rồi đổi về tiếng Việt, thì vẫn dùng.
+    func testRegret() {
+        func slip(_ u: inout UnusedToggle, at t: Double) -> Bool {
+            u.modeChanged()
+            u.toggledToEnglish(at: t, in: "A")
+            u.modifierPressed(at: t + 0.4)
+            defer { u.modeChanged() }
+            return u.arrived(in: "B", at: t + 0.6)
+        }
+        var u = UnusedToggle()
+        XCTAssertTrue(slip(&u, at: 100))
+        u.modeChanged()
+        u.toggledToEnglish(at: 103, in: "B")
+        for _ in 1..<UnusedToggle.regretKeys { XCTAssertFalse(u.keyTyped()) }
+        XCTAssertTrue(u.keyTyped())
+        XCTAssertFalse(u.keyTyped(), "báo một lần")
+        var again = UnusedToggle()
+        XCTAssertTrue(slip(&again, at: 100))
+        XCTAssertTrue(slip(&again, at: 110), "cú hụt thứ hai vẫn được nhận ra")
+        for _ in 0..<40 { XCTAssertFalse(again.keyTyped(), "đang ở tiếng Việt") }
+        var noticed = UnusedToggle()
+        XCTAssertTrue(slip(&noticed, at: 100))
+        noticed.modeChanged()
+        noticed.toggledToEnglish(at: 105, in: "B")
+        for _ in 0..<7 { XCTAssertFalse(noticed.keyTyped()) }
+        noticed.modeChanged()                                    // nhận ra, đổi về tiếng Việt
+        for _ in 0..<40 { XCTAssertFalse(noticed.keyTyped()) }
+        var late = UnusedToggle()
+        XCTAssertTrue(slip(&late, at: 100))
+        late.modeChanged()
+        late.toggledToEnglish(at: 100.6 + UnusedToggle.regretWindow + 1, in: "B")
+        for _ in 0..<40 { XCTAssertFalse(late.keyTyped()) }
+    }
+
+    // MARK: Giành chế độ với công cụ khác
+
+    /// LockIME trên máy người dùng (nhịp 0,35 s): GTV chọn lại chế độ của mình hai lần, tới lần thứ ba thì theo.
+    func testContestYieldsAtTheThirdTime() {
+        var c = ModeContest()
+        var t = 10.0
+        var kept = 0
+        while !c.rejects(true, at: t) {
+            kept += 1
+            c.regained()                    // hệ thống báo chế độ GTV vừa chọn lại
+            t += 0.36
+            if kept > 10 { break }
+        }
+        XCTAssertEqual(kept, ModeContest.limit - 1)
+    }
+
+    /// Hệ thống tự chọn lại chế độ nó nhớ cho ứng dụng: một lần đổi báo hai lần (setValue + thông báo) chỉ tính một; mỗi lần
+    /// chuyển ứng dụng đếm lại từ đầu; cách nhau lâu thì không phải giành nhau.
+    func testSystemRestoresNeverWin() {
+        var twice = ModeContest()
+        for i in 0..<6 { XCTAssertFalse(twice.rejects(false, at: 10 + Double(i) * 0.1), "chưa thấy chế độ của GTV có hiệu lực") }
+        var switching = ModeContest()
+        for i in 0..<20 {
+            switching.reset()
+            XCTAssertFalse(switching.rejects(false, at: 10 + Double(i) * 0.4))
+            switching.regained()
+        }
+        var slow = ModeContest()
+        for i in 0..<20 {
+            XCTAssertFalse(slow.rejects(false, at: 10 + Double(i) * (ModeContest.window + 0.1)))
+            slow.regained()
+        }
+        var other = ModeContest()
+        for i in 0..<10 {
+            XCTAssertFalse(other.rejects(i % 2 == 0, at: 10 + Double(i) * 0.3), "hai chế độ khác nhau: không ai cố giữ một chế độ")
+            other.regained()
+        }
+    }
+
+    // MARK: Cả lần giữ phím bổ trợ
+
+    func testModifierHold() {
+        var h = ModifierHold()
+        XCTAssertNil(h.since)
+        h.changed(held: 1, pressed: true, at: 10)          // ⌘
+        h.changed(held: 2, pressed: true, at: 10.4)        // ⇧
+        XCTAssertEqual(h.since, 10)
+        h.changed(held: 1, pressed: false, at: 10.5)       // nhả ⇧, còn ⌘
+        XCTAssertEqual(h.since, 10, "còn giữ ⌘: vẫn lần giữ đó")
+        h.keyDown()
+        h.changed(held: 2, pressed: true, at: 10.8)
+        XCTAssertTrue(h.used)
+        h.changed(held: 0, pressed: false, at: 11)
+        XCTAssertNil(h.since)
+        XCTAssertFalse(h.used)
+        // Lần nhả đi tới ứng dụng khác (bộ gõ không thấy): lần nhấn sau vẫn là lần giữ mới.
+        h.changed(held: 1, pressed: true, at: 20)
+        h.keyDown()
+        h.changed(held: 1, pressed: true, at: 30)
+        XCTAssertEqual(h.since, 30)
+        XCTAssertFalse(h.used)
+    }
+
+    fileprivate static let cmd: UInt64 = 0x100000
+    fileprivate static let shift: UInt64 = 0x20000
+
+    /// Một lần giữ ⌘ rồi ⇧ như `LiveInput` đọc trên macOS 27: 8 ms một lần từ lúc ⌘ được nhấn, 2 ms từ lúc đủ tổ hợp.
+    /// `tab`: Tab được nhấn (và nhả sau 60 ms) — `swallowed`: bị công cụ khác chặn, chỉ HID thấy. `letters`: phím chữ của
+    /// phím tắt ứng dụng (chỉ thấy qua sự kiện HID).
+    private func tap(shiftDown: Double, shiftUp: Double, cmdUp: Double, tab: Double? = nil, swallowed: Bool = false,
+                     letters: [Double] = [], heldSince: Bool = true) -> Bool {
+        var hid = [10.0, shiftDown, shiftUp, cmdUp]
+        if let tab { hid += [tab, tab + 0.06] }
+        for l in letters { hid += [l, l + 0.07] }
+        func flags(_ t: Double) -> UInt64 {
+            (t >= 10 && t < cmdUp ? Self.cmd : 0) | (t >= shiftDown && t < shiftUp ? Self.shift : 0)
+        }
+        func keys(_ t: Double) -> Set<UInt16> { tab.map { t >= $0 && t < $0 + 0.06 ? [48] : [] } ?? [] }
+        func latest(_ t: Double) -> Double { hid.filter { $0 <= t }.max() ?? -100 }
+        var log = PressLog()
+        func read(_ t: Double) {
+            log.sample(at: t, held: swallowed ? [] : keys(t), button: false, flags: flags(t), physical: keys(t), physicalButton: false)
+        }
+        let start = 10.002, arm = shiftDown + 0.003
+        read(start)
+        log.startHold()
+        log.noteHID(latest(start))
+        var t = start + 0.008
+        while t < arm { read(t); log.noteHID(latest(t)); t += 0.008 }
+        read(arm)
+        log.startHID()
+        log.noteHID(latest(arm))
+        t = arm + 0.002
+        while t < cmdUp + 0.004 { read(t); log.noteHID(latest(t)); t += 0.002 }
+        return log.hotkeyTapClean(armedAt: arm, lastKeyAt: -10, heldSince: heldSince ? start : nil)
+    }
+
+    /// ⌘⇧ bấm rồi nhả: vẫn là phím tắt, kể cả khi hai phím cách nhau.
+    func testDeliberateTapStillCounts() {
+        for lead in [0.02, 0.08, 0.2, 0.45, 0.9] {
+            XCTAssertTrue(tap(shiftDown: 10 + lead, shiftUp: 10 + lead + 0.09, cmdUp: 10 + lead + 0.12), "\(lead)")
+        }
+    }
+
+    /// ⌘Tab (Tab bị bảng chuyển ứng dụng chặn hay không), còn giữ ⌘ rồi chạm ⇧, rồi nhả: không phải phím tắt. Cách cũ (chỉ xét
+    /// từ lúc đủ tổ hợp) coi là phím tắt.
+    func testAppSwitchThenShiftIsNotATap() {
+        for swallowed in [false, true] {
+            XCTAssertFalse(tap(shiftDown: 10.35, shiftUp: 10.45, cmdUp: 10.6, tab: 10.1, swallowed: swallowed))
+            XCTAssertTrue(tap(shiftDown: 10.35, shiftUp: 10.45, cmdUp: 10.6, tab: 10.1, swallowed: swallowed, heldSince: false),
+                          "đối chứng: cách cũ")
+        }
+        // Tab bấm SAU khi đủ tổ hợp (⌘⇧Tab) mà bị chặn.
+        XCTAssertFalse(tap(shiftDown: 10.05, shiftUp: 10.4, cmdUp: 10.45, tab: 10.15, swallowed: true))
+    }
+
+    /// ⌘C rồi vẫn giữ ⌘, chạm ⇧: không phải phím tắt.
+    func testShortcutThenShiftIsNotATap() {
+        XCTAssertFalse(tap(shiftDown: 10.8, shiftUp: 10.9, cmdUp: 11, letters: [10.2]))
+        XCTAssertTrue(tap(shiftDown: 10.8, shiftUp: 10.9, cmdUp: 11, letters: [10.2], heldSince: false), "đối chứng: cách cũ")
+    }
+
+    /// Ứng dụng đang bận không giao lần nhấn lại ⌘ cho bộ gõ: thấy nó ở trạng thái phím bổ trợ của hệ thống.
+    func testRetrySeenOnlyByTheSystem() {
+        var log = PressLog()
+        func read(_ t: Double, _ f: UInt64) { log.sample(at: t, held: [], button: false, flags: f) }
+        read(10, 0); read(10.008, Self.cmd); read(10.05, Self.cmd | Self.shift)
+        let armed = 10.051                                       // bộ gõ nhận đủ tổ hợp
+        read(10.09, Self.cmd); read(10.12, 0)
+        var unused = UnusedToggle()
+        unused.toggledToEnglish(at: 10.125, in: "a")
+        read(10.16, 0); read(10.2, 0)
+        XCTAssertEqual(unused.awaitingRetry, 10.125)
+        XCTAssertNil(log.modifierPress(after: armed + 0.02, flags: Self.cmd), "lần nhấn của chính tổ hợp không tính")
+        read(10.24, Self.shift); read(10.28, 0)
+        XCTAssertNil(log.modifierPress(after: armed + 0.02, flags: Self.cmd), "⇧ không tính")
+        for t in stride(from: 10.32, to: 10.42, by: 0.04) { read(t, 0) }
+        read(10.43, Self.cmd); read(10.46, 0)
+        let press = log.modifierPress(after: armed + 0.02, flags: Self.cmd)
+        XCTAssertEqual(press, 10.43)
+        if let press { unused.modifierPressed(at: press) }
+        XCTAssertNil(unused.awaitingRetry)
+        XCTAssertTrue(unused.arrived(in: "b", at: 10.9))
+    }
+
+    // MARK: macOS 27, điều khiển từ xa — đồng hồ HID đứng yên, bộ đếm công bố mỗi 0,5 giây
+
+    /// Một đoạn thao tác như máy người dùng cho thấy: phím bổ trợ tức thời; bộ đếm keyDown chỉ đổi ở các mốc 0,5 s (công bố trễ
+    /// `publishLag`); đồng hồ HID chỉ nhích ở sự kiện đầu tiên cách lần nhích trước ít nhất 5 giây (đo 22/12/2026 lúc điều khiển
+    /// từ xa: ⌘ nhấn lúc 597599,151 làm nó nhích đúng lúc đó, lần trước là 597593,568). `keys`: mọi keyDown (thời điểm, bộ gõ có
+    /// nhận không).
+    private struct Desk {
+        var keys: [(t: Double, seen: Bool)] = []
+        var firstDown = 10.0, secondDown = 10.08, firstUp = 10.2, lastUp = 10.23
+        var publishLag = 0.01
+        var hidLive = false
+        /// Lần nhích trước của đồng hồ HID lúc điều khiển từ xa; nil: 2 giây trước lần giữ (không nhích trong lúc giữ).
+        var lastTick: Double?
+        /// Mọi sự kiện bàn phím của đoạn này, theo thứ tự.
+        var events: [Double] { (keys.flatMap { [$0.t, $0.t + 0.06] } + [firstDown, secondDown, firstUp, lastUp]).sorted() }
+        /// Lần nhấn lại ⌘ sau khi nhả; lúc gần nhất trước đó một phím có thể đã đi vòng.
+        var nextCommand: Double?
+        var unseenChance = -Double.infinity
+        /// Ứng dụng đang bận giao mọi sự kiện muộn bấy nhiêu giây. `byDelivery`: tính theo lúc bộ gõ nhận, như trước 1.15.7.
+        var late = 0.0
+        var byDelivery = false
+
+        func flags(_ t: Double) -> UInt64 {
+            (t >= firstDown && t < lastUp ? ModeGuardTests.cmd : 0) | (t >= secondDown && t < firstUp ? ModeGuardTests.shift : 0)
+        }
+        func count(_ t: Double) -> UInt32 {
+            let mark = ChordProof.mark(before: t - publishLag)
+            return 1000 + UInt32(keys.filter { $0.t <= mark }.count)
+        }
+        func hid(_ t: Double) -> Double {
+            let past = events.filter { $0 <= t }
+            if hidLive { return past.last ?? 0 }
+            var tick = lastTick ?? firstDown - 2
+            for e in past where e - tick >= 5 { tick = e }
+            return tick
+        }
+        /// (kết luận ngay lúc nhả, kết luận theo bộ đếm).
+        func run() -> (now: PressLog.TapVerdict, later: Bool?) {
+            var log = PressLog()
+            func read(_ t: Double) { log.sample(at: t, held: [], button: false, flags: flags(t), keyDownCount: count(t)) }
+            let start = firstDown + 0.002 + late, arm = secondDown + 0.003 + late, end = lastUp + 0.003 + late
+            let lag = byDelivery ? 0 : late
+            read(start); log.startHold(); log.noteHID(hid(start))
+            var t = start + 0.008
+            while t < arm { read(t); log.noteHID(hid(t)); t += 0.008 }
+            read(arm); log.startHID(); log.noteHID(hid(arm))
+            t = arm + 0.002
+            while t < end { read(t); log.noteHID(hid(t)); t += 0.002 }
+            read(end); log.noteHID(hid(end))
+            let received = keys.filter(\.seen).map(\.t)
+            let now = log.hotkeyTap(armedAt: arm - lag, lastKeyAt: received.filter { $0 < arm - lag }.max() ?? -10, heldSince: start - lag)
+            log.endHID()
+            let proof = ChordProof(heldSince: start - lag, releasedAt: end - lag, lastUnseenChance: unseenChance)
+            t = end
+            while t < proof.readAt { t += 0.008; read(t) }
+            let after = nextCommand.map { $0 > end - lag && $0 <= proof.due } ?? false
+            // Giờ của phím cuối cùng hệ thống ghi nhận: công bố ở mốc, làm tròn xuống mốc.
+            let last = keys.map(\.t).filter { $0 <= ChordProof.mark(before: t - publishLag) }.max().map(ChordProof.mark)
+            return (now, proof.clean(published: log.published, received: received, modifierAfter: after,
+                                     lastKeyDown: byDelivery ? nil : last ?? 1))
+        }
+    }
+
+    /// ⌘⇧C ở trình duyệt (chép địa chỉ trang) rồi sang ứng dụng khác để dán — thao tác của người dùng ngay trước mỗi lần chế độ
+    /// nhảy. Chữ C không tới bộ gõ. Bàn phím thật (đồng hồ HID chạy) thì biết ngay; điều khiển từ xa (đứng yên) thì "không biết",
+    /// và bộ đếm cho biết có phím xen vào.
+    func testCopyLinkShortcutIsNeverTheHotkey() {
+        for offset in stride(from: 0.0, to: 0.5, by: 0.03) {
+            for hold in [0.12, 0.2, 0.35] {
+                var d = Desk()
+                (d.firstDown, d.secondDown) = (10 + offset, 10.07 + offset)
+                (d.firstUp, d.lastUp) = (d.secondDown + hold, d.secondDown + hold + 0.03)
+                d.keys = [(d.secondDown + 0.05, false)]
+                let label = "lệch mốc \(offset), giữ \(hold)"
+                let dead = d.run()
+                XCTAssertEqual(dead.now, .unknown, label)
+                XCTAssertEqual(dead.later, false, label)
+                d.hidLive = true
+                XCTAssertEqual(d.run().now, .dirty, label)
+            }
+        }
+    }
+
+    /// Như trên lúc trình duyệt đang bận (vừa ⌘⇧R, trang đang nạp): mọi phím tới bộ gõ muộn, chữ C đã được đếm từ trước lúc bộ gõ
+    /// nhận phím ⌘. Tính theo giờ của sự kiện thì vẫn biết; theo lúc nhận (trước 1.15.7) thì chế độ nhảy. ⌘⇧ thật thì vẫn đổi.
+    func testCopyLinkShortcutInABusyApp() {
+        var wrongBefore = 0, checked = 0
+        for late in [0.0, 0.003, 0.06, 0.2, 0.45, 0.8, 1.7] {
+            for offset in stride(from: 0.0, to: 0.5, by: 0.03) {
+                for letter in [true, false] {
+                    var d = Desk()
+                    (d.firstDown, d.secondDown) = (10 + offset, 10.07 + offset)
+                    (d.firstUp, d.lastUp) = (d.secondDown + 0.15, d.secondDown + 0.18)
+                    if letter { d.keys = [(d.secondDown + 0.05, false)] }
+                    d.late = late
+                    let label = "giao muộn \(late), lệch mốc \(offset), có chữ C \(letter)"
+                    let r = d.run()
+                    XCTAssertEqual(r.now, .unknown, label)
+                    XCTAssertEqual(r.later ?? true, !letter, label)
+                    d.byDelivery = true
+                    checked += 1
+                    if (d.run().later ?? true) == letter { wrongBefore += 1 }
+                }
+            }
+        }
+        XCTAssertGreaterThan(wrongBefore, checked / 8, "đối chứng: tính theo lúc nhận thì sai")
+    }
+
+    /// Giao muộn mà quanh đó có gõ chữ (bộ gõ nhận): không đủ bằng chứng thì coi là phím tắt thật, không huỷ.
+    func testLateRealTapAmongTypingIsNotCancelled() {
+        for late in [0.2, 0.8] {
+            for offset in stride(from: 0.0, to: 0.5, by: 0.05) {
+                var d = Desk()
+                (d.firstDown, d.secondDown, d.firstUp, d.lastUp) = (10 + offset, 10.04 + offset, 10.13 + offset, 10.15 + offset)
+                d.late = late
+                d.keys = [(d.firstDown - 0.31, true), (d.firstDown - 0.17, true), (d.lastUp + 0.12, true), (d.lastUp + 0.25, true)]
+                XCTAssertNotEqual(d.run().later, false, "giao muộn \(late), lệch mốc \(offset)")
+            }
+        }
+    }
+
+    /// Bàn phím thật, nhấn chậm (giữ ⌘ hơn nửa giây rồi mới ⇧) lúc ứng dụng giao muộn: không ai đọc đoạn đầu của lần giữ — để bộ
+    /// đếm trả lời, không coi luôn là có phím xen vào.
+    func testSlowChordDeliveredLateIsLeftToTheCounter() {
+        var d = Desk()
+        (d.firstDown, d.secondDown, d.firstUp, d.lastUp) = (10.1, 10.8, 10.95, 10.98)
+        d.hidLive = true
+        XCTAssertEqual(d.run().now, .clean)
+        d.late = 0.3
+        XCTAssertEqual(d.run().now, .unknown)
+        XCTAssertEqual(d.run().later, true)
+        d.keys = [(10.4, false)]
+        XCTAssertEqual(d.run().later, false)
+    }
+
+    /// Điều khiển từ xa mà đồng hồ HID nhích đúng ở một sự kiện của lần nhấn — kể cả ở chính lần nhả phím bổ trợ cuối, trông như
+    /// đồng hồ đang ghi từng phím: vẫn không được coi ⌘⇧C là nhấn trơn. Nhấn trơn thật thì không bị huỷ.
+    func testRemoteClockTickingInsideTheChord() {
+        for offset in stride(from: 0.0, to: 0.5, by: 0.05) {
+            for together in [false, true] {
+                var d = Desk()
+                (d.firstDown, d.secondDown) = (10 + offset, 10.07 + offset)
+                (d.firstUp, d.lastUp) = (d.secondDown + 0.15, d.secondDown + (together ? 0.151 : 0.18))
+                for letter in [true, false] {
+                    d.keys = letter ? [(d.secondDown + 0.05, false)] : []
+                    for (i, e) in d.events.enumerated() {
+                        d.lastTick = e - 5
+                        let r = d.run(), label = "nhích ở sự kiện \(i), lệch mốc \(offset), nhả cùng lúc \(together), có chữ C \(letter)"
+                        if letter { XCTAssertNotEqual(r.now, .clean, label) } else { XCTAssertNotEqual(r.now, .dirty, label) }
+                        XCTAssertEqual(r.later, !letter, label)
+                    }
+                }
+            }
+        }
+    }
+
+    /// ⌘⇧ bấm thật: bộ đếm xác nhận, dù ngay trước / ngay sau có gõ chữ (bộ gõ nhận), ở mọi chỗ so với mốc.
+    func testRealTapIsConfirmed() {
+        for offset in stride(from: 0.0, to: 0.5, by: 0.03) {
+            for (before, after) in [(false, false), (true, false), (false, true), (true, true)] {
+                var d = Desk()
+                (d.firstDown, d.secondDown, d.firstUp, d.lastUp) = (10 + offset, 10.04 + offset, 10.13 + offset, 10.15 + offset)
+                if before { d.keys += [(d.firstDown - 0.31, true), (d.firstDown - 0.17, true), (d.firstDown - 0.02, true)] }
+                if after { d.keys += [(d.lastUp + 0.12, true), (d.lastUp + 0.25, true), (d.lastUp + 0.4, true)] }
+                let r = d.run()
+                XCTAssertEqual(r.now, .unknown, "lệch mốc \(offset)")
+                XCTAssertEqual(r.later, true, "lệch mốc \(offset), gõ trước \(before), gõ sau \(after)")
+                d.hidLive = true
+                if !after { XCTAssertEqual(d.run().now, .clean, "đồng hồ HID chạy thật: biết ngay, như trước") }
+            }
+        }
+    }
+
+    /// Phím bộ gõ không thấy nằm NGOÀI lần giữ mà vẫn trong khoảng đếm: vừa ⌘V xong rồi bấm ⌘⇧ thật; bấm ⌘⇧ thật rồi ⌘V ngay. Có
+    /// dịp như vậy thì cho qua một phím — không huỷ lần đổi thật.
+    func testUnseenKeysAroundARealTapAreForgiven() {
+        for offset in stride(from: 0.0, to: 0.5, by: 0.05) {
+            var pasted = Desk()
+            (pasted.firstDown, pasted.secondDown, pasted.firstUp, pasted.lastUp) = (10 + offset, 10.04 + offset, 10.13 + offset, 10.15 + offset)
+            pasted.keys = [(pasted.firstDown - 0.2, false)]
+            pasted.unseenChance = pasted.firstDown - 0.12
+            XCTAssertEqual(pasted.run().later, true, "vừa ⌘V, lệch mốc \(offset)")
+            var then = pasted
+            then.keys = [(then.lastUp + 0.2, false)]
+            then.unseenChance = -.infinity
+            then.nextCommand = then.lastUp + 0.1
+            XCTAssertEqual(then.run().later, true, "rồi ⌘V ngay, lệch mốc \(offset)")
+            // Đối chứng: không có dịp nào cho một phím ngoài lần giữ thì phím không thấy chỉ có thể nằm trong nó.
+            pasted.unseenChance = -.infinity
+            if offset > 0.21 { XCTAssertEqual(pasted.run().later, false, "lệch mốc \(offset)") }
+        }
+    }
+
+    /// Không đọc được bộ đếm ở mốc nào (bộ gõ bị khựng): không kết luận.
+    func testMissingCountsGiveNoAnswer() {
+        let proof = ChordProof(heldSince: 10.1, releasedAt: 10.3)
+        XCTAssertNil(proof.clean(published: { _ in nil }, received: [], modifierAfter: false))
+        XCTAssertNil(proof.clean(published: { $0 < 10.2 ? 5 : nil }, received: [], modifierAfter: false))
+        XCTAssertEqual(proof.due, 10.5)
+        // Bộ đếm 32 bit quay vòng.
+        XCTAssertEqual(proof.clean(published: { $0 < 10.2 ? UInt32.max : 1 }, received: [10.2, 10.4], modifierAfter: false), true)
+        XCTAssertEqual(proof.clean(published: { $0 < 10.2 ? UInt32.max : 1 }, received: [10.2], modifierAfter: false), false)
+    }
+}
