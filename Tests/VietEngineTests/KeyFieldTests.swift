@@ -49,6 +49,10 @@ private final class KeyApp {
     var maxFlights = 0
     var backspacesPosted = 0
     private var replay = false
+    /// Bộ gõ nhận ra ⌫ của mình theo THỨ TỰ gửi (phím không mang dấu gì): ⌫ người dùng bấm lúc còn phím đang trên đường bị nhận thành ⌫ của bộ
+    /// gõ, và ⌫ thừa ra của bộ gõ tới sau cùng thì bị coi là của người dùng. false: phím bộ gõ gửi có dấu riêng.
+    var matchesByOrder = false
+    private var unmatched = 0
 
     private static func isUser(_ e: Event) -> Bool {
         switch e {
@@ -66,6 +70,7 @@ private final class KeyApp {
             self.maxFlights = max(self.maxFlights, self.field.flightCount + 1)
             self.queue += Array(repeating: Event.ownBackspace, count: batch.backspaces)
             self.lastBatch = batch.backspaces
+            self.unmatched += batch.backspaces
             if self.replay { self.queue.append(.ownReturn) }
             self.replay = false
             return true
@@ -95,7 +100,14 @@ private final class KeyApp {
     /// Ứng dụng xử lý một sự kiện.
     func step() {
         guard !queue.isEmpty else { return }
-        switch queue.removeFirst() {
+        var event = queue.removeFirst()
+        if matchesByOrder {
+            if case .user(.backspace, _) = event, unmatched > 0 { event = .ownBackspace } else if case .ownBackspace = event, unmatched == 0 {
+                event = .user(.backspace, .backspace)
+            }
+        }
+        if case .ownBackspace = event { unmatched -= 1 }
+        switch event {
         case .wordDelete:
             let userWaiting = queue.contains(where: Self.isUser)
             _ = session.handle(.other, field, options: options, forceMarked: false, terminal: .inlineBare, legacy: nil)
@@ -344,6 +356,40 @@ final class KeyFieldTests: XCTestCase {
     }
 
     /// ⏎ / mũi tên: bộ gõ thôi theo dõi, không gửi gì thêm vào ô sau đó.
+    /// Người dùng bấm ⌫ lúc ứng dụng khựng, phím ⌫ của bộ gõ còn trên đường. Nhận nhầm phím nào của ai thì ⌫ của người dùng rơi vào một chữ gõ
+    /// sau đó: "đẳng" còn "đng" (IME Lab 51125033873, RustCord trên máy chậm). Phím của bộ gõ có dấu riêng thì chữ luôn đúng.
+    func testUserBackspaceAmongOwnKeys() {
+        var random = Lcg(state: 20261223)
+        let samples: [(String, InputMethod)] = [
+            ("tie61nj\u{8}g d9a38nv\u{8}g hoi3\u{8}c5 nhieu762 ", .vni), ("vieejtg\u{8} nam hoafn\u{8} tieesnk\u{8}g ", .telex),
+            ("xin cha2oo\u{8} ba5n d9a6uu\u{8} ", .vni), ("d9i\u{8}i ho5c\u{8}c ba2i ", .vni), ("ddi\u{8}i lafm\u{8}m vieecj ", .telex),
+        ]
+        var wrongByOrder = 0
+        for round in 0..<1500 {
+            let (keys, method) = samples[round % samples.count]
+            let expected = KeyApp.typed(keys, method: method)
+            // Nhịp ứng dụng ngẫu nhiên, chung cho hai lượt.
+            var steps: [Int] = []
+            for _ in keys { steps.append(random.below(4) == 0 ? 0 : random.below(5)) }
+            for byOrder in [false, true] {
+                let app = KeyApp(method: method)
+                app.matchesByOrder = byOrder
+                app.gated = false       // giờ của phím là lúc ứng dụng GIAO nó: bộ gõ không biết còn phím nào đang xếp hàng
+                for (ch, n) in zip(keys, steps) {
+                    app.press(ch)
+                    for _ in 0..<n { app.step() }
+                }
+                app.drain()
+                if byOrder {
+                    if app.string != expected { wrongByOrder += 1 }
+                } else {
+                    XCTAssertEqual(app.string, expected, "\(keys.debugDescription) nhịp \(steps)")
+                }
+            }
+        }
+        XCTAssertTrue(wrongByOrder > 100, "mô hình phải dựng lại được lỗi: \(wrongByOrder)")
+    }
+
     func testUnknownKeyResetsTracking() {
         let app = KeyApp(method: .vni)
         for ch in "vie65t\rxin " {
@@ -775,5 +821,16 @@ final class KeyFieldTests: XCTestCase {
         XCTAssertNotNil(f.reconcile())
         f.reset()
         XCTAssertNil(f.ownBackspace())
+    }
+}
+
+extension KeyFieldTests {
+    /// Đường phím (RustCord, Serein): gõ thừa một chữ rồi ⌫ — từ phải có dấu như ở ô thường.
+    func testKeyRouteTypoThenBackspace() {
+        XCTAssertEqual(KeyApp.typed("tie61nj\u{8}g ", method: .vni), "tiếng ")
+        XCTAssertEqual(KeyApp.typed("d9a38nv\u{8}g ca61p ", method: .vni), "đẳng cấp ")
+        XCTAssertEqual(KeyApp.typed("vieejtg\u{8} nam ", method: .telex), "việt nam ")
+        XCTAssertEqual(KeyApp.typed("hoafn\u{8} ", method: .telex), "hòa ")
+        XCTAssertEqual(KeyApp.typed("xin tie61nj" + String(repeating: "\u{8}", count: 7) + "cha2o ", method: .vni), "xin chào ")
     }
 }
