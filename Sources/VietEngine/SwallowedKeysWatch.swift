@@ -40,16 +40,27 @@
 /// mọi phím, giữa các từ — làm bộ đệm của ô thường mới hơn lúc phiên gõ tưởng, và đường ô web sửa nhầm chỗ ở trang chậm
 /// (bài thử `testSwallowWatchLeavesPlainWebFieldsAlone`: "tôi đang" ra "đôi dang").
 ///
-/// Lần sửa đầu của từ ĐẦU TIÊN sau khi focus rơi vào phím thứ hai ("d9…", "a1…") thì mới có một lần chèn — chưa có cặp.
-/// Lần sửa đó đi đường ô web như mọi ô thường (thay chữ có vùng thay: Chromium gửi thẳng cho trang, không chèn chữ đoán). Phím
-/// như vậy là "trong suốt" với cặp (`keyEnded(transparent:)`): ở ô nuốt phím trang không báo gì nên bộ đệm đứng yên, và ký tự
-/// thường kế tiếp ("a") rơi TRƯỚC ký tự đầu ("d") — cặp ngược "a|d". Ô giữ chữ thì trang báo chữ đã thay ("đ"), bộ đệm khác
-/// đi, mọi thứ đã ghi bị bỏ. Có cặp rồi thì phiên gõ sửa lại cả từ trên dòng lệnh (`Session.repairWebWord`): GTVInput xem
-/// lại bộ đệm ngay sau rào của ký tự đó (`recheck`), không đợi phím kế tiếp.
+/// Lần sửa đầu của từ ĐẦU TIÊN sau khi focus rơi vào phím thứ hai ("d9…", "a1…") thì mới có một lần chèn — chưa có cặp,
+/// và với một ký tự thì bộ đệm của ô nuốt phím giống hệt ô giữ chữ. Thứ phân biệt được lúc đó là CHỖ CON TRỎ TRÊN MÀN HÌNH
+/// trình duyệt báo (GTVInput đọc ở đầu mỗi phím): ô giữ chữ thì con trỏ đã dời đi sau ký tự vừa gõ (đo trên Helium, IME
+/// Lab 49489984585: ô nhập thường dời ở từng ký tự, trang kiểu wterm đứng yên suốt). Con trỏ ĐÃ DỜI: chắc chắn không phải ô
+/// nuốt phím kiểu này — lần sửa đi đường ô web như mọi ô thường. Con trỏ ĐỨNG YÊN dù trang đã xử lý xong ký tự đó từ lâu
+/// (`barrierAge` — rào xong đủ lâu để trang kịp vẽ lại): CHƯA NÓI ĐƯỢC, không phải bằng chứng (ô căn phải cũng đứng yên) —
+/// phiên gõ không sửa kiểu nào cả, phím đi nguyên văn; nó là lần chèn thứ hai, có cặp ngay ("9|d" ở ô nuốt phím, "d9|" ở
+/// ô giữ chữ). GTVInput xem lại bộ đệm ngay sau rào của phím đó (`recheck`): cặp ngược thì phiên gõ sửa cả từ trên dòng
+/// lệnh (`Session.repairWebWord`), không thì đường ô web tự sửa phần nguyên văn như vẫn làm.
+///
+/// Phím dấu tới sớm hơn thế (chưa có rào, hay rào vừa xong): lần sửa đi đường ô web (thay chữ có vùng thay: Chromium gửi
+/// thẳng cho trang, không chèn chữ đoán). Phím như vậy là "trong suốt" với cặp (`keyEnded(transparent:)`): ở ô nuốt phím
+/// trang không báo gì nên bộ đệm đứng yên, và ký tự thường kế tiếp ("a") rơi TRƯỚC ký tự đầu ("d") — cặp ngược "a|d". Ô giữ
+/// chữ thì trang báo chữ đã thay ("đ"), bộ đệm khác đi, mọi thứ đã ghi bị bỏ. Có cặp rồi thì phiên gõ cũng sửa lại cả từ.
+///
+/// Từ mà phím ĐẦU đã là lần sửa (Telex "w" → "ư": chưa ký tự nào của từ vào ô): chỉ dựa vào CHUỖI CÒN NGUYÊN — phiên gõ đặt
+/// rào sau phím kết thúc từ trước khi ô đã có bằng chứng (`proven`). Từ ĐẦU TIÊN sau khi click mà như vậy thì chưa có gì để
+/// dựa vào: đi đường ô web như trước.
 ///
 /// Không nhận ra được (ô đi đường ô web như trước, không tệ hơn): trình duyệt đang chèn chữ đoán ở đúng chỗ con trỏ (bộ đệm
-/// trông như ô giữ chữ); từ đầu tiên sau khi click vào ô mà phím ĐẦU đã là lần sửa (Telex "w" → "ư": chưa ký tự nào của
-/// từ vào ô).
+/// trông như ô giữ chữ).
 public struct SwallowedKeysWatch {
     /// Con trỏ bộ đệm ở xa hơn ngần này đơn vị UTF-16 thì chắc chắn là ô giữ chữ — không đọc gì: ở ô nuốt phím con trỏ không
     /// bao giờ ra xa hơn chỗ chèn cộng độ dài một chuỗi bộ gõ đưa.
@@ -86,12 +97,22 @@ public struct SwallowedKeysWatch {
     /// chữ mới, focus sang ô khác…).
     public private(set) var pageReported = false
 
+    /// Đã có bằng chứng ô nuốt phím và từ đó tới lần xem gần nhất trang chưa báo gì về. Chưa đủ để gửi ký tự xoá — cần rào xong
+    /// sau phím trước (`swallowed`) — nhưng đủ để biết đáng đặt rào đó (`TextClient.webSwallowProven`).
+    public var proven: Bool { intact }
+
     public init() {}
 
     public mutating func reset() { self = SwallowedKeysWatch() }
 
     /// Rào đồng bộ vừa xong: trang đã xử lý mọi phím gửi trước đó.
     public mutating func settled(at now: Double) { barrier = (keys, now) }
+
+    /// Rào gần nhất xong SAU phím vừa xử lý: nó xong được bao lâu rồi (giây, tính tới `now`); nil: chưa có rào nào như vậy.
+    public func barrierAge(at now: Double) -> Double? {
+        guard let barrier, barrier.key == keys else { return nil }
+        return now - barrier.at
+    }
 
     /// Focus có thể đã sang ô khác mà bộ gõ không được gắn lại (phím tắt ⌘, click, chuột dời): những gì đã ghi là của ô trước.
     public mutating func focusMayHaveMoved() {
