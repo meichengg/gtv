@@ -9,10 +9,12 @@
 /* Begin PBXBuildFile section */
 		102678B1B9E005D3F8846849 /* Carbon.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8AE1317FEFE440998EEC6D1D /* Carbon.framework */; };
 		17349B7F2A315ACEF0CCFC40 /* ServiceManagement.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 0C05CE482906309F6F495B66 /* ServiceManagement.framework */; };
+		1F48EA76C3346199AFD194BF /* ModeGuard.swift in Sources */ = {isa = PBXBuildFile; fileRef = A708498A8DA9F0EE582AC112 /* ModeGuard.swift */; };
 		27E517B3F7827B5E51EA4349 /* Modes.swift in Sources */ = {isa = PBXBuildFile; fileRef = F326911EE6FE5701740BC28C /* Modes.swift */; };
 		2ABB4140E3596090D04C6F5C /* InputController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C4829B78686F5EEDAAE4D2B /* InputController.swift */; };
 		2CA8B02DB989C2010B7AA4BE /* ServiceManagement.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 0C05CE482906309F6F495B66 /* ServiceManagement.framework */; };
 		2F183B66641099A473A58181 /* GeckoSwallowWatchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74225C801030E23EE5E437C7 /* GeckoSwallowWatchTests.swift */; };
+		3B1F57A54D6DAB136465744A /* ModeGuardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D31EE532AC77F2523E940F3 /* ModeGuardTests.swift */; };
 		3D7471C501EDD6777AD2D5C6 /* icon-en.tiff in Resources */ = {isa = PBXBuildFile; fileRef = 6EC9C644AE077F93675E91A9 /* icon-en.tiff */; };
 		41FF32F32315E6D736E05D8D /* libVietEngine.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 3EDC763A5B1168D26B5D63A5 /* libVietEngine.a */; };
 		46CF5AD1760FEA6FCA3A9288 /* Updater.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52FF0AC8F47708857274EAA6 /* Updater.swift */; };
@@ -114,6 +116,7 @@
 		5113B87895D95941D7323D26 /* GTVInput.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = GTVInput.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		52FF0AC8F47708857274EAA6 /* Updater.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Updater.swift; sourceTree = "<group>"; };
 		5BE1D8BC12918D234B906884 /* SwallowedKeysWatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwallowedKeysWatch.swift; sourceTree = "<group>"; };
+		5D31EE532AC77F2523E940F3 /* ModeGuardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModeGuardTests.swift; sourceTree = "<group>"; };
 		5E3C504A1435BA73CE275369 /* Settings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Settings.swift; sourceTree = "<group>"; };
 		61AA7C5CC11AC3862C10B7D5 /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = AppIcon.icns; sourceTree = "<group>"; };
 		6289F979242AC25DFA564897 /* KeyField.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyField.swift; sourceTree = "<group>"; };
@@ -134,6 +137,7 @@
 		92A46C139EFA1902702308B9 /* SessionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionTests.swift; sourceTree = "<group>"; };
 		943682334F86E9E4A09B12D0 /* SwallowedKeysWatchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwallowedKeysWatchTests.swift; sourceTree = "<group>"; };
 		9E0AD2333CEFBE4AC1B693A6 /* EngineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EngineTests.swift; sourceTree = "<group>"; };
+		A708498A8DA9F0EE582AC112 /* ModeGuard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModeGuard.swift; sourceTree = "<group>"; };
 		A7201BBDBA5BB66CE17F0318 /* JavaDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JavaDetector.swift; sourceTree = "<group>"; };
 		AEAABA945E74ABAD204362F1 /* vi */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = vi; path = vi.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		B2D83E35B63F7EE1F11CC695 /* icon-vi.tiff */ = {isa = PBXFileReference; lastKnownFileType = image.tiff; path = "icon-vi.tiff"; sourceTree = "<group>"; };
@@ -192,6 +196,7 @@
 				EC2DA8372DC026016297B6C3 /* GeckoSwallowWatch.swift */,
 				66F9980CA8AFA8219C3D2DA6 /* JavaWire.swift */,
 				6289F979242AC25DFA564897 /* KeyField.swift */,
+				A708498A8DA9F0EE582AC112 /* ModeGuard.swift */,
 				36ECC934EBB2131DFC903D8E /* Session.swift */,
 				6E550A019747430540301D38 /* Signals.swift */,
 				5BE1D8BC12918D234B906884 /* SwallowedKeysWatch.swift */,
@@ -273,6 +278,7 @@
 				74225C801030E23EE5E437C7 /* GeckoSwallowWatchTests.swift */,
 				2B00FE665B91F1FC71BDCAE6 /* JavaWireTests.swift */,
 				C7CA0FFA9E8477A5F9682457 /* KeyFieldTests.swift */,
+				5D31EE532AC77F2523E940F3 /* ModeGuardTests.swift */,
 				92A46C139EFA1902702308B9 /* SessionTests.swift */,
 				B6E79A11DD17464ADC8C7062 /* SignalsTests.swift */,
 				943682334F86E9E4A09B12D0 /* SwallowedKeysWatchTests.swift */,
@@ -409,7 +415,7 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
-				LastUpgradeCheck = 1430;
+				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					4D95204462F83B7AD87436B8 = {
 						DevelopmentTeam = "";
@@ -525,6 +531,7 @@
 				2F183B66641099A473A58181 /* GeckoSwallowWatchTests.swift in Sources */,
 				59562F7FCFFC064ECA9A5B8C /* JavaWireTests.swift in Sources */,
 				D4462FEAC83962A9E80F02E2 /* KeyFieldTests.swift in Sources */,
+				3B1F57A54D6DAB136465744A /* ModeGuardTests.swift in Sources */,
 				75A385E61452BF063D50685B /* SessionTests.swift in Sources */,
 				AB3EED20EBB4462FEECDEE1D /* SignalsTests.swift in Sources */,
 				4C7C0A50D7D156A240A0C8C5 /* SwallowedKeysWatchTests.swift in Sources */,
@@ -573,6 +580,7 @@
 				9F486AA8FA1EA8C790E70509 /* GeckoSwallowWatch.swift in Sources */,
 				C7392605C7027CF2F916A195 /* JavaWire.swift in Sources */,
 				93B5D61AC29F549165047D87 /* KeyField.swift in Sources */,
+				1F48EA76C3346199AFD194BF /* ModeGuard.swift in Sources */,
 				D75477C469A22CF7F93067FB /* Session.swift in Sources */,
 				635A30639264B1338906C7F6 /* Signals.swift in Sources */,
 				8E3536F5B3FD720752B0FDF1 /* SwallowedKeysWatch.swift in Sources */,
@@ -746,6 +754,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
 				CODE_SIGN_STYLE = Manual;
 				COPY_PHASE_STRIP = NO;
 				CURRENT_PROJECT_VERSION = "$(MARKETING_VERSION)";
@@ -764,7 +773,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 12.0;
-				MARKETING_VERSION = 1.15.6;
+				MARKETING_VERSION = 1.15.7;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -851,7 +860,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 12.0;
-				MARKETING_VERSION = 1.15.6;
+				MARKETING_VERSION = 1.15.7;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
