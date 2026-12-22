@@ -6,6 +6,7 @@ import java.awt.font.TextHitInfo;
 import java.awt.im.InputMethodHighlight;
 import java.nio.charset.StandardCharsets;
 import java.text.AttributedString;
+import javax.swing.JTable;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.JTextPane;
@@ -18,7 +19,7 @@ import javax.swing.text.JTextComponent;
  */
 public final class HelperTest {
     private static int failures;
-    private static final Bridge bridge = Bridge.detached();
+    private static final Bridge bridge = Bridge.detached(false);
 
     public static void main(String[] args) throws Exception {
         SwingUtilities.invokeAndWait(HelperTest::run);
@@ -88,6 +89,7 @@ public final class HelperTest {
         rejectedEdits();
         badHeader();
         focusedFieldChanges();
+        otherToolkits();
         javaVersions();
     }
 
@@ -147,7 +149,7 @@ public final class HelperTest {
 
     /** Ô đang giữ focus đổi sang sửa được / chỉ đọc / tắt: loại ô ghi cho bộ gõ đổi theo, không chờ lần đổi focus sau. */
     private static void focusedFieldChanges() {
-        Bridge b = Bridge.detached();
+        Bridge b = Bridge.detached(false);
         JTextArea field = new JTextArea();
         field.setEditable(false);
         Object manager = new Object();
@@ -165,6 +167,41 @@ public final class HelperTest {
         field.setEditable(false);
         check("ô cũ đổi: không ảnh hưởng", b.published, 'D');
         check("ô cũ không còn bị nghe", field.getPropertyChangeListeners("editable").length, 0);
+        b.propertyChange(new java.beans.PropertyChangeEvent(manager, "permanentFocusOwner", other, null));
+        check("ứng dụng Swing, không ô nào giữ focus: phím đi thẳng", b.published, 'N');
+    }
+
+    /** Ứng dụng SWT / JavaFX có nạp AWT: phím vào cửa sổ của bộ công cụ kia, AWT không có cửa sổ nào giữ focus. */
+    private static void otherToolkits() {
+        Bridge b = Bridge.detached(true);
+        Object manager = new Object();
+        JTextField field = new JTextField();
+        b.propertyChange(new java.beans.PropertyChangeEvent(manager, "focusedWindow", null, null));
+        check("SWT / JavaFX: chưa ô AWT nào giữ focus", b.published, 'C');
+        b.propertyChange(new java.beans.PropertyChangeEvent(manager, "permanentFocusOwner", null, field));
+        check("SWT / JavaFX: ô Swing cũ còn được nhớ, cửa sổ AWT đã mất focus", b.published, 'C');
+        b.propertyChange(new java.beans.PropertyChangeEvent(manager, "permanentFocusOwner", field, null));
+        check("SWT / JavaFX: ô Swing đóng lại", b.published, 'C');
+        JTable table = new JTable();
+        for (boolean other : new boolean[] {false, true}) {
+            check("cửa sổ AWT giữ focus, ô văn bản", Bridge.kind(field, true, other), 'D');
+            check("cửa sổ AWT giữ focus, bảng", Bridge.kind(table, true, other), 'N');
+            check("cửa sổ AWT giữ focus, không ô nào", Bridge.kind(null, true, other), 'N');
+        }
+        check("chỉ có AWT, cửa sổ chưa giữ focus: như trước", Bridge.kind(field, false, false), 'D');
+        check("chỉ có AWT, không ô không cửa sổ: như trước", Bridge.kind(null, false, false), 'N');
+        // JavaFX lên sau khi trợ thủ đã gắn.
+        Bridge late = Bridge.detached(false);
+        late.propertyChange(new java.beans.PropertyChangeEvent(manager, "permanentFocusOwner", null, field));
+        late.propertyChange(new java.beans.PropertyChangeEvent(manager, "permanentFocusOwner", field, null));
+        check("trước khi JavaFX lên", late.published, 'N');
+        System.setProperty("javafx.runtime.version", "21");
+        try {
+            late.propertyChange(new java.beans.PropertyChangeEvent(manager, "focusedWindow", null, null));
+            check("JavaFX lên sau AWT", late.published, 'C');
+        } finally {
+            System.clearProperty("javafx.runtime.version");
+        }
     }
 
     /** Máy ảo cũ hơn Java 11 nạp được lớp điểm vào nhưng trợ thủ tự thôi. */
