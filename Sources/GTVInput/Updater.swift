@@ -18,6 +18,11 @@ final class Updater: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDelegate
     private var hostURL: URL?
     /// Đang đợi người dùng ngừng gõ để chạy GTV.app cập nhật bộ gõ.
     private var syncPending = false
+    /// Lúc khởi động Sparkle, và lần kiểm tra bị lùi lại vì tới ngay lúc đó (`mayPerform`).
+    private var startedAt = 0.0
+    private var deferredCheck = false
+    /// Sparkle coi bấy nhiêu giây đầu là "ứng dụng vừa mở": bản mới tìm thấy lúc đó phải hiện ở trước, giành focus.
+    private static let launchWindow = 4.0
     /// Bản mới Sparkle tìm thấy mà người dùng chưa xem: menu đổi "Kiểm tra cập nhật…" thành lời nhắc.
     private(set) var pendingVersion: String?
 
@@ -28,7 +33,10 @@ final class Updater: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDelegate
         set { updater?.automaticallyChecksForUpdates = newValue }
     }
 
+    /// Gọi lại được: lần đầu chưa có GTV.app nào trong Applications (người dùng mở thẳng từ DMG rồi mới kéo nó vào) thì menu gọi
+    /// lại lúc được mở.
     func start() {
+        guard updater == nil else { return }
         // Không cập nhật được bản chạy thẳng từ DMG (ổ chỉ đọc) hay bị App Translocation.
         guard let appURL = Settings.launcherURL(), !Self.isTemporaryLocation(appURL), let host = Bundle(url: appURL) else {
             DebugLog.write("Sparkle: không có GTV.app phù hợp để cập nhật")
@@ -44,9 +52,15 @@ final class Updater: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDelegate
         let driver = SPUStandardUserDriver(hostBundle: host, delegate: self)
         let updater = SPUUpdater(hostBundle: host, applicationBundle: host, userDriver: driver, delegate: self)
         do {
+            startedAt = ProcessInfo.processInfo.systemUptime
             try updater.start()
             self.userDriver = driver
             self.updater = updater
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.launchWindow + 1) { [weak self] in
+                guard let self, self.deferredCheck else { return }
+                self.deferredCheck = false
+                self.updater?.checkForUpdatesInBackground()
+            }
             DebugLog.write("Sparkle: đã khởi động cho \(appURL.path), phiên bản \(host.object(forInfoDictionaryKey: "CFBundleShortVersionString") ?? "?")")
         } catch {
             DebugLog.write("Sparkle: không khởi động được: \(error.localizedDescription)")
@@ -146,6 +160,17 @@ final class Updater: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDelegate
     /// Cho phép đổi nguồn appcast để thử nghiệm: `defaults write com.gtv.inputmethod.GTV updateFeedURL <url>`.
     func feedURLString(for updater: SPUUpdater) -> String? {
         UserDefaults.standard.string(forKey: "updateFeedURL")
+    }
+
+    /// Lần kiểm tra định kỳ rơi đúng lúc bộ gõ vừa khởi động (máy bật mỗi ngày: lần nào cũng vậy): Sparkle muốn hiện bản mới ở
+    /// trước, giành focus của người đang gõ — `standardUserDriverShouldHandleShowingScheduledUpdate` từ chối, và phiên đó treo tới
+    /// khi bộ gõ thoát: bản mới không bao giờ được hiện, cũng không còn lần kiểm tra nào nữa. Lùi lần đó vài giây: cửa sổ hiện
+    /// phía sau ứng dụng khác như các lần kiểm tra hằng ngày.
+    func updater(_ updater: SPUUpdater, mayPerform updateCheck: SPUUpdateCheck) throws {
+        guard updateCheck == .updatesInBackground,
+              ProcessInfo.processInfo.systemUptime - startedAt < Self.launchWindow else { return }
+        deferredCheck = true
+        throw NSError(domain: "GTV", code: 1, userInfo: [NSLocalizedDescriptionKey: "bộ gõ vừa khởi động, kiểm tra sau vài giây"])
     }
 
     func updater(_ updater: SPUUpdater, willInstallUpdate item: SUAppcastItem) {
