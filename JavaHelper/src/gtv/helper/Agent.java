@@ -64,23 +64,28 @@ public final class Agent {
     private static void waitForAwt(Instrumentation inst) {
         try {
             long waited = 0;
-            while (!toolkitLoaded(inst)) {
+            while (inst != null && !loaded(inst, "sun.lwawt.macosx.LWCToolkit")) {
                 long step = waited < 60_000 ? 250 : 2_000;       // ứng dụng dòng lệnh không bao giờ mở AWT: hỏi thưa dần
                 Thread.sleep(step);
                 waited += step;
             }
             // Bộ công cụ có thể đang được tạo dở trên luồng khác: invokeLater đợi nó xong.
             Class<?> bridge = Class.forName("gtv.helper.Bridge");
-            bridge.getMethod("install").invoke(null);
+            // SWT / JavaFX vẽ cửa sổ chính của ứng dụng thì đã nạp từ lâu trước khi ứng dụng đụng tới AWT.
+            boolean otherToolkit = inst != null
+                && loaded(inst, "org.eclipse.swt.widgets.Display", "com.sun.glass.ui.Application");
+            bridge.getMethod("install", boolean.class).invoke(null, otherToolkit);
         } catch (Throwable e) {
             // bỏ qua: ứng dụng chạy như chưa có trợ thủ
         }
     }
 
-    private static boolean toolkitLoaded(Instrumentation inst) {
-        if (inst == null) return true;
+    /** Một trong các lớp này đã được nạp chưa, bằng bộ nạp nào cũng tính (ứng dụng OSGi có hàng trăm bộ nạp). */
+    private static boolean loaded(Instrumentation inst, String... names) {
         for (Class<?> c : inst.getAllLoadedClasses()) {
-            if ("sun.lwawt.macosx.LWCToolkit".equals(c.getName())) return true;
+            for (String name : names) {
+                if (name.equals(c.getName())) return true;
+            }
         }
         return false;
     }
