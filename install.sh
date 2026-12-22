@@ -9,8 +9,10 @@ cd "$(dirname "$0")"
 DEST=/Applications
 [ -w "$DEST" ] || DEST="$HOME/Applications"
 mkdir -p "$DEST"
+NEW="$DEST/.GTV-$$.app"
+cp -R build/GTV.app "$NEW" || { rm -rf "$NEW"; echo "Không chép được GTV.app vào $DEST — bản đang có được giữ nguyên." >&2; exit 1; }
 rm -rf "$DEST/GTV.app"
-cp -R build/GTV.app "$DEST/"
+mv "$NEW" "$DEST/GTV.app"
 open "$DEST/GTV.app"
 
 echo "Đã cài $DEST/GTV.app. Biểu tượng V/E sẽ hiện trên thanh menu."
