@@ -1,4 +1,5 @@
 import XCTest
+import Foundation
 @testable import VietEngine
 
 /// Bộ đệm của Chromium như bộ gõ đọc được (render_widget_host_view_cocoa.mm): chữ vào trong keyDown được chèn ngay vào bộ
@@ -390,13 +391,37 @@ private final class WtermPage: TextClient {
     func schedule(after delay: Double, _ work: @escaping () -> Void) { timers.append((now + delay, work)) }
     func settle() -> Bool {
         watch.settled(at: now)
+        if watching, session.webRepairPending {
+            // Như InputController (`swallowBarrierAnswered`): một nhịp sau rào, xem lại bộ đệm — có bằng chứng thì sửa từ ngay.
+            let serial = recheckSerial
+            schedule(after: 0.004) { [weak self] in
+                guard let self, self.recheckSerial == serial, self.session.webRepairPending else { return }
+                let proof = self.watch.recheck(caret: self.cache.caret, now: self.now, read: { self.cache.read($0, $1) })
+                if self.watch.pageReported { self.session.cancelWebRepair() }
+                guard proof, let chunk = self.session.repairWebWord(self) else { return }
+                self.repairs += 1
+                self.watch.insertedBetweenKeys(chunk)
+            }
+        }
         return true
     }
+    /// Như `ClientAdapter.swallowUnmoved`: ở trang kiểu wterm con trỏ trên màn hình không bao giờ dời.
+    private var unmoved = false
+    /// Mốc "chỗ con trỏ ở đầu phím trước" có dùng được không (xem `ClientAdapter.swallowCaretAtLastKey`).
+    private var reference = false
+    private var lastKeyAt: Double?
+    /// Số lần sửa đầu của từ được trả lời "chưa nói được" (phím đi nguyên văn).
+    private(set) var undecidedEdits = 0
     func webTerminal(typedBefore: Bool, atWordStart: Bool) -> Bool? {
         guard watching else { return false }
         if atWordStart { return watch.plausible ? nil : false }
-        return watch.swallowed
+        if !typedBefore { return watch.swallowed }
+        if !watch.swallowed, unmoved { undecidedEdits += 1 }
+        return watch.swallowed ? true : unmoved ? nil : false
     }
+    /// Như `ClientAdapter.webSwallowProven`. (Biến môi trường GTV_NO_FIRSTKEY: lượt đối chứng.)
+    var webSwallowProven: Bool { watching && !Self.noFirstKey && watch.proven }
+    private static let noFirstKey = ProcessInfo.processInfo.environment["GTV_NO_FIRSTKEY"] != nil
 
     private func app(_ s: String) {
         for u in s.unicodeScalars {
@@ -431,7 +456,12 @@ private final class WtermPage: TextClient {
         inKey = true
         if watching {
             recheckSerial += 1
+            let barrierAge = watch.barrierAge(at: now)
             watch.keyBegan(caret: cache.caret, now: now) { cache.read($0, $1) }
+            let settledLongAgo = (barrierAge ?? -1) >= 0.03
+            unmoved = watch.plausible && !watch.swallowed && settledLongAgo && reference
+            reference = settledLongAgo || lastKeyAt.map { now - $0 >= 0.3 } ?? true
+            lastKeyAt = now
             if watch.swallowed, session.webRepairPending, session.repairWebWord(self) != nil { repairs += 1 }
             if watch.pageReported { session.cancelWebRepair() }
             if watch.plausible, !session.webTerminal { session.recheckWebTerminal() }
@@ -463,14 +493,6 @@ private final class WtermPage: TextClient {
             schedule(after: 0.006) { [weak self] in
                 guard let self, self.recheckSerial == serial, self.session.webRepairPending else { return }
                 _ = self.settle()
-                self.schedule(after: 0.004) { [weak self] in
-                    guard let self, self.recheckSerial == serial, self.session.webRepairPending else { return }
-                    guard self.watch.recheck(caret: self.cache.caret, now: self.now, read: { self.cache.read($0, $1) }) else { return }
-                    if let chunk = self.session.repairWebWord(self) {
-                        self.repairs += 1
-                        self.watch.insertedBetweenKeys(chunk)
-                    }
-                }
             }
         }
     }
@@ -502,6 +524,23 @@ final class WebPageTerminalTests: XCTestCase {
         let page = WtermPage(.vni)
         page.type("xin cha2o d9a38ng ca61p tuye65t d9o61i ")
         XCTAssertEqual(page.line, "xin chào đẳng cấp tuyệt đối ")
+    }
+
+    /// Từ mà phím ĐẦU đã phải sửa (Telex "w" → "ư"), khi terminal đã có bằng chứng từ trước: gõ kiểu terminal ngay. Trước đây
+    /// lần sửa đi đường ô web, trang in ký tự của PHÍM và chặn chữ chèn: IME Lab 50013788433 (Chrome, Brave, Helium, cả
+    /// fx.sh thật) "xin w tuw uwowcs " ra "xin w tư ước ".
+    func testWordStartingWithAnEditAfterTheProof() {
+        for (keys, want) in [("xin w tuw uwowcs ", "xin ư tư ước "), ("xin wu tieen ", "xin ưu tiên "), ("xin wf nhes ", "xin ừ nhé "),
+                             ("tooi wowng aws ", "tôi ương ắ "), ("xin wa wng w ", "xin ưa ưng ư "), ("ls⏎wng dungj⏎w ", "ư ")] {
+            for ms in [60.0, 90, 160] {
+                let page = WtermPage(.telex)
+                page.type(keys, ms: ms)
+                XCTAssertEqual(page.line, want, "\(keys.debugDescription), \(ms) ms mỗi phím: \(page.shown)")
+            }
+        }
+        let lines = WtermPage(.telex)
+        lines.type("ls⏎wng dungj⏎")
+        XCTAssertEqual(lines.lines, ["ls", "ưng dụng"])
     }
 
     /// Các bài của IME Lab (trang chép lớp nhận chữ của fx.sh), mỗi bài bắt đầu ở một ô vừa được focus.
@@ -578,6 +617,30 @@ final class WebPageTerminalTests: XCTestCase {
                 XCTAssertEqual(page.repairs, 1, "\(method) \(ms) ms")
             }
         }
+    }
+
+    /// Nhịp gõ thường (phím thứ hai tới sau khi trang đã xử lý xong phím đầu từ lâu): con trỏ trên màn hình đứng yên nên
+    /// lần sửa đầu KHÔNG đi đường ô web — phím đi nguyên văn ("d9"), có cặp ngay, từ được sửa lại ngay sau rào của phím đó,
+    /// trước phím kế tiếp. Dòng lệnh không lúc nào có chữ thay kiểu ô web ("dđ9", lỗi người dùng báo ở 1.15.6 trên máy mà
+    /// trang trả lời rào chậm hơn 10 ms).
+    func testFirstWordGoesRawThenIsFixedBeforeTheNextKey() {
+        for (method, keys, raw) in [(InputMethod.vni, "d9a38ng ca61p ", "d9"), (.telex, "ddawngr caaps ", "dd"), (.vni, "a1 xin ", "a1")] {
+            for ms in [60.0, 90, 170] {
+                let page = WtermPage(method)
+                page.type(keys, ms: ms)
+                let label = "\(keys.debugDescription) \(ms) ms: \(page.shown)"
+                XCTAssertEqual(page.undecidedEdits, 1, label)
+                XCTAssertEqual(page.repairs, 1, label)
+                XCTAssertTrue(page.shown.contains(raw), label)
+                XCTAssertFalse(page.shown.contains { $0.contains("dđ") || $0.contains("đ9") || $0.contains("aá") || $0.contains("á1") }, label)
+                // Trạng thái ngay sau chữ thô là từ đã sửa: không phím nào khác kịp chen vào.
+                let i = page.shown.firstIndex(of: raw)!
+                XCTAssertEqual(page.shown[i + 1], method == .vni && raw == "a1" ? "á" : "đ", label)
+            }
+        }
+        let page = WtermPage(.vni)
+        page.type("d9a38ng ca61p tuye65t d9o61i nhi3 ", ms: 110)
+        XCTAssertEqual(page.line, "đẳng cấp tuyệt đối nhỉ ")
     }
 
     /// Từ đầu tiên chỉ có một lần sửa, ở phím thứ hai, rồi hết từ: dấu cách là lần chèn thứ hai — sửa lại ngay sau nó.
