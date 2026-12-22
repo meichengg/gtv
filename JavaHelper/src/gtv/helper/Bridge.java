@@ -61,18 +61,22 @@ public final class Bridge implements AWTEventListener, PropertyChangeListener, R
     private int serial;
     /** Loại ô vừa ghi cho bộ gõ (bài thử đọc). */
     char published;
+    /** Máy ảo còn chạy một bộ công cụ có cửa sổ riêng ngoài AWT (SWT, JavaFX) — xem {@link #kind(Object, boolean, boolean)}. */
+    private final boolean otherToolkit;
 
-    private Bridge() {}
+    private Bridge(boolean otherToolkit) {
+        this.otherToolkit = otherToolkit;
+    }
 
     /** Cho bài thử: một bộ nhận không gắn vào AWT. */
-    static Bridge detached() {
-        return new Bridge();
+    static Bridge detached(boolean otherToolkit) {
+        return new Bridge(otherToolkit);
     }
 
     /** Gắn vào AWT (một lần), trên luồng sự kiện. */
-    public static synchronized void install() {
+    public static synchronized void install(boolean otherToolkit) {
         if (installed != null) return;
-        installed = new Bridge();
+        installed = new Bridge(otherToolkit);
         EventQueue.invokeLater(installed);
     }
 
@@ -81,6 +85,7 @@ public final class Bridge implements AWTEventListener, PropertyChangeListener, R
             Toolkit.getDefaultToolkit().addAWTEventListener(this, AWTEvent.INPUT_METHOD_EVENT_MASK);
             KeyboardFocusManager kfm = KeyboardFocusManager.getCurrentKeyboardFocusManager();
             kfm.addPropertyChangeListener("permanentFocusOwner", this);
+            kfm.addPropertyChangeListener("focusedWindow", this);
             focus = kfm.getPermanentFocusOwner();
             watch(null, focus);
             state.open();
@@ -97,6 +102,10 @@ public final class Bridge implements AWTEventListener, PropertyChangeListener, R
      */
     @Override public void propertyChange(PropertyChangeEvent event) {
         try {
+            if ("focusedWindow".equals(event.getPropertyName())) {
+                if (otherToolkit()) publish();
+                return;
+            }
             if (!"permanentFocusOwner".equals(event.getPropertyName())) {
                 if (event.getSource() == focus) publish();
                 return;
@@ -121,8 +130,25 @@ public final class Bridge implements AWTEventListener, PropertyChangeListener, R
     }
 
     private void publish() {
-        published = kind(focus);
+        boolean other = otherToolkit();
+        boolean window = !other || KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusedWindow() != null;
+        published = kind(focus, window, other);
         state.write(published, serial);
+    }
+
+    /** JavaFX đặt thuộc tính này lúc khởi động: thấy được cả khi nó lên sau AWT. */
+    private boolean otherToolkit() {
+        return otherToolkit || System.getProperty("javafx.runtime.version") != null;
+    }
+
+    /**
+     * Loại ô ghi cho bộ gõ. AWT chỉ biết ô của chính nó: trong ứng dụng SWT (DBeaver, Eclipse) hay JavaFX (JabRef) có nạp AWT để
+     * làm việc khác, phím vào cửa sổ của bộ công cụ kia trong khi AWT "không có ô nào giữ focus" — báo N ở đó là mọi phím đi
+     * thẳng, cả ứng dụng mất dấu; còn báo D theo ô AWT cũ là gửi chuỗi điều khiển của trợ thủ vào ô không hiểu nó. Máy ảo có bộ
+     * công cụ khác mà không cửa sổ AWT nào đang giữ focus thì báo C: bộ gõ soạn từng từ như khi không có trợ thủ.
+     */
+    static char kind(Object focus, boolean awtWindowFocused, boolean otherToolkit) {
+        return otherToolkit && !awtWindowFocused ? 'C' : kind(focus);
     }
 
     /**
