@@ -1,4 +1,5 @@
 import XCTest
+import Foundation
 @testable import VietEngine
 
 /// Bộ đệm của Chromium như bộ gõ đọc được (render_widget_host_view_cocoa.mm): chữ vào trong keyDown được chèn ngay vào bộ
@@ -95,6 +96,97 @@ final class SwallowedKeysWatchTests: XCTestCase {
         now += 0.08
     }
 
+    /// Ô thường: bộ gõ thay `length` đơn vị ở `at` bằng `text`, rồi (nếu có) phím được trả cho trang: ⌫ hay ký tự `typed`.
+    private func edit(at: Int, length: Int, _ text: String, backspace: Bool = false, typed: String = "") {
+        _ = begin()
+        var units = Array(field!.text.utf16)
+        units.replaceSubrange(at..<(at + length), with: Array(text.utf16))
+        if backspace { units.removeLast() }
+        field = (String(decoding: units, as: UTF16.self) + typed, units.count + typed.utf16.count)
+        watch.replaced(at: at, length: length, with: text)
+        watch.keyEnded(inserted: typed.isEmpty ? nil : typed, keepsFocus: backspace, transparent: true, passed: backspace || !typed.isEmpty)
+        cache.report(field!.text, caret: field!.caret)
+        watch.settled(at: now + 0.008)
+        now += 0.08
+    }
+    private func backspace() { nonText { $0.text.removeLast(); $0.caret -= 1 } }
+
+    /// "o6d" ⌫ "a a1 ": ở phím ⌫ bộ gõ vừa đặt lại dấu vừa trả phím cho trang — trang có xoá. Không tính lần xoá ấy thì "o6a " trông như chữ
+    /// xterm.js giữ lại, ô thường nhận ký tự xoá (người rà độc lập tìm ra, 2026-12-22).
+    func testBackspaceTogetherWithAnEdit() {
+        field = ("", 0)
+        insert("o")
+        edit(at: 0, length: 1, "ô")
+        edit(at: 0, length: 1, "o6d")
+        edit(at: 0, length: 3, "ôd", backspace: true)
+        XCTAssertEqual(field!.text, "ô")
+        insert("a")
+        edit(at: 0, length: 2, "o6a", typed: " ")
+        for c in ["a", "x", "y"] { XCTAssertFalse(insert(c), c) }
+        XCTAssertFalse(watch.proven)
+        XCTAssertFalse(watch.keepsSome)
+    }
+
+    /// Ô có sẵn chữ, và chữ ấy bị ⌫ rồi sửa: "an " + "A " ⌫⌫⌫ "6" → "ân ". Chữ có sẵn cũng là chữ của ô.
+    func testTextAlreadyInTheFieldIsCounted() {
+        field = ("an ", 3)
+        cache.report("an ", caret: 3)
+        insert("A")
+        insert(" ")
+        for _ in 0..<3 { backspace() }
+        XCTAssertEqual(field!.text, "an")
+        edit(at: 0, length: 2, "ân")
+        insert(" ")
+        for c in ["d", "x"] { XCTAssertFalse(insert(c), c) }
+        XCTAssertFalse(watch.proven)
+
+        // Một dấu cách có sẵn, gõ "o6 " rồi xoá đi: ô lại chỉ còn dấu cách — đúng chữ xterm.js sẽ giữ.
+        setUp()
+        field = (" ", 1)
+        cache.report(" ", caret: 1)
+        insert("o")
+        edit(at: 1, length: 1, "ô")
+        insert(" ")
+        for _ in 0..<2 { backspace() }
+        for c in ["d", "x"] { XCTAssertFalse(insert(c), c) }
+        XCTAssertFalse(watch.proven)
+    }
+
+    /// ⏎ ở ô nhiều dòng chỉ thêm một dòng: ⌫ rồi sửa thì chạm tới chữ của dòng trước.
+    func testTextBeforeAReturnIsCounted() {
+        field = ("", 0)
+        for c in ["a", "n"] { insert(c) }
+        _ = begin()
+        field = ("an\n", 3)
+        cache.report("an\n", caret: 3)
+        watch.keyEnded(inserted: nil, keepsFocus: true, enter: true)
+        now += 0.08
+        insert("A")
+        insert(" ")
+        for _ in 0..<3 { backspace() }
+        edit(at: 0, length: 2, "ân")
+        insert(" ")
+        for c in ["d", "x"] { XCTAssertFalse(insert(c), c) }
+        XCTAssertFalse(watch.proven)
+    }
+
+    /// Chính trang xoá trắng ô giữa lúc đang gõ: từ đó ô có đúng những gì trang vừa báo cộng những gì gõ tiếp.
+    func testPageEmptiesAPlainField() {
+        for before in ["1", "o", "xy"] {
+            setUp()
+            field = ("Ab", 2)
+            cache.report("Ab", caret: 2)
+            for c in before { insert(String(c)) }
+            field = ("", 0)
+            cache.report("", caret: 0)
+            insert("d")
+            edit(at: 0, length: 1, "đ")
+            XCTAssertFalse(watch.proven, before)
+            for c in ["i", " "] { XCTAssertFalse(insert(c), before + c) }
+            XCTAssertFalse(watch.proven, before)
+        }
+    }
+
     /// Ô nuốt phím: hai ký tự đi thẳng liền nhau, có rào sau ký tự thứ hai — bộ đệm cho thấy chúng NGƯỢC thứ tự quanh con
     /// trỏ. Một ký tự thì chưa: ô thường đang rỗng cũng báo y như vậy.
     func testSwallowFieldProvenByThirdKey() {
@@ -119,6 +211,108 @@ final class SwallowedKeysWatchTests: XCTestCase {
         }
         XCTAssertFalse(begin())
         XCTAssertFalse(watch.plausible)
+    }
+
+    /// Ô giới hạn độ dài: gõ `text`, trang nhận tới `limit` đơn vị rồi bỏ phần còn lại — phím bị bỏ thì trang không báo gì, bộ đệm giữ
+    /// nguyên chữ đoán, y như terminal vẽ trong trang.
+    private func typeInto(limit: Int, _ text: String) -> Bool {
+        var proof = false
+        for ch in text {
+            proof = begin() || proof
+            cache.guess(String(ch), swallowing: false)
+            if field!.text.utf16.count < limit {
+                field!.text.append(ch)
+                field!.caret += 1
+                cache.report(field!.text, caret: field!.caret)
+                cache.anchor = field!.caret                     // trang báo thì chỗ chèn chữ đoán dời theo con trỏ
+            }
+            watch.keyEnded(inserted: String(ch))
+            watch.settled(at: now + 0.008)
+            now += 0.08
+        }
+        return begin() || proof
+    }
+
+    /// Ô có `maxlength` đã đầy: hai phím bị bỏ cũng thành cặp ngược sau rào. Trước 1.15.7: bằng chứng giả, ký tự xoá nằm lại trong ô
+    /// thành chữ rác ("a1␡␡"). Ô ấy đã nhận chữ đúng thứ tự trước khi đầy: không bao giờ có bằng chứng.
+    func testFullFieldIsNeverProven() {
+        field = ("", 0)
+        XCTAssertFalse(typeInto(limit: 4, "ban tieng viet"))
+        XCTAssertTrue(watch.keepsText)
+        XCTAssertFalse(watch.plausible)
+        XCTAssertEqual(cache.shown.contains("|"), true)
+    }
+
+    /// Biết ô giữ chữ rồi thì các phím sau không đọc gì nữa — tới khi focus có thể đã đổi, ⏎, hay ngừng gõ lâu.
+    func testKeepsTextRestsUntilFocusMayMove() {
+        func known() {
+            setUp()
+            field = ("", 0)
+            for ch in "xin " { insert(String(ch)) }
+            XCTAssertTrue(watch.keepsText)
+            XCTAssertTrue(watch.skips(now: now))
+            watch.keyEnded(inserted: "c")
+        }
+        known()
+        now += 0.5
+        XCTAssertTrue(watch.skips(now: now), "gõ tiếp")
+        known()
+        watch.focusMayHaveMoved()
+        XCTAssertFalse(watch.skips(now: now), "click / phím tắt")
+        known()
+        watch.keyEnded(inserted: nil, keepsFocus: true, enter: true)
+        XCTAssertFalse(watch.skips(now: now), "⏎ có thể đưa focus sang terminal")
+        known()
+        now += 5
+        XCTAssertFalse(watch.skips(now: now), "nghỉ tay lâu")
+    }
+
+    /// Đang có bằng chứng mà trang báo chữ thường về (click sang một ô thường cùng trang): biết ngay ở phím đó, kể cả khi ô mới rỗng.
+    func testPlainReportEndsTheTerminal() {
+        for text in ["", "mot hai "] {
+            setUp()
+            for ch in "xin c" { insert(String(ch)) }
+            XCTAssertTrue(begin())
+            cache.report(text, caret: text.utf16.count)
+            XCTAssertFalse(begin(), text)
+            XCTAssertTrue(watch.showsPlainText, text)
+            XCTAssertFalse(watch.proven, text)
+        }
+    }
+
+    /// Tiếng vọng của chuỗi kiểu terminal tới MUỘN — sau khi phím kế tiếp đã tới: vẫn là tiếng vọng, bằng chứng còn nguyên.
+    func testLateEchoKeepsTheChain() {
+        for ch in "ca" { insert(String(ch)) }
+        XCTAssertTrue(begin())
+        let chunk = "2\u{7f}\u{7f}à"
+        // Chuỗi vừa đưa: trình duyệt chèn chữ đoán, trang chưa báo.
+        cache.units.insert(contentsOf: Array(chunk.utf16), at: cache.anchor)
+        cache.caret = cache.anchor + chunk.utf16.count
+        watch.keyEnded(inserted: chunk)
+        now += 0.004
+        _ = begin()
+        cache.guess("o", swallowing: false)
+        watch.keyEnded(inserted: "o")
+        XCTAssertTrue(watch.silent(caret: cache.caret) { cache.read($0, $1) })
+        cache.report(chunk, caret: chunk.utf16.count)           // giờ mới báo: chữ "o" đoán mất theo
+        cache.anchor = chunk.utf16.count
+        XCTAssertTrue(watch.silent(caret: cache.caret) { cache.read($0, $1) }, "tiếng vọng không phải chữ của trang")
+        now += 0.004
+        _ = begin()
+        XCTAssertTrue(watch.proven)
+        XCTAssertFalse(watch.showsPlainText)
+        cache.report("chào", caret: 4)
+        XCTAssertFalse(watch.silent(caret: cache.caret) { cache.read($0, $1) })
+    }
+
+    /// Phím bộ gõ giữ lại (chưa gửi gì vào ô) không đưa focus đi đâu: cặp quanh nó vẫn là cặp.
+    func testHeldKeyDoesNotBreakThePair() {
+        insert("d")
+        _ = begin()
+        watch.keyEnded(inserted: nil, transparent: true)
+        now += 0.08
+        insert("a")
+        XCTAssertTrue(begin(), cache.shown)
     }
 
     /// Ô thường đã có chữ, gõ vào GIỮA: chữ sau con trỏ là chữ có sẵn. Dù nó trùng đúng ký tự vừa gõ trước đó ("to" gõ ngay
@@ -332,6 +526,57 @@ final class SwallowedKeysWatchTests: XCTestCase {
         XCTAssertFalse(begin())
     }
 
+    /// Ô thường chỉ có dấu cách và chữ hoa (đúng thứ xterm.js giữ lại): không phải bằng chứng. Xoá chữ thường rồi gõ dấu cách cũng vậy.
+    func testSpacesAndCapitalsAreNotProof() {
+        for keys in ["A B C", "  ", "AB CD ", " A ", "a⌫ ", "ab⌫⌫ B", "V⌫ "] {
+            setUp()
+            field = ("", 0)
+            for k in keys {
+                if k == "⌫" {
+                    nonText { f in
+                        guard f.caret > 0 else { return }
+                        f.text.removeLast()
+                        f.caret -= 1
+                    }
+                } else {
+                    insert(String(k))
+                }
+                XCTAssertFalse(watch.proven, "\(keys.debugDescription) ở \(k)")
+                XCTAssertFalse(watch.keepsSome, "\(keys.debugDescription) ở \(k)")
+            }
+            XCTAssertFalse(begin(), keys)
+            XCTAssertFalse(watch.proven, keys)
+        }
+    }
+
+    /// Google Docs: ô nhận chữ ẩn luôn rỗng và trang báo vậy sau từng ký tự (IME Lab 51003052659). Terminal vẽ trong trang không báo gì.
+    func testEditorThatDrawsItsOwnText() {
+        for c in "xin" {
+            _ = begin()
+            XCTAssertEqual(watch.drawsItself, c == "n", "ở \(c)")
+            cache.guess(String(c), swallowing: false)
+            watch.keyEnded(inserted: String(c))
+            now += 0.03
+            watch.settled(at: now)
+            cache.report("", caret: 0)
+            cache.anchor = 0
+            now += 0.08
+        }
+        XCTAssertFalse(begin(), "không phải terminal")
+        XCTAssertTrue(watch.drawsItself)
+        watch.focusMayHaveMoved()
+        XCTAssertFalse(watch.drawsItself)
+        // Terminal nuốt phím, và ô thường: không bao giờ.
+        for plain in [false, true] {
+            setUp()
+            if plain { field = ("", 0) }
+            for c in "xin chao" {
+                insert(String(c))
+                XCTAssertFalse(watch.drawsItself)
+            }
+        }
+    }
+
     /// Con trỏ ở xa đầu văn bản: InputController không đọc bộ đệm — không bao giờ là ô nuốt phím.
     func testFarCaretIsNeverAsked() {
         let long = String(repeating: "x", count: SwallowedKeysWatch.window + 6)
@@ -346,8 +591,8 @@ final class SwallowedKeysWatchTests: XCTestCase {
 
 /// Trang kiểu fx.sh (wterm) trong một trình duyệt Chromium, như bộ gõ thấy: bộ đệm chỉ có chữ Chromium tự đoán; phím thường
 /// đi thẳng thì trang gửi ký tự của phím cho ứng dụng trong terminal; chuỗi bộ gõ chèn dài hơn một ký tự tới trang dưới
-/// dạng chữ (mã phím 229), một ký tự thì trang chỉ thấy keydown của chính phím đó; lần thay có vùng tới trang là chữ mới —
-/// không xoá gì — rồi keydown của phím. Phần nối với phiên gõ làm đúng như `InputController`.
+/// dạng chữ (mã phím 229), một ký tự thì trang chỉ thấy keydown của chính phím đó; lần thay có vùng: chữ mới tới trang nếu vùng bắt đầu ở
+/// 0 / 1 (xem `Session.webLine`), không xoá gì, rồi keydown của phím. Phần nối với phiên gõ làm đúng như `InputController`.
 private final class WtermPage: TextClient {
     let session = Session()
     var options = EngineOptions()
@@ -363,11 +608,33 @@ private final class WtermPage: TextClient {
     var now = 20.0
     private var timers: [(at: Double, work: () -> Void)] = []
     private var plain = ""
-    private var ranged: [String] = []
+    private var parts: [String] = []
+    private var ranged: [(text: String, location: Int)] = []
 
     init(_ method: InputMethod) {
         options.method = method
     }
+
+    // MARK: xterm.js
+    /// Terminal là xterm.js (mã nguồn 5.5 và bản chính): dấu cách và chữ hoa đi qua keypress mà không bị chặn, nên ở lại trong ô nhập ẩn, chuỗi
+    /// bộ gõ đưa cũng vậy, tới ⏎; chữ bộ gõ đưa NGOÀI phím chỉ được nhận khi không còn phím nào đang giữ. Trình duyệt không có chỗ con trỏ.
+    var xterm = false
+    /// Mỗi phím được giữ bao lâu (giây).
+    var hold = 0.08
+    private var releasedAt = -1.0
+    private var kept = ""
+    private(set) var lost = 0
+    private func stay(_ t: String, printed: Bool) {
+        kept += t
+        if printed { app(t) } else { lost += 1 }
+        cache.report(kept, caret: kept.utf16.count)
+        cache.anchor = kept.utf16.count
+    }
+    private static func atKeypress(_ t: String) -> Bool { t.count == 1 && (t == " " || t.allSatisfy { $0.isASCII && $0.isUppercase }) }
+    /// Như `ClientAdapter.swallowNeedsKey`.
+    private var needsKey: Bool { watching && (watch.keepsSome || (watch.hasOwnMarks && !watch.clearsItself) || (xterm && field == nil)) }
+    var looksLikeXterm: Bool { watch.keepsSome }
+    var webTakesTextBeforeReturn: Bool { !needsKey }
 
     func selectedRange() -> (location: Int, length: Int)? { (cache.caret, 0) }
     func text(location: Int, length: Int) -> String? {
@@ -375,13 +642,80 @@ private final class WtermPage: TextClient {
         guard lo < hi else { return length == 0 ? "" : nil }
         return String(decoding: cache.units[lo..<hi], as: UTF16.self)
     }
-    func insertText(_ t: String) {
-        cache.guess(t)
-        if inKey { plain += t } else { app(t) }         // ngoài lúc xử lý phím: tới trang ngay
+    // MARK: ô thường cùng trang
+
+    /// Ô THƯỜNG người dùng vừa chuyển sang (cùng trang: bộ gõ không được gắn lại): giữ chữ, trang báo lại sau mỗi lần đổi. nil: đang ở
+    /// terminal.
+    private(set) var field: String?
+    /// Ô thường: ký tự gõ bằng phím có được nhận không (ô số lọc ở keypress — chữ bộ gõ đưa thì ô ấy vẫn nhận), và giới hạn độ dài.
+    var accepts: (Character) -> Bool = { _ in true }
+    var maxLength = Int.max
+    /// `reported` false: trang tự đưa focus bằng script — Chromium không báo gì cho tới phím kế tiếp.
+    func switchToField(_ text: String, reported: Bool = true) {
+        field = text
+        if reported {
+            clicked = true
+            report()
+        }
     }
-    func replaceText(location: Int, length: Int, with t: String) { ranged.append(t) }
+    /// Có một click mà phím kế tiếp là phím đầu tiên biết tới (sổ phím, chuột đã dời).
+    private var clicked = false
+    private func report() {
+        cache.report(field!, caret: field!.utf16.count)
+        cache.anchor = field!.utf16.count
+    }
+    /// Đưa `t` vào cuối ô thường (con trỏ luôn ở cuối); `byKey`: qua keypress.
+    private func put(_ t: String, byKey: Bool) {
+        let room = max(0, maxLength - field!.utf16.count)
+        let taken = String(decoding: Array((byKey ? t.filter(accepts) : t).utf16).prefix(room), as: UTF16.self)
+        guard !taken.isEmpty else { return }        // không đổi gì thì trang không báo gì
+        field! += taken
+        report()
+    }
+
+    func insertText(_ t: String) {
+        cache.guess(t, swallowing: field == nil)
+        if inKey {
+            plain += t
+            parts.append(t)
+        } else {                                        // ngoài lúc xử lý phím: tới trang ngay
+            if watching { watch.insertedBetweenKeys(t) }
+            if field != nil { put(t, byKey: false) } else if xterm { stay(t, printed: now >= releasedAt) } else { app(t) }
+        }
+    }
+    func replaceText(location: Int, length: Int, with t: String) {
+        if var old = field.map({ Array($0.utf16) }) {
+            guard location <= old.count else { return }     // vùng ngoài chữ của ô: Blink bỏ cả lần thay
+            old.replaceSubrange(location..<min(old.count, location + length), with: Array(t.utf16))
+            field = String(decoding: old, as: UTF16.self)
+            if inKey { ranged.append((t, .max)) }
+            if watching { watch.replaced(at: location, length: length, with: t) }
+            report()
+        } else if inKey {
+            ranged.append((t, location))
+            if watching { watch.replaced(at: location, length: length, with: t) }
+        } else {
+            if watching { watch.replaced(at: location, length: length, with: t) }
+            if location <= 1 { print(ranged: t) }
+        }
+    }
+    /// Lần thay có vùng hợp lệ (bắt đầu ở 0 / 1) tới ô nhập ẩn. wterm: in chữ rồi xoá trắng ô — trình duyệt được báo ô rỗng. xterm.js
+    /// (`keepsRanges`): ô nhập giữ chữ ấy, không in gì.
+    var keepsRanges = false
+    private func print(ranged t: String) {
+        if keepsRanges {
+            cache.report(t, caret: t.utf16.count)
+            cache.anchor = t.utf16.count
+        } else {
+            app(t)
+            cache.report("", caret: 0)
+            cache.anchor = 0
+        }
+    }
     private var inKey = false
     private var recheckSerial = 0
+    /// Số lần phải dọn ký tự xoá khỏi một ô thường.
+    private(set) var cleanups = 0
     /// Số lần bộ gõ sửa lại cả từ trên dòng lệnh.
     private(set) var repairs = 0
     func replaceViaMarkedText(location: Int, length: Int, with t: String) { XCTFail("ô web không dùng marked text") }
@@ -390,13 +724,42 @@ private final class WtermPage: TextClient {
     func schedule(after delay: Double, _ work: @escaping () -> Void) { timers.append((now + delay, work)) }
     func settle() -> Bool {
         watch.settled(at: now)
+        if watching, session.webRepairPending {
+            // Như InputController (`swallowBarrierAnswered`): một nhịp sau rào, xem lại bộ đệm — có bằng chứng thì sửa từ ngay.
+            let serial = recheckSerial
+            schedule(after: 0.004) { [weak self] in
+                guard let self, self.recheckSerial == serial, self.session.webRepairPending else { return }
+                let proof = self.watch.recheck(caret: self.cache.caret, now: self.now, read: { self.cache.read($0, $1) })
+                if self.watch.pageReported || self.watch.keepsText { self.session.cancelWebRepair() }
+                guard proof, !self.needsKey, self.session.repairWebWord(self) != nil else { return }
+                self.repairs += 1
+            }
+        }
         return true
     }
+    /// Như `ClientAdapter.swallowUnmoved`: ở trang kiểu wterm con trỏ trên màn hình không bao giờ dời.
+    private var unmoved = false
+    /// Mốc "chỗ con trỏ ở đầu phím trước" có dùng được không (xem `ClientAdapter.swallowCaretAtLastKey`).
+    private var reference = false
+    private var lastKeyAt: Double?
+    /// Số lần sửa đầu của từ được trả lời "chưa nói được" (phím đi nguyên văn).
+    private(set) var undecidedEdits = 0
     func webTerminal(typedBefore: Bool, atWordStart: Bool) -> Bool? {
         guard watching else { return false }
-        if atWordStart { return watch.plausible ? nil : false }
-        return watch.swallowed
+        if atWordStart { return watch.plausible || hidden ? nil : false }
+        let answer = watch.verdict(typedBefore: typedBefore, caretUnmoved: unmoved || hidden)
+        if answer == nil { undecidedEdits += 1 }
+        return answer
     }
+    func webMayEatKeys(typedBefore: Bool) -> Bool { watching && !watch.keepsText && (watch.plausible || hidden || !typedBefore) }
+    /// Trình duyệt không có chỗ con trỏ cho ô (`ClientAdapter.swallowCaretHidden`).
+    private var hidden: Bool { xterm && field == nil }
+    func webPageSilent() -> Bool { watching && watch.silent(caret: cache.caret) { cache.read($0, $1) } }
+    var webRangesPrinted: Bool { watching && watch.rangesPrint }
+    func webRangePrints(location: Int, length: Int) -> Bool { watching && watch.takesRange(at: location, length: length) && now >= releasedAt }
+    /// Như `ClientAdapter.webSwallowProven`. (Biến môi trường GTV_NO_FIRSTKEY: lượt đối chứng.)
+    var webSwallowProven: Bool { watching && !Self.noFirstKey && watch.proven }
+    private static let noFirstKey = ProcessInfo.processInfo.environment["GTV_NO_FIRSTKEY"] != nil
 
     private func app(_ s: String) {
         for u in s.unicodeScalars {
@@ -413,8 +776,8 @@ private final class WtermPage: TextClient {
 
     private func tick(_ ms: Double) {
         let end = now + ms / 1000
-        while let next = timers.filter({ $0.at <= end }).min(by: { $0.at < $1.at }) {
-            timers.removeAll { $0.at == next.at }
+        while let i = timers.indices.filter({ timers[$0].at <= end }).min(by: { timers[$0].at < timers[$1].at }) {
+            let next = timers.remove(at: i)             // (hai hẹn giờ cùng lúc: cả hai đều chạy, đúng thứ tự đặt)
             now = max(now, next.at)
             next.work()
         }
@@ -427,24 +790,68 @@ private final class WtermPage: TextClient {
         session.webTerminalStrict = watching
         var style: TerminalStyle?
         plain = ""
+        parts = []
         ranged = []
         inKey = true
         if watching {
             recheckSerial += 1
+            if clicked { watch.focusMayHaveMoved() }
+            if watch.skips(now: now), field == nil { XCTFail("terminal trong trang bị coi là ô giữ chữ") }
+            let barrierAge = watch.barrierAge(at: now)
             watch.keyBegan(caret: cache.caret, now: now) { cache.read($0, $1) }
-            if watch.swallowed, session.webRepairPending, session.repairWebWord(self) != nil { repairs += 1 }
-            if watch.pageReported { session.cancelWebRepair() }
-            if watch.plausible, !session.webTerminal { session.recheckWebTerminal() }
-            if watch.plausible || session.webTerminal || session.webTerminalIsUndecided { style = .inlineKeyed }
+            let settledLongAgo = (barrierAge ?? -1) >= 0.03
+            unmoved = watch.plausible && !watch.swallowed && settledLongAgo && reference
+            reference = settledLongAgo || lastKeyAt.map { now - $0 >= 0.3 } ?? true
+            lastKeyAt = now
+            if let stained = watch.takeStained() {
+                let clean = watch.cleaned(stained)
+                cleanups += 1
+                replaceText(location: 0, length: stained.utf16.count, with: clean)
+                session.webFieldCleaned(clean)
+            }
+            let lastChance = keepsFocus                 // ⏎, ⌫
+            if watch.swallowed || (lastChance && watch.proven), !needsKey || !keepsFocus, session.webRepairPending,
+               session.repairWebWord(self) != nil { repairs += 1 }
+            if watch.pageReported || watch.keepsText { session.cancelWebRepair() }
+            if watch.plausible || hidden, !session.webTerminal { session.recheckWebTerminal() }
+            let leaves = session.webTerminal && watch.showsPlainText
+            if watch.plausible || hidden || (session.webTerminal && !leaves) || session.webTerminalIsUndecided { style = .inlineKeyed }
         }
-        let handled = session.handle(k, self, options: options, forceMarked: false, legacy: bytes, web: true,
-                                     webTerminalStyle: style)
+        session.keyPressedAt = now
+        let handled = session.handle(k, self, options: options, forceMarked: false, gap: clicked ? .bypassed : .none, legacy: bytes,
+                                     web: true, webTerminalStyle: style)
+        clicked = false
         inKey = false
         if session.webTerminal { terminalKeys += 1 }
         let printable = bytes.unicodeScalars.count == 1 && bytes.unicodeScalars.first!.value >= 0x20
             && bytes.unicodeScalars.first!.value != 0x7f
-        ranged.forEach(app)                              // ImeCommitText có vùng: tới trang ngay, chữ mới, không xoá gì
-        if !handled {
+        for r in ranged where r.location <= 1 { print(ranged: r.text) }     // ImeCommitText có vùng: tới trang ngay
+        if field != nil {
+            if !handled, printable { cache.guess(bytes, swallowing: false) }
+            let whole = plain + (!handled && printable ? bytes : "")
+            if !whole.isEmpty { put(whole, byKey: whole.utf16.count == 1) }
+            if !handled, bytes == "\u{7f}", !field!.isEmpty {
+                field!.removeLast()
+                report()
+            }
+        } else if xterm {
+            let whole = plain + (!handled && printable ? bytes : "")
+            if !handled, printable { cache.guess(bytes) }
+            if whole.utf16.count > 1 {
+                stay(whole, printed: printable || handled)  // chuỗi đi trước một phím ⏎ / ⌫ thật thì mất
+            } else if printable {
+                if Self.atKeypress(bytes) { stay(whole.isEmpty ? bytes : whole, printed: true) } else { app(bytes) }
+            }
+            if !printable, !handled {
+                app(bytes)
+                if bytes == "\r", !kept.isEmpty {
+                    kept = ""
+                    cache.report("", caret: 0)
+                    cache.anchor = 0
+                }
+            }
+            releasedAt = now + hold
+        } else if !handled {
             if !plain.isEmpty { app(plain) }             // bộ gõ chèn chuỗi rồi phím vẫn đi thẳng: tới trang cùng một lần
             app(bytes)
             if printable { cache.guess(bytes) }
@@ -455,25 +862,29 @@ private final class WtermPage: TextClient {
         }
         guard watching else { return }
         let typed = printable ? bytes : nil
-        let inserted = !ranged.isEmpty ? nil : !plain.isEmpty ? plain + (handled ? "" : typed ?? "") : handled ? nil : typed
-        watch.keyEnded(inserted: inserted, keepsFocus: keepsFocus, transparent: !ranged.isEmpty)
-        if inserted != nil, session.webRepairPending {
+        let text = plain + (handled ? "" : typed ?? "")
+        let inserted = text.isEmpty ? nil : text
+        watch.keyEnded(inserted: inserted, parts: parts + (handled ? [] : [typed ?? ""]), keepsFocus: keepsFocus, transparent: !ranged.isEmpty || (handled && typed != nil),
+                       enter: bytes == "\r")
+        if inserted != nil || !ranged.isEmpty, session.webRepairPending {
             // Như InputController: rào sau ký tự vừa gõ, rồi xem lại bộ đệm — có bằng chứng thì sửa từ ngay.
             let serial = recheckSerial
             schedule(after: 0.006) { [weak self] in
                 guard let self, self.recheckSerial == serial, self.session.webRepairPending else { return }
                 _ = self.settle()
-                self.schedule(after: 0.004) { [weak self] in
-                    guard let self, self.recheckSerial == serial, self.session.webRepairPending else { return }
-                    guard self.watch.recheck(caret: self.cache.caret, now: self.now, read: { self.cache.read($0, $1) }) else { return }
-                    if let chunk = self.session.repairWebWord(self) {
-                        self.repairs += 1
-                        self.watch.insertedBetweenKeys(chunk)
-                    }
-                }
             }
         }
     }
+
+    /// ⌘V: trang tự đưa chữ cho terminal; xterm.js còn xoá trắng ô nhập ẩn bằng script — trình duyệt không được báo.
+    private func paste(_ text: String, ms: Double) {
+        key(.other, bytes: "", ms: ms)
+        if watching { watch.focusMayHaveMoved() }
+        app(text)
+        kept = ""
+    }
+
+    func pause(_ ms: Double) { tick(ms) }
 
     func type(_ keys: String, ms: Double = 90) {
         for k in keys {
@@ -481,6 +892,7 @@ private final class WtermPage: TextClient {
             case "⌫": key(.backspace, bytes: "\u{7f}", keepsFocus: true, ms: ms)
             case "⏎": key(.char("\r"), bytes: "\r", keepsFocus: true, ms: ms)
             case "⇥": key(.char("\t"), bytes: "\t", ms: ms)
+            case "⎘": paste("dán", ms: ms)
             default: key(.char(k), bytes: String(k), ms: ms)
             }
         }
@@ -502,6 +914,23 @@ final class WebPageTerminalTests: XCTestCase {
         let page = WtermPage(.vni)
         page.type("xin cha2o d9a38ng ca61p tuye65t d9o61i ")
         XCTAssertEqual(page.line, "xin chào đẳng cấp tuyệt đối ")
+    }
+
+    /// Từ mà phím ĐẦU đã phải sửa (Telex "w" → "ư"), khi terminal đã có bằng chứng từ trước: gõ kiểu terminal ngay. Trước đây
+    /// lần sửa đi đường ô web, trang in ký tự của PHÍM và chặn chữ chèn: IME Lab 50013788433 (Chrome, Brave, Helium, cả
+    /// fx.sh thật) "xin w tuw uwowcs " ra "xin w tư ước ".
+    func testWordStartingWithAnEditAfterTheProof() {
+        for (keys, want) in [("xin w tuw uwowcs ", "xin ư tư ước "), ("xin wu tieen ", "xin ưu tiên "), ("xin wf nhes ", "xin ừ nhé "),
+                             ("tooi wowng aws ", "tôi ương ắ "), ("xin wa wng w ", "xin ưa ưng ư "), ("ls⏎wng dungj⏎w ", "ư ")] {
+            for ms in [60.0, 90, 160] {
+                let page = WtermPage(.telex)
+                page.type(keys, ms: ms)
+                XCTAssertEqual(page.line, want, "\(keys.debugDescription), \(ms) ms mỗi phím: \(page.shown)")
+            }
+        }
+        let lines = WtermPage(.telex)
+        lines.type("ls⏎wng dungj⏎")
+        XCTAssertEqual(lines.lines, ["ls", "ưng dụng"])
     }
 
     /// Các bài của IME Lab (trang chép lớp nhận chữ của fx.sh), mỗi bài bắt đầu ở một ô vừa được focus.
@@ -580,6 +1009,270 @@ final class WebPageTerminalTests: XCTestCase {
         }
     }
 
+    /// Nhịp gõ thường (phím thứ hai tới sau khi trang đã xử lý xong phím đầu từ lâu): con trỏ trên màn hình đứng yên nên
+    /// lần sửa đầu KHÔNG đi đường ô web — phím đi nguyên văn ("d9"), có cặp ngay, từ được sửa lại ngay sau rào của phím đó,
+    /// trước phím kế tiếp. Dòng lệnh không lúc nào có chữ thay kiểu ô web ("dđ9", lỗi người dùng báo ở 1.15.6 trên máy mà
+    /// trang trả lời rào chậm hơn 10 ms).
+    func testFirstWordGoesRawThenIsFixedBeforeTheNextKey() {
+        for (method, keys, raw) in [(InputMethod.vni, "d9a38ng ca61p ", "d9"), (.telex, "ddawngr caaps ", "dd"), (.vni, "a1 xin ", "a1")] {
+            for ms in [60.0, 90, 170] {
+                let page = WtermPage(method)
+                page.type(keys, ms: ms)
+                let label = "\(keys.debugDescription) \(ms) ms: \(page.shown)"
+                XCTAssertEqual(page.undecidedEdits, 1, label)
+                XCTAssertEqual(page.repairs, 1, label)
+                XCTAssertTrue(page.shown.contains(raw), label)
+                XCTAssertFalse(page.shown.contains { $0.contains("dđ") || $0.contains("đ9") || $0.contains("aá") || $0.contains("á1") }, label)
+                // Trạng thái ngay sau chữ thô là từ đã sửa: không phím nào khác kịp chen vào.
+                let i = page.shown.firstIndex(of: raw)!
+                XCTAssertEqual(page.shown[i + 1], method == .vni && raw == "a1" ? "á" : "đ", label)
+            }
+        }
+        let page = WtermPage(.vni)
+        page.type("d9a38ng ca61p tuye65t d9o61i nhi3 ", ms: 110)
+        XCTAssertEqual(page.line, "đẳng cấp tuyệt đối nhỉ ")
+    }
+
+    /// Đang gõ dở một từ trong terminal rồi click sang một ô thường của CÙNG trang (bộ gõ không được gắn lại): từ gõ ở đó là chữ thường,
+    /// xterm.js (code-server, ttyd…): mọi từ đúng, kể cả từ đầu tiên mà phím thứ hai đã là phím dấu, câu dài hơn cửa sổ của bộ theo dõi, chữ
+    /// hoa, nhiều dòng. Trước 1.15.7: từ nào sau dấu cách cũng phải tìm lại bằng chứng, câu dài thì về hẳn chữ thô.
+    func testXtermTerminal() {
+        let rows: [(InputMethod, String, String)] = [
+            (.vni, "xin cha2o nha ", "xin chào nha "), (.vni, "d9a38ng ca61p ", "đẳng cấp "), (.telex, "ddawngr caaps ", "đẳng cấp "),
+            (.vni, "a1 o6ng u7 ", "á ông ư "), (.vni, "Vie65t Nam, HA2 NO65I ", "Việt Nam, HÀ NỘI "),
+            (.vni, "tie61ng⌫⌫⌫e65t ", "tiệt "), (.telex, "xin w tuw uwowcs ", "xin ư tư ước "),
+            (.vni, "to6i d9ang go4 tie61ng Vie65t o73 d9a6y, ra61t muo71t va2 kho6ng bi5 ma61t da61u na2o ca3, du2 ca6u ra61t da2i d9i nu74a ",
+             "tôi đang gõ tiếng Việt ở đây, rất mướt và không bị mất dấu nào cả, dù câu rất dài đi nữa "),
+        ]
+        for (method, keys, expect) in rows {
+            for ms in [45.0, 90, 160] {
+                for hold in [0.006, 0.08, 0.13] {
+                    let page = WtermPage(method)
+                    page.xterm = true
+                    page.hold = hold
+                    page.type(keys, ms: ms)
+                    XCTAssertEqual(page.line, expect, "\(keys.debugDescription) \(ms) ms, giữ \(hold) s: \(page.shown)")
+                    XCTAssertEqual(page.lost, 0, "chuỗi bộ gõ đưa bị terminal bỏ: \(keys) \(ms) \(hold)")
+                    XCTAssertTrue(page.looksLikeXterm, keys)
+                }
+            }
+        }
+        let lines = WtermPage(.vni)
+        lines.xterm = true
+        lines.type("xin cha2o⏎d9a38ng ca61p⏎a1 o6⏎ls -la⏎d9i ")
+        XCTAssertEqual(lines.lines, ["xin chào", "đẳng cấp", "á ô", "ls -la"])
+        XCTAssertEqual(lines.line, "đi ")
+        // Ô nhập ẩn đã dài hơn cửa sổ của bộ theo dõi, rồi vài phím không ra chữ liền nhau (⌃C, mũi tên): vẫn tìm lại được bằng chứng.
+        // (VS Code thật, IME Lab 51002208103: "vieejt" ở con trỏ 69.)
+        let long = WtermPage(.vni)
+        long.xterm = true
+        long.type("tie61ng vie65t d9a38ng ca61p tuye65t d9o61i tie61ng vie65t d9a38ng ca61p ")
+        long.type("⇥⇥⇥")
+        long.type("vie65t nam d9a38ng ")
+        XCTAssertTrue(long.line.hasSuffix("việt nam đẳng "), long.line)
+        // Giữa một từ gõ dở (con trỏ bộ đệm còn tính cả ký tự trình duyệt đoán): IME Lab 51007535419, VS Code thật — mốc lệch một, không còn
+        // bằng chứng nào nữa, cả buổi gõ ra chữ thô.
+        long.type("vie⇥⇥ tie61ng d9a38ng ")
+        XCTAssertTrue(long.line.hasSuffix(" tiếng đẳng "), long.line)
+        long.type("c⇥⇥vie65t nam ")
+        XCTAssertTrue(long.line.hasSuffix("việt nam "), long.line)
+    }
+
+    /// Ô chat của trang chậm: "u" đã báo, "7" còn giữ được đưa vào cùng phím ⏎, ⏎ xoá trắng ô, rồi gõ "u" — ô lại đúng là "u" như lần báo
+    /// cuối nên trang không báo gì. Bộ đệm thành "u|u7", trông như ô nuốt phím; nó không phải.
+    func testReturnBreaksThePair() {
+        var watch = SwallowedKeysWatch()
+        var cache = "u", caret = 1
+        func look(_ now: Double) {
+            let units = Array(cache.utf16)
+            watch.keyBegan(caret: caret, now: now) { at, n in
+                at >= 0 && at + n <= units.count ? String(decoding: units[at..<(at + n)], as: UTF16.self) : nil
+            }
+        }
+        look(1); watch.keyEnded(inserted: "7", parts: ["7"], keepsFocus: true, enter: true)
+        cache = "u7"; caret = 2
+        watch.settled(at: 1.05)
+        look(1.1); watch.keyEnded(inserted: "u", parts: ["u"])
+        cache = "uu7"
+        watch.settled(at: 1.15)
+        look(1.2)
+        XCTAssertFalse(watch.swallowed)
+        XCTAssertFalse(watch.proven)
+    }
+
+    /// Dán (⌘V) vào xterm.js: ô nhập ẩn bị script xoá trắng mà trình duyệt không được báo. Từ gõ tiếp — có dấu ngay, hay một từ không dấu rồi
+    /// dấu cách — vẫn ở đúng terminal ấy.
+    func testXtermAfterAPaste() {
+        for (keys, want) in [("xin cha2o ⎘ la d9i a1 ", "xin chào dán la đi á "), ("xin cha2o ⎘la ngu7o7i2 ", "xin chào dánla người "),
+                             ("xin cha2o ⎘ d9a38ng ca61p ", "xin chào dán đẳng cấp "), ("xin cha2o ⎘A la2 ", "xin chào dánA là ")] {
+            for ms in [60.0, 90, 160] {
+                let page = WtermPage(.vni)
+                page.xterm = true
+                page.hold = ms * 0.7 / 1000
+                page.type(keys, ms: ms)
+                XCTAssertEqual(page.line, want, "\(keys) \(ms) ms: \(page.shown.suffix(12))")
+            }
+        }
+        // Ứng dụng khựng ngay sau lần dán: cả cụm phím tới dồn một lúc, không câu hỏi nào kịp được trả lời xen giữa (IME Lab 51035547383).
+        for (keys, want) in [("d9a38ng ca61p", "đẳng cấp á "), ("la ngu7o7i2", "la người á ")] {
+            let page = WtermPage(.vni)
+            page.xterm = true
+            page.type("xin cha2o ⎘")
+            page.type(keys, ms: 2)
+            page.pause(1500)
+            page.type(" a1 ")
+            XCTAssertEqual(page.line, "xin chào dán" + want, "\(page.shown.suffix(20))")
+        }
+    }
+
+    /// wterm (fx.sh): bộ đệm trình duyệt còn chuỗi sửa cũ dù terminal đã xoá trắng ô — không phải xterm.js. ⏎ và ⌫ vẫn đi cùng chuỗi sửa được
+    /// (IME Lab 51071486616: ⏎ mất, từ gõ dồn nằm nguyên văn, ở mọi trình duyệt nhân Chromium).
+    func testWtermKeepsReturnAndBackspace() {
+        for arrow in ["", "⇥"] {
+            for ms in [60.0, 100, 160] {
+                let page = WtermPage(.telex)
+                page.type("xin chaof \(arrow)user⏎chaof user⏎", ms: ms)
+                XCTAssertEqual(page.lines, ["xin chào \(arrow == "" ? "" : "\t")user", "chào user"], "\(ms) ms \(page.shown.suffix(8))")
+            }
+        }
+        let burst = WtermPage(.vni)
+        burst.type("xin cha2o ba1n ", ms: 110)
+        burst.type("ca61p⌫n", ms: 3)
+        burst.pause(1700)
+        burst.type(" a1 ", ms: 110)
+        XCTAssertEqual(burst.line, "xin chào bán cấn á ", "\(burst.shown.suffix(12))")
+    }
+
+    /// ⏎ ngay sau một từ phải trả lại nguyên văn: wterm nhận chuỗi sửa rồi phím ⏎ thật; xterm.js đánh rơi chuỗi đi trước ⏎ nên dấu xuống dòng
+    /// đi cùng chuỗi.
+    func testReturnAfterARestoredWord() {
+        for (method, keys, want) in [(InputMethod.telex, "xin user⏎chaof ", "xin user"), (.vni, "xin file2⏎cha2o ", "xin file2")] {
+            let page = WtermPage(method)
+            page.type(keys)
+            XCTAssertEqual(page.lines, [want])
+            XCTAssertEqual(page.line, "chào ")
+            XCTAssertFalse(page.looksLikeXterm)
+            let other = WtermPage(method)
+            other.xterm = true
+            other.type(keys)
+            XCTAssertEqual(other.lines, [want])
+            XCTAssertEqual(other.lost, 0)
+            XCTAssertEqual(other.line, "chào ")
+        }
+    }
+
+    /// wterm không bao giờ bị nhận là xterm.js (chữ bộ gõ đưa ngoài phím tới ngay — sửa nhanh hơn một phím).
+    func testWtermIsNotTakenForXterm() {
+        for keys in ["xin cha2o d9a38ng ca61p tuye65t ", "d9a38ng⏎Vie65t Nam⏎a1 ", "tie61ng⌫⌫⌫e65t HA2 NO65I "] {
+            for ms in [12.0, 45, 90] {
+                let page = WtermPage(.vni)
+                page.type(keys, ms: ms)
+                XCTAssertFalse(page.looksLikeXterm, "\(keys.debugDescription) \(ms) ms")
+            }
+        }
+    }
+
+    /// không ký tự xoá nào vào ô. Trước 1.15.7 (chưa phát hành): "d9␡␡đi tôi ".
+    func testClickingFromTheTerminalIntoAPlainField() {
+        for before in ["xin tie61ng", "xin tie61ng ", "cd tai", "ls⏎"] {
+            for existing in ["", "mot hai "] {
+                let page = WtermPage(.vni)
+                page.type(before)
+                // (Từ dở chỉ toàn chữ thường, sang một ô rỗng: bộ đệm rỗng trông như đầu chuỗi cũ — phải qua một giây mới chắc.)
+                if before == "cd tai", existing.isEmpty { page.pause(1200) }
+                page.switchToField(existing)
+                page.type("d9i to6i ", ms: 110)
+                XCTAssertEqual(page.field, existing + "đi tôi ", "\(before.debugDescription) → \(existing.debugDescription)")
+                XCTAssertEqual(page.cleanups, 0)
+            }
+        }
+    }
+
+    /// Ô có `maxlength` đã đầy: chữ gõ thêm biến mất như ở terminal; ⌫ bớt rồi gõ lại vẫn là chữ thường.
+    func testFullFieldNeverGetsControlCharacters() {
+        for limit in 1...14 {
+            for keys in ["ba5n tie61ng⌫⌫⌫⌫a1 ", "ho5c sinh gio3i⌫⌫d9i ", "xin cha2o ca1c ba5n⌫⌫⌫⌫⌫⌫to6i "] {
+                let page = WtermPage(.vni)
+                page.switchToField("")
+                page.maxLength = limit
+                page.type(keys, ms: 110)
+                XCTAssertFalse(page.field!.unicodeScalars.contains { $0.value == 0x7f }, "\(limit) \(keys): \(page.field!.debugDescription)")
+            }
+        }
+    }
+
+    /// Bằng chứng GIẢ lọt qua (ô số bỏ mọi chữ cái gõ bằng phím mà vẫn nhận chữ bộ gõ đưa; trang tự đưa focus sang ô thường giữa một từ):
+    /// ký tự xoá nằm lại trong ô được dọn ngay ở phím sau, chữ có sẵn của người dùng còn nguyên.
+    func testControlCharactersInAPlainFieldAreCleaned() {
+        for existing in ["", "09"] {
+            let page = WtermPage(.vni)
+            page.switchToField(existing)
+            page.accepts = { $0.isNumber }
+            page.type("so61 0912345678", ms: 120)
+            XCTAssertFalse(page.field!.unicodeScalars.contains { $0.value == 0x7f }, page.field!.debugDescription)
+            XCTAssertTrue(page.field!.hasPrefix(existing) && page.field!.hasSuffix("0912345678"), page.field!.debugDescription)
+        }
+        for existing in ["", "mot hai "] {
+            let page = WtermPage(.vni)
+            page.type("xin tie61ng")
+            page.switchToField(existing, reported: false)
+            page.type("d9i to6i ", ms: 110)
+            XCTAssertFalse(page.field!.unicodeScalars.contains { $0.value == 0x7f }, page.field!.debugDescription)
+            XCTAssertTrue(page.field!.hasPrefix(existing) && page.field!.hasSuffix("tôi "), page.field!.debugDescription)
+        }
+    }
+
+    /// Dọn theo CHỮ, không theo số đếm: ký tự xoá chỉ xoá đúng ký tự nó nhắm tới, và chỉ khi ký tự đó đang ở đấy.
+    func testCleanedText() {
+        var watch = SwallowedKeysWatch()
+        for t in ["s", "o"] { watch.keyEnded(inserted: t) }
+        watch.keyEnded(inserted: "6\u{7f}\u{7f}ô")
+        watch.keyEnded(inserted: "1\u{7f}\u{7f}ố")
+        XCTAssertEqual(watch.cleaned("so6\u{7f}\u{7f}ô1\u{7f}\u{7f}ố"), "số")
+        XCTAssertEqual(watch.cleaned("096\u{7f}\u{7f}ô1\u{7f}\u{7f}ố"), "09ố", "ô số: \"so\" chưa bao giờ vào ô, \"09\" là của người dùng")
+        XCTAssertEqual(watch.cleaned("6\u{7f}\u{7f}ô"), "ô")
+        XCTAssertEqual(watch.cleaned("abc"), "abc")
+    }
+
+    /// Máy khựng rồi giao phím dồn cục, cách nhau vài mili giây: phím dấu tới trước khi trang kịp trả lời về ký tự ngay trước nó. Mọi
+    /// phím đi nguyên văn ra dòng lệnh, và ngay lúc tay ngừng thì cả đoạn được sửa trong một lần — chữ đứng trước không mất ký tự nào.
+    /// (IME Lab 50986529843, bản trước: "xin chào⏎đẳngcấp", "bán d9a38ng".)
+    func testKeysArrivingInABurst() {
+        for prefix in ["", "xin cha2o ", "xin cha2o⏎"] {
+            for (keys, want) in [("ca61p ", "cấp "), ("d9a38ng ca61p ", "đẳng cấp "), ("tu7o7ng2 ", "tường "), ("a1 ", "á "), ("i18n v1 ", "i18n v1 ")] {
+                for ms in [1.0, 4, 8] {
+                    let page = WtermPage(.vni)
+                    page.type(prefix, ms: 110)
+                    page.type(keys, ms: ms)
+                    // (Từ đầu tiên chỉ hai phím: trang vừa báo ô rỗng, chưa có cặp nào để làm bằng chứng — đúng từ vài ký tự kế tiếp.)
+                    if !(prefix.isEmpty && keys == "a1 ") {
+                        XCTAssertEqual(page.line, (prefix.hasSuffix(" ") ? "xin chào " : "") + want, "\(prefix.debugDescription) + \(keys) \(ms) ms: \(page.shown)")
+                    }
+                    page.type("d9i ", ms: 110)
+                    XCTAssertTrue(page.line.hasSuffix(want + "đi "), page.line)
+                }
+            }
+        }
+        for ms in [1.0, 5] {
+            let page = WtermPage(.telex)
+            page.type("xin chaof ", ms: 110)
+            page.type("ddawngr caaps w tuw ", ms: ms)
+            XCTAssertEqual(page.line, "xin chào đẳng cấp ư tư ", "\(ms) ms")
+        }
+    }
+
+    /// Từ ĐẦU TIÊN sau khi click mà phím đầu đã ra chữ khác (Telex "w"): trang in chữ của PHÍM; ký tự kế tiếp cho đủ cặp, và từ được
+    /// sửa lại. Tới 1.15.6 từ đó để lại "w".
+    func testVeryFirstKeyIsAnEdit() {
+        for (keys, want) in [("w tuw uwowcs ", "ư tư ước "), ("wf nhes ", "ừ nhé "), ("worry ", "worry ")] {
+            for ms in [30.0, 110] {
+                let page = WtermPage(.telex)
+                page.type(keys, ms: ms)
+                XCTAssertEqual(page.line, want, "\(keys) \(ms) ms: \(page.shown)")
+            }
+        }
+    }
+
     /// Từ đầu tiên chỉ có một lần sửa, ở phím thứ hai, rồi hết từ: dấu cách là lần chèn thứ hai — sửa lại ngay sau nó.
     func testFirstWordEditedOnceThenSpace() {
         for (keys, expect) in [("a1 xin ", "á xin "), ("d9i d9a6u ", "đi đâu "), ("o6 a1 ", "ô á "), ("a1, a2 ", "á, à ")] {
@@ -595,5 +1288,186 @@ final class WebPageTerminalTests: XCTestCase {
         let page = WtermPage(.vni)
         page.type("a12 xin cha2o ")
         XCTAssertTrue(page.line.hasSuffix("xin chào "), page.line)
+    }
+}
+
+/// Hàng phím trang còn phải xử lý (`PageQueue`): câu trả lời của trang chỉ là "đã xử lý hết" khi hàng đã rỗng.
+final class PageQueueTests: XCTestCase {
+    /// Trang làm `tasks` (giây) cho mỗi phím — việc thứ hai đưa ký tự vào ô —, trả lời câu hỏi ngay sau việc nó đang làm (`skip` việc nữa:
+    /// thứ tự hai hàng không cố định), cộng `latency`. Gõ mỗi `gap` giây; câu hỏi đầu 6 ms sau phím, chưa đủ thì hỏi thêm, như
+    /// `ClientAdapter`. Trả về: số phím có câu trả lời được tin, bao nhiêu lần trong đó lúc trả lời ký tự nào đấy chưa vào ô, và tới lúc
+    /// phím kế tiếp tới vẫn chưa (quá 10 ms), và số câu phải hỏi.
+    private func run(tasks: [Double], gap: (Int) -> Double, keys: Int = 80, every: Int = 1, skip: Int = 0,
+                     latency: Double = 0.001) -> (trusted: Int, wrong: Int, asked: Int) {
+        var queue = PageQueue()
+        var clock = 100.0, press = 100.0, trusted = 0, wrong = 0, questions = 0
+        var done: [Double] = [], typed = 0.0    // lúc từng việc đã gửi được làm xong; lúc ký tự cuối vào ô
+        for i in 1...keys {
+            press += gap(i)
+            clock = max(clock, press)
+            queue.sent(at: clock)
+            for (k, t) in tasks.enumerated() {
+                done.append(max(done.last ?? 0, clock) + t)
+                if k == 1 { typed = done.last! }
+            }
+            guard i % every == 0 else { continue }
+            var next = clock + 0.006
+            for _ in 0...PageQueue.extraQuestions {
+                guard next < press + gap(i + 1) else { break }          // phím mới tới trước
+                let k = done.firstIndex { $0 > next }
+                let answer = (k.map { done[min($0 + skip, done.count - 1)] } ?? next) + latency
+                clock = answer
+                questions += 1
+                if queue.answered(asked: next, at: answer) {
+                    trusted += 1
+                    // (Phím kế tiếp đã được bấm trước câu trả lời thì câu ấy không được dùng: `barrierMargin`.)
+                    let following = press + gap(i + 1)
+                    if following >= answer + 0.002, typed > following + 0.01 { wrong += 1 }
+                    break
+                }
+                next = answer + (queue.slow ? 0.003 : 0.0002)
+            }
+        }
+        return (trusted, wrong, questions)
+    }
+
+    /// Trang theo kịp nhịp gõ (cả khi mỗi phím làm nó bận 20–30 ms, hay chính câu trả lời mất 20 ms như Helium trên máy người dùng): phím nào
+    /// cũng có câu trả lời được tin, và chỉ một câu là đủ.
+    func testKeepingUp() {
+        for (tasks, gap, latency) in [([0.0002, 0.0008], 0.02, 0.001), ([0.001, 0.001], 0.045, 0.001), ([0.002, 0.003], 0.1, 0.001),
+                                      ([0.02, 0.001], 0.09, 0.001), ([0.001, 0.03], 0.12, 0.001), ([0.015, 0.015, 0.001], 0.12, 0.001),
+                                      ([0.001, 0.001], 0.07, 0.018), ([0.002, 0.002, 0.001], 0.11, 0.02)] {
+            for every in [1, 2, 4] {
+                let r = run(tasks: tasks, gap: { _ in gap }, every: every, latency: latency)
+                XCTAssertEqual(r.wrong, 0, "\(tasks) \(gap) \(every)")
+                XCTAssertTrue(r.trusted >= 80 / every - 1, "\(tasks) \(gap) \(every): chỉ \(r.trusted)")
+                XCTAssertTrue(r.asked <= 80 / every + 8, "\(tasks) \(gap) \(every): hỏi \(r.asked) câu")
+            }
+        }
+    }
+
+    /// Trang tụt lại: không câu trả lời nào bị hiểu nhầm, dù việc nặng nằm ở keydown hay ở lúc nhận chữ.
+    func testFallingBehind() {
+        for cost in [0.06, 0.1, 0.15, 0.22, 0.3] {
+            for tasks in [[cost, 0.001], [0.001, cost], [cost / 2, cost / 2], [cost, 0.001, 0.001]] {
+                for gap in [0.02, 0.03, 0.06, 0.09] {
+                    for every in [1, 2, 3, 5] {
+                        for skip in [0, 1] {
+                            let r = run(tasks: tasks, gap: { _ in gap }, every: every, skip: skip)
+                            XCTAssertEqual(r.wrong, 0, "\(tasks) \(gap) \(every) \(skip)")
+                            let uneven = run(tasks: tasks, gap: { $0 % 4 == 0 ? gap * 4 : gap }, every: every, skip: skip)
+                            XCTAssertEqual(uneven.wrong, 0, "nhịp không đều \(tasks) \(gap) \(every) \(skip)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Câu trả lời nhanh của một trang đang rảnh không nói lên phím làm nó bận bao lâu: mỗi phím 160 ms, ngừng tay một lúc rồi gõ tiếp.
+    func testQuickAnswersAfterAPauseAreNotTheCostOfAKey() {
+        for pause in [0.8, 1.5, 6.0] {
+            var queue = PageQueue()
+            for i in 0..<3 { queue.sent(at: 10 + Double(i) * 0.1) }
+            var t = 10.2 + pause
+            for _ in 0..<8 where !queue.answered(asked: t, at: t + 0.001) { t += 0.0012 }
+            // Hai phím dồn: phím đầu còn đang làm thì phím sau tới; câu hỏi được trả lời sau phần đuôi của việc ấy.
+            queue.sent(at: t + 0.1)
+            queue.sent(at: t + 0.22)
+            XCTAssertFalse(queue.answered(asked: t + 0.226, at: t + 0.26), "\(pause)")
+        }
+    }
+
+    /// Hết tụt lại (ngừng tay một lúc) thì câu trả lời lại được tin.
+    func testRecoversAfterAPause() {
+        var queue = PageQueue()
+        for i in 0..<20 { queue.sent(at: 10 + Double(i) * 0.06) }
+        XCTAssertFalse(queue.answered(asked: 11.2, at: 11.42))
+        // Nghỉ chưa đủ cho hàng ấy theo mức chậm vừa đo: phải có vài câu trả lời nhanh liền nhau.
+        queue.sent(at: 13)
+        for i in 0..<3 { XCTAssertFalse(queue.answered(asked: 13.006 + Double(i) * 0.001, at: 13.0068 + Double(i) * 0.001)) }
+        XCTAssertTrue(queue.answered(asked: 13.009, at: 13.0098))
+        queue.sent(at: 25)
+        XCTAssertTrue(queue.answered(asked: 25.006, at: 25.007))
+    }
+}
+
+/// Ô nhận chữ ẩn của trình soạn tự vẽ chữ, sau khi đã được nhận ra.
+final class SelfDrawnFieldTests: XCTestCase {
+    private func recognized() -> SelfDrawnField { var f = SelfDrawnField(); f.recognized(); return f }
+
+    /// Từ vừa soạn còn trong bộ đệm của trình duyệt mà trang bảo ô rỗng: vẫn là ô đó. Trang báo ô rỗng thì càng vậy.
+    func testStaysAfterAComposedWord() {
+        var f = recognized()
+        f.look(before: "", atEnd: true)
+        f.typed("đẳng ")
+        f.answered(index: 0)
+        f.look(before: "đẳng ", atEnd: true)
+        XCTAssertTrue(f.active)
+        f.typed("cấp"); f.typed(" ")
+        f.look(before: "đẳng cấp ", atEnd: true)
+        XCTAssertTrue(f.active)
+        f.look(before: "cấp ", atEnd: true)
+        XCTAssertTrue(f.active)
+        f.look(before: "", atEnd: true)
+        XCTAssertTrue(f.active)
+    }
+
+    /// Sang một ô giữ chữ: từ đầu còn được soạn, rồi trang cho biết chữ nằm lại — thôi.
+    func testLeavesAFieldThatKeepsText() {
+        var f = recognized()
+        f.look(before: "", atEnd: true)
+        f.typed("đẳng ")
+        f.answered(index: 5)
+        XCTAssertTrue(f.active, "chưa hết từ thì chưa đổi cách gõ")
+        f.look(before: "đẳng ", atEnd: true)
+        XCTAssertFalse(f.active)
+    }
+
+    /// Chữ không phải của bộ gõ, chữ sau con trỏ, vùng chọn, con trỏ ở xa: một ô khác.
+    func testLeavesAtForeignText() {
+        for (before, atEnd) in [("xin", true), ("x đẳng ", true), ("đẳng ", false), (nil, true)] as [(String?, Bool)] {
+            var f = recognized()
+            f.typed("đẳng ")
+            f.look(before: before, atEnd: atEnd)
+            XCTAssertFalse(f.active, "\(before ?? "nil") \(atEnd)")
+        }
+    }
+
+    /// Gecko: chữ trang đã báo từ lâu là chữ thật trong ô — ô thường.
+    func testLeavesWhenThePageReportedTheText() {
+        var f = recognized()
+        f.typed("đẳng ")
+        f.look(before: "đẳng ", atEnd: true)
+        XCTAssertTrue(f.active, "trang có thể chưa kịp xoá")
+        f.look(before: "đẳng ", atEnd: true, reported: true)
+        XCTAssertFalse(f.active)
+        XCTAssertTrue(f.keeps)
+    }
+
+    /// Con trỏ của ô nuốt phím đứng yên sau hai từ: trình soạn tự vẽ chữ. Dời một lần: terminal, dù sau đó có đứng yên bao lâu.
+    func testStillCaret() {
+        func type(_ keys: String, moves: (Int) -> Bool) -> StillCaret {
+            var s = StillCaret()
+            var x = 40.0
+            for (i, c) in keys.enumerated() {
+                s.key(x: x, y: 300, height: 17, typed: c, now: Double(i) * 0.15)
+                if moves(i) { x += 9 }
+            }
+            return s
+        }
+        XCTAssertTrue(type("xin cha2o ban ", moves: { _ in false }).isEditor(now: 2.1))
+        XCTAssertFalse(type("xin cha2o ban ", moves: { _ in true }).isEditor(now: 2.1))
+        XCTAssertFalse(type("xin cha2o ban ", moves: { $0 == 0 }).isEditor(now: 60))
+        XCTAssertFalse(type("matkhaudai", moves: { _ in false }).isEditor(now: 60), "ô hỏi mật khẩu trong terminal: không in gì")
+        XCTAssertFalse(type("a b ", moves: { _ in false }).isEditor(now: 60))
+        XCTAssertFalse(type("xin chao ", moves: { _ in false }).isEditor(now: 1.2), "chưa đủ lâu: máy chủ ở xa chưa kịp in lại")
+    }
+
+    /// Chưa nhận ra thì không gì bật nó lên.
+    func testInactiveByDefault() {
+        var f = SelfDrawnField()
+        f.typed("a"); f.answered(index: 0); f.look(before: "", atEnd: true)
+        XCTAssertFalse(f.active)
     }
 }
