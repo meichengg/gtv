@@ -263,6 +263,23 @@ jobs:
             xattr -dr com.apple.quarantine "/Applications/Zen.app" 2>/dev/null || true
             defaults read "/Applications/Zen.app/Contents/Info.plist" CFBundleShortVersionString || true
           fi
+          if grep -qE '^APPS=.*librewolf' tools/lab/lab.env 2>/dev/null; then
+            brew install --cask librewolf >/dev/null || echo "::warning::không cài được LibreWolf"
+            xattr -dr com.apple.quarantine "/Applications/LibreWolf.app" 2>/dev/null || true
+            defaults read "/Applications/LibreWolf.app/Contents/Info.plist" CFBundleShortVersionString || true
+          fi
+          if grep -qE '^APPS=.*brave' tools/lab/lab.env 2>/dev/null; then
+            brew install --cask brave-browser >/dev/null || echo "::warning::không cài được Brave"
+            xattr -dr com.apple.quarantine "/Applications/Brave Browser.app" 2>/dev/null || true
+            defaults read "/Applications/Brave Browser.app/Contents/Info.plist" CFBundleShortVersionString || true
+          fi
+
+      # SDL 2 / SDL 3 và Tk (tools/lab/sdl_field.c, tk_field.py) — chỉ khi lab.env có "sdl" / "tk" trong APPS.
+      - name: Install SDL / Tk
+        continue-on-error: true
+        run: |
+          if grep -qE '^APPS=.*sdl' tools/lab/lab.env 2>/dev/null; then brew install sdl2 sdl3 >/dev/null; brew list --versions sdl2 sdl2-compat sdl3 || true; fi
+          if grep -qE '^APPS=.*\btk\b' tools/lab/lab.env 2>/dev/null; then brew install python-tk >/dev/null; brew list --versions python-tk tcl-tk || true; fi
 
       # RustCord thật (winit + egui; chạy --demo, không cần tài khoản) — chỉ khi lab.env có "rustcord" trong APPS. Đúng bản
       # người dùng báo lỗi, trừ khi lab.env đặt RUSTCORD_VERSION.
@@ -309,6 +326,7 @@ jobs:
         run: |
           mkdir -p "$OUT"
           cp ~/Library/Logs/GTV-debug.log "$OUT/" 2>/dev/null || true
+          mkdir -p "$OUT/crash"; cp ~/Library/Logs/DiagnosticReports/GTV* "$OUT/crash/" 2>/dev/null || true
           defaults read com.gtv.inputmethod.GTV > "$OUT/gtv-defaults.txt" 2>&1 || true
           screencapture -x "$OUT/shots/99-end.png" || true
 
