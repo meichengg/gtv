@@ -27,6 +27,20 @@ enum DebugLog {
         #endif
     }
 
+    /// Như `event`, cho mọi thứ về chế độ Việt / Anh và bộ gõ đang chọn: ghi thêm vào một file riêng, ~/Library/Logs/GTV-modes.log.
+    /// Người gõ nhiều làm đầy 1 MB nhật ký chung trong nửa ngày — lúc họ báo "chế độ tự nhảy" thì đoạn đó đã bị xoá (máy
+    /// người dùng, 12/2026: ba lần nhảy trong ngày, nhật ký chỉ còn một). File này mỗi ngày vài chục dòng, giữ được cả tháng.
+    static func mode(_ message: @autoclosure () -> String) {
+        #if DEBUG
+        append(message(), to: logs.appendingPathComponent("GTV-debug.log"), limit: nil)
+        #else
+        guard UserDefaults.standard.bool(forKey: "trace") else { return }
+        let line = message()
+        append(line, to: logs.appendingPathComponent("GTV-trace.log"), limit: 1 << 20)
+        append(line, to: logs.appendingPathComponent("GTV-modes.log"), limit: 1 << 18)
+        #endif
+    }
+
     /// Dòng được dựng (và đóng dấu giờ) ngay tại nơi gọi; phần ghi file chạy sau, đúng thứ tự. Mọi lỗi ghi (đĩa đầy, file bị
     /// khoá, thư mục mất) đều bỏ qua: nhật ký không bao giờ được làm bộ gõ dừng — `seekToEndOfFile()` / `write(_:)` kiểu cũ
     /// ném NSException khi ghi lỗi, không ai bắt thì tiến trình chết ở mỗi phím.
