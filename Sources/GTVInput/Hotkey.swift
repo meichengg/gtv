@@ -1,23 +1,89 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import VietEngine
 
 enum Hotkey {
+    /// Phím bổ trợ của mã phím `keyCode` (⇧ ⌃ ⌥ ⌘ trái / phải); nil: fn / 🌐, Caps Lock, hay mã lạ.
+    private static func modifier(_ keyCode: UInt16) -> NSEvent.ModifierFlags? {
+        switch keyCode {
+        case 56, 60: return .shift
+        case 59, 62: return .control
+        case 58, 61: return .option
+        case 55, 54: return .command
+        default: return nil
+        }
+    }
+
     /// Sự kiện đổi phím bổ trợ này là của một phím thuộc tổ hợp `hotkey` (keyCode của ⇧ ⌃ ⌥ ⌘ trái / phải). Phím bổ trợ
     /// khác (kể cả fn, Caps Lock) thì không: lần đổi đó là nhả / nhấn một phím ngoài tổ hợp. keyCode lạ (sự kiện do chương
     /// trình tạo, điều khiển từ xa) thì coi như thuộc tổ hợp, như trước.
     static func changedKeyBelongs(to hotkey: NSEvent.ModifierFlags, keyCode: UInt16) -> Bool {
-        let key: NSEvent.ModifierFlags
-        switch keyCode {
-        case 56, 60: key = .shift
-        case 59, 62: key = .control
-        case 58, 61: key = .option
-        case 55, 54: key = .command
-        case 63, 57: return false           // fn / 🌐, Caps Lock
-        default: return true
-        }
-        return hotkey.contains(key)
+        if keyCode == 63 || keyCode == 57 { return false }       // fn / 🌐, Caps Lock
+        return modifier(keyCode).map { hotkey.contains($0) } ?? true
     }
+
+    /// Lần giữ phím bổ trợ hiện tại, tính cho mọi ô nhập liệu: phím tắt chỉ là nhấn "trơn" khi CẢ lần giữ trơn
+    /// (`ModifierHold`).
+    private(set) static var hold = ModifierHold()
+    /// Lúc gần nhất một phím có thể đã đi vòng bộ gõ: hết một lần giữ ⌘ / ⌃ / ⌥, bộ gõ vừa được gắn vào một ô. Và giá trị của nó
+    /// lúc lần giữ hiện tại bắt đầu (`ChordProof.maybeBefore`).
+    private static var unseenChance = -Double.infinity
+    private static var unseenBeforeHold = -Double.infinity
+    /// Các lần nhấn ⌘ / ⌃ / ⌥ gần đây bắt đầu một lần giữ.
+    private static var commandDowns: [Double] = []
+    /// Lần giữ hiện tại có ⌘ / ⌃ / ⌥.
+    private static var holdHasCommand = false
+
+    /// Bộ gõ vừa được gắn vào một ô: phím gõ trước đó ở ứng dụng khác có thể nó không thấy.
+    static func attached() { unseenChance = ProcessInfo.processInfo.systemUptime }
+
+    /// ⌘ / ⌃ / ⌥ được nhấn (bắt đầu một lần giữ mới) trong (`t`, `end`].
+    static func commandPressed(after t: Double, before end: Double) -> Bool {
+        commandDowns.contains { $0 > t && $0 <= end }
+    }
+
+    /// Tổ hợp vừa nhả lúc `t` mà chưa chắc là nhấn trơn: thứ cần để đối chiếu với bộ đếm hệ thống.
+    static func proof(releasedAt t: Double, armed: Double) -> ChordProof {
+        ChordProof(heldSince: hold.since ?? armed, releasedAt: t, lastUnseenChance: unseenBeforeHold)
+    }
+
+    /// Bộ gõ nhận một sự kiện đổi phím bổ trợ, còn phím bổ trợ đang giữ (`flags` khác rỗng; nhả hết: `modifiersReleased`).
+    /// Trả về true nếu phím bổ trợ chính của phím tắt `hotkey` (⌘ của ⌘⇧, không phải ⇧) vừa được nhấn một mình — bắt đầu một
+    /// ⌘Tab chẳng hạn (`Modes.hotkeyModifierPressed`).
+    static func modifiersChanged(_ flags: NSEvent.ModifierFlags, keyCode: UInt16, hotkey: NSEvent.ModifierFlags) -> Bool {
+        let all: [NSEvent.ModifierFlags] = [.command, .control, .option, .shift]
+        let held = all.filter { flags.contains($0) }.count
+        let pressed = modifier(keyCode).map { flags.contains($0) } ?? (keyCode != 63 && keyCode != 57)
+        let now = ProcessInfo.processInfo.systemUptime
+        hold.changed(held: held, pressed: pressed, at: now)
+        if held == 1, pressed {
+            unseenBeforeHold = unseenChance
+            holdHasCommand = false
+            if !flags.contains(.shift) {
+                commandDowns.append(now)
+                if commandDowns.count > 8 { commandDowns.removeFirst() }
+            }
+        }
+        if flags != [.shift] { holdHasCommand = true }
+        guard held == 1, pressed, hotkey.isSuperset(of: flags) else { return false }
+        // Bộ đếm hệ thống ở mốc trước lần giữ (`ChordProof`), và phím đặc biệt được nhấn từ đây. ⇧ trước thì hạn ngắn: người gõ
+        // chữ hoa nhấn ⇧ suốt, và phím ra chữ lúc giữ ⇧ luôn tới bộ gõ.
+        LiveInput.shared.trackHold(for: flags.contains(.shift) ? 0.5 : 3)
+        return !flags.contains(.shift)
+    }
+
+    /// Đã nhả hết phím bổ trợ — gọi SAU khi xét phím tắt (`tap` cần biết lần giữ vừa rồi).
+    static func modifiersReleased() {
+        let now = ProcessInfo.processInfo.systemUptime
+        if holdHasCommand { unseenChance = now }
+        holdHasCommand = false
+        hold.changed(held: 0, pressed: false, at: now)
+        LiveInput.shared.endHold()
+    }
+
+    /// Bộ gõ nhận một keyDown.
+    static func keyDown() { hold.keyDown() }
 
     /// Lúc nhấn tổ hợp, đang giữ sẵn phím đặc biệt hay nút chuột (vd. ⇧ nhấn sau ⌘ trong lúc giữ ←): không phải nhấn "trơn".
     static var heldAtArm = false
@@ -30,24 +96,43 @@ enum Hotkey {
     ///   giao chậm thì chữ Z của ⌘⇧Z có thể được bấm trước lúc bộ gõ nhận tổ hợp;
     /// - macOS 27 (thời điểm sự kiện chỉ công bố mỗi 0,5 s, làm tròn): phím ký tự trên bàn phím thật qua sự kiện HID không đi
     ///   kèm đổi phím bổ trợ (`PressLog.hotkeyTapClean`).
-    static func isCleanTap(since armed: TimeInterval) -> Bool {
+    /// - macOS 27 mà phím không tới từ bàn phím thật (điều khiển từ xa, chương trình gửi phím): đồng hồ HID không ghi từng phím —
+    ///   không nói được gì ngay lúc nhả (`.unknown`): `Modes`
+    ///   đối chiếu bộ đếm hệ thống ở mốc 0,5 giây kế tiếp (`ChordProof`).
+    /// Tính cho CẢ lần giữ phím bổ trợ (`hold`), không chỉ từ lúc đủ tổ hợp: ⌘Tab rồi mới bấm ⇧ mà chưa nhả ⌘ thì lần nhả sau
+    /// cùng là hết một cú chuyển ứng dụng.
+    static func tap(since armed: TimeInterval) -> PressLog.TapVerdict {
         let live = LiveInput.shared
         defer { live.endHID() }
+        if hold.used || heldAtArm { return .dirty }
+        let heldSince = hold.since
         switch KeyWatch.shared.counterMode {
         case .exact:
-            let start = Settings.shared.hotkey.flags.flatMap { live.hotkeyPressedAt($0, armedAt: armed) } ?? armed
+            let complete = Settings.shared.hotkey.flags.flatMap { live.hotkeyPressedAt($0, armedAt: armed) } ?? armed
+            let start = min(complete, heldSince ?? complete)
             live.sample()
             let now = ProcessInfo.processInfo.systemUptime
-            if heldAtArm || live.log.pressed(from: start, to: now) { return false }
+            if live.log.touched(since: start) { return .dirty }
             let held = now - start
             let types: [CGEventType] = [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
             return types.allSatisfy {
                 CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) >= held
-            }
+            } ? .clean : .dirty
         case .coarse:
             let lastKeyAt = KeyWatch.shared.lastKeyAt
-            let held = heldAtArm
-            return live.sampled { log in !held && log.hotkeyTapClean(armedAt: armed, lastKeyAt: lastKeyAt) }
+            return live.sampled { log in log.hotkeyTap(armedAt: armed, lastKeyAt: lastKeyAt, heldSince: heldSince) }
         }
+    }
+
+    /// Nhấn đủ tổ hợp rồi nhả hết trong chừng này giây: hầu như không kịp bấm thêm phím nào — đổi chế độ ngay, đối chiếu sau.
+    static let quickTap = 0.1
+
+    /// Hình dạng lần nhấn phím tắt vừa xong, cho nhật ký (không có chữ nào của người dùng).
+    static func tapShape(armed: TimeInterval) -> String {
+        let now = ProcessInfo.processInfo.systemUptime
+        func ms(_ t: Double) -> Int { Int((t * 1000).rounded()) }
+        let lead = hold.since.map { "phím đầu trước \(ms(armed - $0)) ms, " } ?? ""
+        let last = KeyWatch.shared.lastKeyAt
+        return "\(lead)giữ \(ms(now - armed)) ms, phím cuối cách \(last > 0 ? String(ms(now - last)) : "-") ms"
     }
 }
