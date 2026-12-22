@@ -124,6 +124,14 @@ final class Settings {
         return true
     }
 
+    /// Nhờ GTV.app ghi lại trạng thái thật của mục đăng nhập (`loginItemStatus`), lúc bộ gõ khởi động. GTV.app đời cũ coi tham số
+    /// lạ là một lần mở thường (sẽ chọn GTV): chỉ gọi bản có khai báo.
+    static func refreshLoginItemStatus() {
+        guard let app = launcherURL(), isInApplications(app),
+              Bundle(url: app)?.object(forInfoDictionaryKey: "GTVSupportsLoginItemStatus") as? Bool == true else { return }
+        runLauncher(["--login-item-status"])
+    }
+
     /// Biểu tượng V/E riêng của GTV (mặc định ẩn: menu bộ gõ của macOS đã có đủ).
     var showStatusIcon: Bool {
         didSet { defaults.set(showStatusIcon, forKey: "showStatusIcon"); changed() }
@@ -224,6 +232,15 @@ final class Settings {
         // Kaku: bản fork của WezTerm (cùng lớp cửa sổ macOS, đọc mã nguồn tw93/Kaku). Iruka: SwiftTerm — insertText ghi nguyên
         // chuỗi xuống shell (bản cũ báo con trỏ NSNotFound, bản mới là chỉ số ô màn hình: xem `InputController.refineKind`).
         "fun.tw93.kaku", "dorienherremans.com.Iruka",
+    ]
+
+    /// Tiến trình của macOS chỉ có ô mật khẩu: màn hình khoá, hộp thoại xin quyền quản trị, hộp thoại Touch ID / mật khẩu. macOS 27
+    /// để nguyên bộ gõ đang chọn ở đó (các bản trước chuyển sang ABC), nên phím mật khẩu đi qua GTV: ô không cho đọc chữ, bộ gõ
+    /// giữ phím chữ lại rồi chèn sau còn phím số đi thẳng (gõ nhanh là đảo thứ tự), và Telex đổi hẳn "w" thành "ư" (máy người
+    /// dùng, 12/2026). Ở đây GTV không xử lý phím nào và không ghi nhật ký phím nào — kể cả loại phím: chuỗi "chữ, số, chữ" là
+    /// hình dạng của mật khẩu.
+    static let passwordHosts: Set<String> = [
+        "com.apple.loginwindow", "com.apple.SecurityAgent", "com.apple.LocalAuthenticationRemoteService",
     ]
 
     /// Mọi terminal (kể cả terminal chưa kiểm chứng, chỉ dùng gạch chân): khi gõ có gạch chân thì chốt sớm phần
