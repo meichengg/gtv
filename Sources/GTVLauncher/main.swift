@@ -9,6 +9,7 @@
 //   --from-input-method  bộ gõ chạy (GTV.app trên đĩa mới hơn, vd. Sparkle vừa cài): chỉ cập nhật bộ gõ, không hiện hộp
 //                        thoại, không giành input source người dùng đang dùng.
 //   --sync-login-item    bộ gõ chạy khi người dùng bật/tắt "Chọn GTV khi đăng nhập".
+//   --login-item-status  bộ gõ chạy lúc khởi động: chỉ ghi lại trạng thái thật của mục đăng nhập cho menu.
 //   --uninstall          uninstall.sh chạy trước khi xoá file.
 import Carbon
 import Cocoa
@@ -78,6 +79,15 @@ func syncLoginItem(userRequest: Bool) {
     } catch {
         NSLog("GTV: không cập nhật được mục Mở khi đăng nhập: \(error.localizedDescription)")
     }
+    recordLoginItemStatus()
+}
+
+/// Trạng thái thật của mục "Mở khi đăng nhập", cho dấu tích trong menu bộ gõ. Người dùng gỡ GTV khỏi Mục đăng nhập trong Cài đặt
+/// hệ thống thì GTV.app không còn chạy lúc đăng nhập để tự ghi: bộ gõ gọi nó (`--login-item-status`).
+func recordLoginItemStatus() {
+    guard #available(macOS 13.0, *), stableLocation else { return }
+    let service = SMAppService.mainApp
+    let prefs = UserDefaults(suiteName: inputID)
     let status: String
     switch service.status {
     case .enabled: status = "enabled"
@@ -102,6 +112,10 @@ func uninstall() {
 
 if CommandLine.arguments.contains("--sync-login-item") {
     syncLoginItem(userRequest: true)
+    exit(0)
+}
+if CommandLine.arguments.contains("--login-item-status") {
+    recordLoginItemStatus()
     exit(0)
 }
 if CommandLine.arguments.contains("--uninstall") {
@@ -187,8 +201,12 @@ func describe(_ app: URL) -> String {
     return "\(version), build lúc \(format.string(from: Date(timeIntervalSince1970: stamp)))"
 }
 
-/// Người dùng mở một GTV.app cũ hơn bộ gõ đang dùng: hỏi trước khi cài đè (mặc định giữ bản đang dùng).
+/// Người dùng mở một GTV.app cũ hơn bộ gõ đang dùng: hỏi trước khi cài đè (mặc định giữ bản đang dùng). Đã trả lời "giữ" cho
+/// đúng cặp bản này thì không hỏi nữa: GTV.app cũ đó có thể là mục đăng nhập (người dùng mở bản mới thẳng từ DMG, bản trong
+/// Applications còn cũ) — hỏi lại ở mỗi lần đăng nhập, và chưa trả lời thì GTV chưa được chọn.
 func confirmDowngrade() -> Bool {
+    let pair = "\(buildStamp(bundled) ?? 0) \(buildStamp(installed) ?? 0)"
+    guard UserDefaults.standard.string(forKey: "keptNewerInput") != pair else { return false }
     NSApplication.shared.setActivationPolicy(.accessory)
     NSApp.activate(ignoringOtherApps: true)
     let alert = NSAlert()
@@ -201,7 +219,9 @@ func confirmDowngrade() -> Bool {
         """
     alert.addButton(withTitle: "Giữ bản đang dùng")
     alert.addButton(withTitle: "Cài bản này")
-    return alert.runModal() == .alertSecondButtonReturn
+    if alert.runModal() == .alertSecondButtonReturn { return true }
+    UserDefaults.standard.set(pair, forKey: "keptNewerInput")
+    return false
 }
 
 func stopRunningInput() {
@@ -346,8 +366,14 @@ func vietnameseEnabled() -> Bool {
     }
 }
 if !background {
+    // Nguồn nhập đã từng bật mà nay tắt, trong khi "Vietnamese (GTV)" vẫn bật: người dùng tự gỡ nó trong Cài đặt hệ thống (vd.
+    // "English (GTV)"). GTV.app chạy ở mỗi lần đăng nhập — không thêm lại thứ họ đã gỡ.
+    let known = Set(UserDefaults.standard.stringArray(forKey: "enabledOnce") ?? [])
+    let keepsVietnamese = vietnameseEnabled()
+    func id(_ src: TISInputSource) -> String { property(src, kTISPropertyInputSourceID) as? String ?? "" }
     var requestedEnable = false
     for src in sources where !flag(src, kTISPropertyInputSourceIsEnabled) && flag(src, kTISPropertyInputSourceIsEnableCapable) {
+        if keepsVietnamese, known.contains(id(src)) { continue }
         TISEnableInputSource(src)
         requestedEnable = true
     }
@@ -359,6 +385,8 @@ if !background {
         }
         if !vietnameseEnabled() { showManualSetup() }
     }
+    let enabled = inputSources().filter { flag($0, kTISPropertyInputSourceIsEnabled) }.map(id)
+    UserDefaults.standard.set(known.union(enabled).subtracting([""]).sorted(), forKey: "enabledOnce")
 }
 
 /// Đường lui khi macOS không cho bật bộ gõ bằng lệnh: hướng dẫn người dùng thêm bằng tay.
