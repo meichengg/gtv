@@ -4,6 +4,12 @@ name: CI
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "Loại máy (macos-15-intel khi máy ARM của GitHub đang thiếu)"
+        type: choice
+        options: [macos-15, macos-15-intel]
+        default: macos-15
 
 # Chỉ đọc mã nguồn; token không nằm lại trong .git/config (persist-credentials: false).
 permissions:
@@ -17,7 +23,7 @@ concurrency:
 jobs:
   test:
     name: Test
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -40,7 +46,7 @@ jobs:
 
       - name: Generate Xcode project from project.yml
         run: |
-          brew install xcodegen
+          scripts/ci-xcodegen.sh
           xcodegen
 
       - name: Check CHANGELOG.md
