@@ -35,6 +35,8 @@ final class LiveInput {
     private var until = 0.0
     private var terminalUntil = 0.0
     private var hidUntil = 0.0
+    /// Hạn đọc cho một lần giữ phím bổ trợ của phím tắt mà chưa đủ tổ hợp (`trackHold`).
+    private var holdUntil = 0.0
     private var timer: DispatchSourceTimer?
     /// Timer đang chạy ở `hidInterval`.
     private var fast = false
@@ -123,7 +125,7 @@ final class LiveInput {
         guard let t = timer else { return }
         sampleLocked()
         let now = ProcessInfo.processInfo.systemUptime
-        if now >= max(until, terminalUntil, hidUntil) {
+        if now >= max(until, terminalUntil, hidUntil, holdUntil) {
             stopLocked()
         } else if fast && now >= hidUntil {
             fast = false
@@ -166,7 +168,22 @@ final class LiveInput {
     func endHID() {
         lock.lock()
         defer { lock.unlock() }
-        hidUntil = min(hidUntil, ProcessInfo.processInfo.systemUptime)
+        let now = ProcessInfo.processInfo.systemUptime
+        hidUntil = min(hidUntil, now)
+        holdUntil = min(holdUntil, now)
+        _log.endHold()
+    }
+
+    /// Phím bổ trợ đầu tiên (⌘ / ⌃ / ⌥) của một lần giữ vừa được nhấn: đọc tới khi nhả hết (`endHID`), có phím tới bộ gõ, hay
+    /// hết `seconds` — để biết có phím nào (Tab của ⌘Tab…) được bấm TRƯỚC khi đủ tổ hợp phím tắt (`ModifierHold`). Chu kỳ
+    /// thường (8 ms): chỉ cần biết có hay không.
+    func trackHold(for seconds: Double) {
+        lock.lock()
+        defer { lock.unlock() }
+        holdUntil = ProcessInfo.processInfo.systemUptime + seconds
+        if timer == nil { startLocked() } else { sampleLocked() }
+        _log.startHold()
+        if let event = readHID() { _log.noteHID(event) }
     }
 
     /// Lúc WindowServer thấy tổ hợp `flags` được nhấn — lần nhấn đang theo dõi (`trackHID`), sớm hơn lúc bộ gõ nhận khi ứng
@@ -179,6 +196,17 @@ final class LiveInput {
         guard let arm = armFlags, arm.held & mask == UInt64(flags.rawValue) & mask,
               arm.changedAt <= armedAt, armedAt - arm.changedAt < 0.5 else { return nil }
         return arm.changedAt
+    }
+
+    /// Đã nhả hết phím bổ trợ mà không có phím tắt nào: thôi đọc cho lần giữ đó. (Có tổ hợp thì `endHID`, sau khi `Hotkey`
+    /// kết luận.)
+    func endHold() {
+        lock.lock()
+        defer { lock.unlock() }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now >= hidUntil else { return }           // đang theo dõi một tổ hợp: để `endHID`
+        holdUntil = min(holdUntil, now)
+        _log.endHold()
     }
 
     /// Đọc ngay.
@@ -224,7 +252,8 @@ final class LiveInput {
             .contains { CGEventSource.buttonState(.hidSystemState, button: $0) }
         _log.sample(at: now, held: held, button: button, flags: flags, keyDownCount: count, physical: physical,
                     physicalButton: physicalButton)
-        if now < hidUntil {
+        if now < max(hidUntil, holdUntil) {
+            if now >= hidUntil, _log.hidActive { _log.endHID() }
             if let event = readHID() { _log.noteHID(event) }
         } else if _log.hidActive {
             _log.endHID()

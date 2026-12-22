@@ -479,6 +479,10 @@ public struct PressLog {
     public private(set) var history: [Press] = []
     /// Các lần đổi phím bổ trợ gần đây.
     public private(set) var flagChanges: [FlagChange] = []
+    /// Các lần nhấn ⌘ / ⌃ / ⌥ gần đây: lúc đọc thấy, và cờ (CGEventFlags) của phím vừa nhấn.
+    public private(set) var modifierPresses: [(at: Double, flags: UInt64)] = []
+    /// ⌃ ⌥ ⌘ trong cờ của WindowServer.
+    public static let commandFlags: UInt64 = (1 << 18) | (1 << 19) | (1 << 20)
     /// Các lần nhấn phím mà macOS dùng để đổi bộ gõ: ⌃ (⌃Space, ⌃⌥Space), fn / 🌐, và Caps Lock (bật hay tắt đều là một lần
     /// bấm). ⌘ ⌥ ⇧ thì người dùng bấm suốt lúc làm việc (⌘Tab, ⌥⌫, chữ hoa…) mà không hề chọn bộ gõ.
     public private(set) var sourceKeyPresses: [Double] = []
@@ -540,6 +544,34 @@ public struct PressLog {
     /// đọc thấy phím bổ trợ đổi.
     private static let flagLag = 0.004
 
+    /// Lúc các phím đặc biệt được nhấn trên bàn phím THẬT (trạng thái HID). Phím bị một công cụ khác chặn (Tab của ⌘Tab bị
+    /// bảng chuyển ứng dụng nuốt) có thể không bao giờ hiện ra ở trạng thái phiên (`history`). Chỉ dùng cho phím tắt đổi chế
+    /// độ — không phải phím "đi vòng bộ gõ" của terminal.
+    public private(set) var physicalPresses: [Double] = []
+    /// Lúc phím bổ trợ đầu tiên được nhấn mà chưa đủ tổ hợp phím tắt (`startHold`): lần đọc lúc đó, các sự kiện HID từ đó.
+    private var holdSample: Double?
+    private var holdActive = false
+    private var holdLast: Double?
+    private var holdEvents: [Double] = []
+    /// Tổ hợp phím tắt nhấn chậm hơn chừng này (giây, từ phím bổ trợ đầu tiên) thì phải CHẮC là không có phím nào xen giữa.
+    /// Người bấm phím tắt nhấn hai phím gần như cùng lúc (0 – 200 ms).
+    public static let slowChord = 0.5
+
+    /// Bộ đếm keyDown của hệ thống ở các mốc 0,5 giây gần đây (macOS 27, `ChordProof`): lần đọc đầu tiên đủ lâu sau mỗi mốc.
+    private var countMarks: [(mark: Double, count: UInt32)] = []
+
+    /// Bộ đếm keyDown công bố ở mốc `mark` (bội của `ChordProof.quantum`); nil: lúc đó không đọc.
+    public func published(_ mark: Double) -> UInt32? {
+        countMarks.last { abs($0.mark - mark) < 0.01 }?.count
+    }
+
+    private mutating func noteCount(_ count: UInt32, at t: Double) {
+        let mark = ChordProof.mark(before: t)
+        guard t - mark >= ChordProof.readLag, countMarks.last.map({ mark - $0.mark > 0.01 }) ?? true else { return }
+        countMarks.append((mark, count))
+        if countMarks.count > 8 { countMarks.removeFirst() }
+    }
+
     public init() {}
 
     /// Phím đặc biệt `k` đang giữ chắc chắn không lặp nữa: bộ gõ đã nhận một phím có thời điểm sau lúc lần lặp kế của `k` phải
@@ -579,6 +611,7 @@ public struct PressLog {
     /// `physical` / `physicalButton`: trạng thái HID (bàn phím / chuột thật) nếu có đọc.
     public mutating func sample(at t: Double, held keys: Set<UInt16>, button pressed: Bool, flags f: UInt64,
                                 keyDownCount: UInt32 = 0, physical: Set<UInt16>? = nil, physicalButton: Bool? = nil) {
+        noteCount(keyDownCount, at: t)
         guard let last = lastSample, t - last <= maxGap else {
             // Sau khoảng hở: không biết phím / nút đang giữ được nhấn lúc nào (vd. chính cú click làm đổi ứng dụng) — không
             // tính là lần nhấn mới; ai cần biết khoảng hở thì hỏi `covered(since:)`.
@@ -616,6 +649,7 @@ public struct PressLog {
                 notePress(k, at: t, after: last, count: keyDownCount, physical: true)
             }
         }
+        if let phys = physical, let before = lastPhysical, !phys.isSubset(of: before) { physicalPresses.append(t) }
         lastPhysical = physical
         held = keys
         let maskedClick = physicalButton == true && lastPhysicalButton == false && button && pressed
@@ -630,6 +664,7 @@ public struct PressLog {
         if let old = flags, old != f {
             flagChanges.append(FlagChange(after: last, at: t, keys: (old ^ f).nonzeroBitCount))
             if (f & ~old) & Self.sourceKeyFlags != 0 || (f ^ old) & Self.capsLockFlag != 0 { sourceKeyPresses.append(t) }
+            if (f & ~old) & Self.commandFlags != 0 { modifierPresses.append((t, (f & ~old) & Self.commandFlags)) }
         }
         flags = f
         // keyDown đã nhận mà chưa thấy lần nhấn: lần nhấn thấy sau này bắt đầu sau lần đọc này — không thể là của nó.
@@ -737,6 +772,11 @@ public struct PressLog {
         flagChanges.contains { $0.at >= from && $0.at <= to }
     }
 
+    /// Lần đầu tiên sau `t` một phím bổ trợ trong `flags` được nhấn; nil: không đọc thấy lần nào.
+    public func modifierPress(after t: Double, flags: UInt64) -> Double? {
+        modifierPresses.first { $0.at > t && $0.flags & flags != 0 }?.at
+    }
+
     /// Có lần nhấn phím đổi bộ gõ (⌃, fn / 🌐, Caps Lock) nào trong [from, to] không.
     public func sourceKeyPressed(from: Double, to: Double) -> Bool {
         sourceKeyPresses.contains { $0 >= from && $0 <= to }
@@ -753,6 +793,8 @@ public struct PressLog {
         sourceKeyPresses.removeAll { $0 < t }
         if sourceKeyPresses.count > 64 { sourceKeyPresses.removeFirst(sourceKeyPresses.count - 64) }
         history.removeAll { $0.at < t }
+        physicalPresses.removeAll { $0 < t }
+        modifierPresses.removeAll { $0.at < t }
         // Click chờ không hết hạn theo đồng hồ: chỉ ra khỏi sổ khi được lấy ra (phím tạo sau nó tới — báo ngắt) hay lấy mốc mới.
         // Sổ đầy thì bỏ click cũ nhất và báo ngắt ở phím sau. Lần nhấn phím: bỏ khi đã cũ và có bằng chứng thứ tự (bộ gõ đã nhận
         // một phím tạo sau nó), sổ đầy thì bỏ cái cũ nhất.
@@ -771,9 +813,22 @@ public struct PressLog {
 
     // MARK: Phím tắt đổi chế độ (macOS 27)
 
+    /// Phím bổ trợ đầu tiên của một lần giữ vừa được nhấn, ngay sau một lần đọc: từ đây tới lúc đủ tổ hợp (`startHID`) cũng
+    /// ghi các sự kiện HID. Lần `noteHID` kế tiếp là mốc.
+    public mutating func startHold() {
+        holdSample = lastSample
+        holdActive = lastSample != nil
+        holdLast = nil
+        holdEvents = []
+    }
+
+    /// Hết lần giữ (đã nhả, hay có phím tới bộ gõ).
+    public mutating func endHold() { holdActive = false }
+
     /// Vừa nhấn tổ hợp phím tắt đổi chế độ, ngay sau một lần đọc: bắt đầu theo dõi HID lại từ đầu. Lần `noteHID` kế tiếp là
     /// mốc: mọi sự kiện tới lúc đó (kể cả chính lần nhấn phím bổ trợ) không tính.
     public mutating func startHID() {
+        holdActive = false
         hidEvents = []
         hidBaseline = nil
         lastHID = nil
@@ -784,7 +839,12 @@ public struct PressLog {
 
     /// Một lần đọc `HIDIdleTime` lúc đang theo dõi: `event` là thời điểm sự kiện HID mới nhất.
     public mutating func noteHID(_ event: Double) {
-        guard hidActive else { return }
+        guard hidActive else {
+            guard holdActive else { return }
+            if let last = holdLast, event > last + hidDeadband { holdEvents.append(event) }
+            holdLast = max(holdLast ?? event, event)
+            return
+        }
         guard let last = lastHID else {
             hidBaseline = event
             lastHID = event
@@ -799,7 +859,7 @@ public struct PressLog {
         hidActive = false
     }
 
-    /// Tổ hợp phím tắt đổi chế độ nhấn lúc `armedAt` (lúc bộ gõ nhận) rồi nhả (lần đọc cuối) có phải là nhấn "trơn" không:
+    /// Tổ hợp phím tắt đổi chế độ nhấn lúc `armedAt` (giờ của sự kiện) rồi nhả (lần đọc cuối) có phải là nhấn "trơn" không:
     /// không có phím, click hay di chuột nào xen vào (⌘⇧Z, ⌘⇧4, ⌘⇧←, ⌘⇧+click…).
     /// - Phím đặc biệt, nút chuột: lần nhấn đọc thấy từ lúc nhấn đủ tổ hợp.
     /// - Phím ký tự, di chuột: sự kiện HID không lần đổi phím bổ trợ nào giải thích được. Mỗi phím bổ trợ đổi trạng thái (nhả
@@ -809,9 +869,49 @@ public struct PressLog {
     /// - Một sự kiện lẻ không quá 0,2 s sau phím bộ gõ nhận cuối (`lastKeyAt`) có thể chỉ là lần nhả phím đó (giữ phím chữ
     ///   lâu hơn thế hiếm; rộng hơn thì chữ Z của ⌘⇧Z gõ ngay sau một từ dễ lọt).
     /// Không đọc liên tục (cả HID) suốt lúc giữ (giữ quá hạn theo dõi, khoảng hở) thì không biết: không phải nhấn trơn.
-    public func hotkeyTapClean(armedAt: Double, lastKeyAt: Double) -> Bool {
-        guard hidActive, let since = hidSince, let now = lastSample, covered(since: since) else { return false }
-        if pressed(from: min(armedAt, armChange?.at ?? armedAt), to: now) { return false }
+    /// `heldSince`: lúc phím bổ trợ đầu tiên của lần giữ được nhấn (`ModifierHold`) — xem `holdVerdict`.
+    public func hotkeyTapClean(armedAt: Double, lastKeyAt: Double, heldSince: Double? = nil) -> Bool {
+        hotkeyTap(armedAt: armedAt, lastKeyAt: lastKeyAt, heldSince: heldSince) == .clean
+    }
+
+    public enum TapVerdict: Equatable, Sendable {
+        /// Nhấn rồi nhả trơn.
+        case clean
+        /// Có phím / click xen vào, hay giữ quá lâu.
+        case dirty
+        /// Không thấy gì xen vào, nhưng đồng hồ HID không chạy theo thời gian thực nên không nói được gì về phím chữ: phải đối
+        /// chiếu với bộ đếm hệ thống (`ChordProof`).
+        case unknown
+    }
+
+    /// Đồng hồ HID có ghi từng phím của lần nhấn này không: cả lần nhấn đủ tổ hợp lẫn lần nhả phím bổ trợ cuối cùng phải hiện ra
+    /// ở nó. Phím tới từ điều khiển từ xa (Chrome Remote Desktop, UU Remote…) hay do chương trình gửi thì không: đồng hồ chỉ
+    /// nhích ở sự kiện đầu tiên cách lần nhích trước 5 giây trở lên (đo trên máy người dùng 22/12/2026, đang điều khiển bằng
+    /// Chrome Remote Desktop: các mốc 489,576 – 494,587 – 499,737 – 504,752; cả một ⌘Tab giữ 1,2 giây không làm nó đổi). "Không
+    /// có sự kiện nào" lúc đó không có nghĩa là không có phím nào: ⌘⇧C bị coi là ⌘⇧ trơn, chế độ nhảy sang tiếng Anh sau mỗi lần
+    /// chép địa chỉ trang. Chỉ xét lần nhả thì chưa đủ: cứ 5 giây lại có một sự kiện làm nó nhích, và đó có thể là chính lần nhả
+    /// này; hai lần nhích thì không bao giờ gần nhau như lúc nhấn và lúc nhả một tổ hợp.
+    private func hidLive(armedAt: Double) -> Bool {
+        guard let lastHID, let hidBaseline, let change = flagChanges.last, let since = hidSince, change.at >= since,
+              lastHID >= change.after - Self.flagLag else { return false }
+        // Không đọc liên tục từ trước lúc nhấn (hai phím bổ trợ nhấn gần như cùng lúc): ứng dụng giao sự kiện chậm tới một giây.
+        return hidBaseline >= (armChange?.after ?? armedAt - 1) - Self.flagLag
+    }
+
+    /// Như `hotkeyTapClean`, phân biệt "không trơn" với "không biết".
+    public func hotkeyTap(armedAt: Double, lastKeyAt: Double, heldSince: Double? = nil) -> TapVerdict {
+        guard hidActive, let since = hidSince, lastSample != nil, covered(since: since) else { return .dirty }
+        if touched(since: min(armedAt, armChange?.at ?? armedAt, heldSince ?? armedAt)) { return .dirty }
+        guard hidLive(armedAt: armedAt) else { return .unknown }
+        if let heldSince {
+            let verdict = holdVerdict(from: heldSince, armedAt: armedAt, lastKeyAt: lastKeyAt)
+            if verdict != .clean { return verdict }
+        }
+        return noForeignEvents(armedAt: armedAt, lastKeyAt: lastKeyAt, since: since) ? .clean : .dirty
+    }
+
+    /// Không có sự kiện HID nào từ lúc đủ tổ hợp ngoài các lần đổi phím bổ trợ.
+    private func noForeignEvents(armedAt: Double, lastKeyAt: Double, since: Double) -> Bool {
         var foreign: [Double] = []
         if let change = armChange, let baseline = hidBaseline, baseline > change.at + 0.001 { foreign.append(baseline) }
         var changes = flagChanges.filter { $0.after >= since }
@@ -824,6 +924,33 @@ public struct PressLog {
             }
         }
         return foreign.isEmpty || (foreign.count == 1 && foreign[0] <= lastKeyAt + 0.2)
+    }
+
+    /// Phím đặc biệt hay nút chuột nào được nhấn từ `t` tới giờ không, kể cả phím mà công cụ khác chặn mất (HID thấy).
+    public func touched(since t: Double) -> Bool {
+        history.contains { $0.at >= t } || physicalPresses.contains { $0 >= t }
+    }
+
+    /// Phần trước lúc đủ tổ hợp của lần giữ phím bổ trợ (từ `heldSince` tới `armedAt`) có trơn không: không phím đặc biệt, nút
+    /// chuột nào được nhấn — ⌘Tab rồi mới ⇧ mà vẫn giữ ⌘ thì lần nhả ⌘⇧ sau đó là hết một cú chuyển ứng dụng, không phải phím
+    /// tắt. Tổ hợp nhấn chậm (`slowChord`) thì còn phải chắc không có phím chữ nào (⌘C rồi ⇧): đọc liên tục suốt lúc đó và
+    /// không có sự kiện HID nào ngoài các lần đổi phím bổ trợ.
+    private func holdVerdict(from heldSince: Double, armedAt: Double, lastKeyAt: Double) -> TapVerdict {
+        guard armedAt - heldSince > Self.slowChord else { return .clean }
+        guard let since = holdSample, covered(since: since) else { return .dirty }
+        // Ứng dụng giao phím bổ trợ muộn: đoạn đầu của lần giữ không ai đọc — để bộ đếm trả lời.
+        guard since <= heldSince + 0.05 else { return .unknown }
+        var changes = flagChanges.filter { $0.at >= since }
+        var foreign: [Double] = []
+        for event in holdEvents {
+            if let i = changes.firstIndex(where: { $0.keys > 0 && event > $0.after - Self.flagLag
+                                                    && event <= $0.at + 0.0005 }) {
+                changes[i].keys -= 1
+            } else {
+                foreign.append(event)
+            }
+        }
+        return foreign.isEmpty || (foreign.count == 1 && foreign[0] <= lastKeyAt + 0.2) ? .clean : .dirty
     }
 }
 
