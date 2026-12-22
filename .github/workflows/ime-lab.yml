@@ -62,7 +62,8 @@ jobs:
       - name: Lab config (tools/lab/lab.env ghi đè TERMS/METHODS/STYLES/MODE)
         run: |
           echo "MODE=full" >> "$GITHUB_ENV"
-          if [ -f tools/lab/lab.env ]; then grep -E '^(TERMS|METHODS|STYLES|MODE)=' tools/lab/lab.env >> "$GITHUB_ENV"; cat tools/lab/lab.env; fi
+          # FAST=1: chỉ gõ thử, bỏ các bước không phải gõ (bài thử Java, bản Release, dò bộ gõ sau cùng).
+          if [ -f tools/lab/lab.env ]; then grep -E '^(TERMS|METHODS|STYLES|MODE|FAST)=' tools/lab/lab.env >> "$GITHUB_ENV"; cat tools/lab/lab.env; fi
 
       - name: Select latest Xcode
         run: |
@@ -73,17 +74,29 @@ jobs:
 
       - name: Install tools and terminals
         run: |
-          brew install xcodegen fish >/dev/null
+          scripts/ci-xcodegen.sh
           # Lượt chỉ thử ứng dụng thường (TERMS rỗng trong lab.env): không cần cài terminal.
           if [ -z "${TERMS// }" ]; then echo "TERMS rỗng: bỏ qua cài terminal"; exit 0; fi
           # Lượt chỉ thử terminal xterm.js trong ứng dụng Electron (orca, vscodeterm): bỏ qua các terminal riêng.
           native="$(printf '%s\n' $TERMS | grep -vxE 'orca|vscodeterm' || true)"
+          want() { case " $TERMS " in *" $1 "*) ;; *) return 1 ;; esac; }       # chỉ cài terminal có trong TERMS
+          # fish: các bài gợi ý lệnh, ở mọi terminal (kể cả terminal của VS Code, Orca).
+          if [ "$(uname -m)" = arm64 ]; then
+            brew install fish >/dev/null
+          else
+            v="$(curl -sI https://github.com/fish-shell/fish-shell/releases/latest | tr -d '\r' | sed -n 's/^location: .*tag\///p')"
+            curl -sfL --retry 6 --retry-all-errors --retry-delay 15 "https://github.com/fish-shell/fish-shell/releases/download/$v/fish-$v.pkg" -o "$RUNNER_TEMP/fish.pkg" \
+              && sudo installer -pkg "$RUNNER_TEMP/fish.pkg" -target / >/dev/null && fish --version || echo "::warning::không cài được fish"
+          fi
           if [ -n "$native" ]; then
-          for c in iterm2 kitty wezterm; do brew install --cask "$c" >/dev/null || echo "::warning::không cài được $c"; done
+          for c in iterm2 kitty wezterm; do want $c || continue; brew install --cask "$c" >/dev/null || echo "::warning::không cài được $c"; done
+          if want ghostty; then
           # Ghostty đúng bản người dùng đang dùng (1.4.0; cask có thể cũ hơn, khác hành vi insertText)
           m="$(mktemp -d)"; curl -sfL --retry 6 --retry-all-errors --retry-delay 15 https://release.files.ghostty.org/1.4.0/Ghostty.dmg -o "$RUNNER_TEMP/ghostty.dmg"
           hdiutil attach -nobrowse -quiet -mountpoint "$m" "$RUNNER_TEMP/ghostty.dmg" && cp -R "$m/Ghostty.app" /Applications/ && hdiutil detach -quiet "$m"
           defaults read /Applications/Ghostty.app/Contents/Info.plist CFBundleShortVersionString
+          fi
+          if want rex; then
           # Rex (libghostty, mã nguồn đóng): bản mới nhất từ feed Sparkle
           url="$(curl -sfL https://blob.superlogical.com/public/rex-app/preview-arm64/appcast.xml | grep -o 'url="[^"]*"' | head -1 | cut -d'"' -f2)" || true
           if [ -n "$url" ]; then
@@ -93,17 +106,22 @@ jobs:
               *.zip) ditto -x -k "$f" /Applications/ ;;
             esac
           fi
+          fi
+          if want muxy; then
           # Muxy 2.3.0 (libghostty-vt, lớp nhập liệu riêng)
           curl -sfL --retry 6 --retry-all-errors --retry-delay 15 https://github.com/muxy-app/muxy/releases/download/v2.3.0/Muxy-2.3.0-arm64.dmg -o "$RUNNER_TEMP/muxy.dmg" && {
             m="$(mktemp -d)"; hdiutil attach -nobrowse -quiet -mountpoint "$m" "$RUNNER_TEMP/muxy.dmg" && cp -R "$m"/*.app /Applications/ && hdiutil detach -quiet "$m"; } || true
+          fi
+          if want herdr; then
           # Herdr (GPUI + libghostty-vt) và herdr-core (chạy các terminal; cài sẵn để app mở thẳng cửa sổ chính)
           brew install --cask herdr-app >/dev/null || echo "::warning::không cài được Herdr"
           curl -fsSL https://releases.herdr.dev/core/install.sh | sh >/dev/null 2>&1 || echo "::warning::không cài được herdr-core"
           fi
+          fi
           # Orca (Electron, terminal xterm.js có lớp nhận chữ riêng) — đúng bản người dùng báo lỗi; hồ sơ đặt sẵn "đã xong phần
           # chào" như bộ thử e2e của chính Orca, không gửi số liệu sử dụng. VS Code (xterm.js nguyên bản) cho "vscodeterm".
           case " $TERMS " in *" orca "*)
-            curl -sfL --retry 6 --retry-all-errors --retry-delay 15 "https://github.com/stablyai/orca/releases/download/${ORCA_VERSION:-v1.4.283}/orca-macos-arm64.dmg" -o "$RUNNER_TEMP/orca.dmg" && {
+            curl -sfL --retry 6 --retry-all-errors --retry-delay 15 "https://github.com/stablyai/orca/releases/download/${ORCA_VERSION:-v1.4.283}/orca-macos-$([ "$(uname -m)" = arm64 ] && echo arm64 || echo x64).dmg" -o "$RUNNER_TEMP/orca.dmg" && {
               m="$(mktemp -d)"; hdiutil attach -nobrowse -quiet -mountpoint "$m" "$RUNNER_TEMP/orca.dmg" && cp -R "$m"/Orca.app /Applications/ && hdiutil detach -quiet "$m"; } || echo "::warning::không cài được Orca"
             mkdir -p "$HOME/Library/Application Support/orca"
             cp tools/lab/orca-data.json "$HOME/Library/Application Support/orca/orca-data.json"
@@ -121,7 +139,7 @@ jobs:
           ls -la ~/.local/share/herdr-core ~/.local/bin 2>/dev/null | head -20 || true
           # kitty / WezTerm không mở cửa sổ trên máy ảo: ghi log khởi động để biết vì sao
           mkdir -p "$OUT"
-          if [ -n "$native" ]; then
+          if want kitty || want wezterm; then
           (/Applications/kitty.app/Contents/MacOS/kitty --debug-rendering -o allow_remote_control=no -e /usr/bin/true > "$OUT/kitty-launch.log" 2>&1 &)
           (WEZTERM_LOG=info /Applications/WezTerm.app/Contents/MacOS/wezterm-gui start --always-new-process -- /usr/bin/true > "$OUT/wezterm-launch.log" 2>&1 &)
           sleep 10; screencapture -x "$OUT/launch-diag.png" || true
@@ -130,6 +148,7 @@ jobs:
 
       # Trợ thủ Java (JavaHelper/): logic thay chữ (không cần màn hình) và đường đi sự kiện thật của AWT, bằng JDK có sẵn trên máy.
       - name: Java helper tests
+        if: env.FAST != '1'
         run: |
           set -o pipefail      # không có thì mã thoát là của `tail`: bài thử hỏng job vẫn xanh
           javac="$(command -v javac || true)"
@@ -149,7 +168,10 @@ jobs:
             grep -E "error|failed" "$RUNNER_TEMP/resolve.log" | head -3; echo "giải gói lỗi (lần $i), thử lại"; sleep $((i * 20))
           done
           set -o pipefail
-          xcodebuild -project GTV.xcodeproj -scheme GTV -configuration Debug -derivedDataPath build/dd build \
+          # Số build theo giờ, như bản phát hành: để nguyên số build mặc định thì GTV thấy bản đang phát hành "mới hơn" và mở hộp thoại cập nhật
+          # giữa lúc lab gõ.
+          xcodebuild -project GTV.xcodeproj -scheme GTV -configuration Debug -derivedDataPath build/dd \
+            CURRENT_PROJECT_VERSION="$(date -u +%Y%m%d.%H%M%S)" build \
             | grep -E "error:|BUILD (SUCCEEDED|FAILED)"
 
       - name: Package GTV.app (Debug, có log) để cài thử
@@ -163,6 +185,7 @@ jobs:
 
       # Bản Release cùng commit (không có log chẩn đoán) để cài lên máy thật sau khi lab qua.
       - name: Build + package GTV.app (Release)
+        if: env.FAST != '1'
         run: |
           set -o pipefail
           # Số build theo giờ build, như build.sh: appcast ghi số build dạng YYYYMMDD.HHMMSS, nên bản để nguyên số build
@@ -174,6 +197,7 @@ jobs:
           ditto -c -k --sequesterRsrc --keepParent build/dd-release/Build/Products/Release/GTV.app "$RUNNER_TEMP/GTV-release.zip"
 
       - uses: actions/upload-artifact@v4
+        if: env.FAST != '1'
         with:
           name: gtv-release-app-${{ github.run_number }}
           path: ${{ runner.temp }}/GTV-release.zip
@@ -208,6 +232,16 @@ jobs:
           swiftc -O -o /tmp/l/drv tools/lab/driver.swift
           defaults write com.gtv.inputmethod.GTV method -int 1
           cp -R build/dd/Build/Products/Debug/GTV.app /Applications/
+          # Máy Intel mở Cài đặt hệ thống mất cả phút và để trang trắng: hộp thoại xin phép không bao giờ hiện, GTV không được bật và cả lượt gõ
+          # ra chữ thô (lab 51106905086). Ghi sẵn đúng ba mục mà hộp thoại sẽ ghi (máy ảo dùng một lần).
+          if [ "$(uname -m)" != arm64 ]; then
+            b='<key>Bundle ID</key><string>com.gtv.inputmethod.GTV</string>'
+            defaults write com.apple.inputsources AppleEnabledThirdPartyInputSources -array \
+              "<dict>$b<key>InputSourceKind</key><string>Keyboard Input Method</string></dict>" \
+              "<dict>$b<key>Input Mode</key><string>com.gtv.inputmethod.GTV.vi</string><key>InputSourceKind</key><string>Input Mode</string></dict>" \
+              "<dict>$b<key>Input Mode</key><string>com.gtv.inputmethod.GTV.en</string><key>InputSourceKind</key><string>Input Mode</string></dict>"
+            killall cfprefsd 2>/dev/null || true; sleep 1
+          fi
           open /Applications/GTV.app
           # macOS hỏi "Allow GTV to enable GTV?" (System Settings); Allow là nút mặc định -> Return.
           for i in 1 2 3 4 5 6; do
@@ -217,21 +251,27 @@ jobs:
             /tmp/l/drv - 10 "{RET}" || true
           done
           for i in $(seq 1 30); do pgrep -x GTV >/dev/null || break; sleep 0.5; done   # đợi GTV.app (launcher) xong
-          # Bộ gõ cha cũng phải bật (macOS lại hỏi Allow)
-          for i in 1 2 3 4 5; do
+          # Bộ gõ cha cũng phải bật (macOS lại hỏi Allow). Máy Intel mở Cài đặt hệ thống mất cả chục giây: xin một lần rồi đợi hộp thoại, đừng
+          # xin lại mỗi 3 giây (lab 51106905086: hộp thoại không bao giờ hiện, cả lượt gõ ra chữ thô).
+          for i in $(seq 1 12); do
             /tmp/l/is list | grep -q "com.gtv.inputmethod.GTV enabled=true" && break
-            /tmp/l/is enable com.gtv.inputmethod.GTV || true
+            [ "$i" = 1 ] && { /tmp/l/is enable com.gtv.inputmethod.GTV || true; }
             sleep 3; screencapture -x "$OUT/shots/00-enable-parent-$i.png"
             /tmp/l/drv - 10 "{RET}" || true
           done
-          /tmp/l/is select com.gtv.inputmethod.GTV.vi || true
+          defaults read com.apple.inputsources 2>/dev/null | grep -c "gtv" || true
           pkill -x "System Settings" || true
-          sleep 1
+          for i in $(seq 1 12); do                    # vừa bật xong, macOS có lúc trả về ABC một giây sau lần chọn đầu
+            /tmp/l/is select com.gtv.inputmethod.GTV.vi || true
+            sleep 2
+            [ "$(/tmp/l/is get)" = com.gtv.inputmethod.GTV.vi ] && break
+          done
           screencapture -x "$OUT/shots/00-after-install.png"
           /tmp/l/is list
-          echo "current: $(/tmp/l/is get)"
+          current="$(/tmp/l/is get)"; echo "current: $current"
           DRIVER_VERBOSE=1 /tmp/l/drv - 10 "" || true
           /tmp/l/is list | grep -q "com.gtv.inputmethod.GTV.vi enabled=true" || { echo "::error::GTV chưa được bật"; exit 1; }
+          [ "$current" = com.gtv.inputmethod.GTV.vi ] || { echo "::error::GTV chưa được chọn (đang là $current)"; exit 1; }
 
       # VS Code thật (ô soạn thảo dùng EditContext) — chỉ khi lab.env có "vscode" trong APPS.
       - name: Install VS Code
@@ -263,6 +303,23 @@ jobs:
             xattr -dr com.apple.quarantine "/Applications/Zen.app" 2>/dev/null || true
             defaults read "/Applications/Zen.app/Contents/Info.plist" CFBundleShortVersionString || true
           fi
+          if grep -qE '^APPS=.*librewolf' tools/lab/lab.env 2>/dev/null; then
+            brew install --cask librewolf >/dev/null || echo "::warning::không cài được LibreWolf"
+            xattr -dr com.apple.quarantine "/Applications/LibreWolf.app" 2>/dev/null || true
+            defaults read "/Applications/LibreWolf.app/Contents/Info.plist" CFBundleShortVersionString || true
+          fi
+          if grep -qE '^APPS=.*brave' tools/lab/lab.env 2>/dev/null; then
+            brew install --cask brave-browser >/dev/null || echo "::warning::không cài được Brave"
+            xattr -dr com.apple.quarantine "/Applications/Brave Browser.app" 2>/dev/null || true
+            defaults read "/Applications/Brave Browser.app/Contents/Info.plist" CFBundleShortVersionString || true
+          fi
+
+      # SDL 2 / SDL 3 và Tk (tools/lab/sdl_field.c, tk_field.py) — chỉ khi lab.env có "sdl" / "tk" trong APPS.
+      - name: Install SDL / Tk
+        continue-on-error: true
+        run: |
+          if grep -qE '^APPS=.*sdl' tools/lab/lab.env 2>/dev/null; then brew install sdl2 sdl3 >/dev/null; brew list --versions sdl2 sdl2-compat sdl3 || true; fi
+          if grep -qE '^APPS=.*\btk\b' tools/lab/lab.env 2>/dev/null; then brew install python-tk >/dev/null; brew list --versions python-tk tcl-tk || true; fi
 
       # RustCord thật (winit + egui; chạy --demo, không cần tài khoản) — chỉ khi lab.env có "rustcord" trong APPS. Đúng bản
       # người dùng báo lỗi, trừ khi lab.env đặt RUSTCORD_VERSION.
@@ -291,12 +348,12 @@ jobs:
       # Sau cùng: bước dò đổi input source từ tiến trình khác (TISSelectInputSource), làm Terminal.app có lúc thôi gửi
       # phím cho bộ gõ (lab 41871623817, 41895710423) — không để ảnh hưởng tới các bài ở trên.
       - name: Probe (phím giả có đi qua bộ gõ không)
-        if: always()
+        if: always() && env.FAST != '1'
         run: python3 tools/lab/probe.py
 
       - name: Diagnose IME restart
         # Cập nhật GTV tắt rồi mở lại bộ gõ: kiểm tra input source có còn chọn được không.
-        if: always()
+        if: always() && env.FAST != '1'
         run: |
           echo "trước: $(/tmp/l/is get)"; /tmp/l/is list | grep gtv || true
           pkill -x GTVInput || true; sleep 1
@@ -309,6 +366,7 @@ jobs:
         run: |
           mkdir -p "$OUT"
           cp ~/Library/Logs/GTV-debug.log "$OUT/" 2>/dev/null || true
+          mkdir -p "$OUT/crash"; cp ~/Library/Logs/DiagnosticReports/GTV* "$OUT/crash/" 2>/dev/null || true
           defaults read com.gtv.inputmethod.GTV > "$OUT/gtv-defaults.txt" 2>&1 || true
           screencapture -x "$OUT/shots/99-end.png" || true
 

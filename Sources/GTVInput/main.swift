@@ -17,6 +17,7 @@ app.setActivationPolicy(.accessory)   // không hiện trên Dock
 StatusController.shared.start()
 _ = Modes.shared
 Updater.shared.start()
+Settings.refreshLoginItemStatus()
 JavaHelper.installJar()
 withExtendedLifetime(server) {
     app.run()
