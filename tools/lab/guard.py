@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Chốt chặn "lỗi cũ không được tái lại": chấm các hàng lab giữ từng lỗi người dùng đã báo.
+
+    guard.py <thư mục kết quả lab> [<thư mục> ...]
+
+Mỗi thư mục là một lượt IME Lab đã tải về (có `results.json` ở đâu đó bên trong). Mỗi mục trong `GUARDS` là một lỗi đã sửa,
+kèm các hàng (ô / bài, theo mẫu `fnmatch`) phải ĐỖ và số hàng tối thiểu phải có mặt — thiếu hàng cũng là trượt, để một lượt
+bỏ sót ứng dụng không thể qua chốt. Hàng chỉ ghi (không có `expect`) không tính.
+
+Dùng trước MỖI lần phát hành, trên các lượt chạy đúng cây mã sắp phát hành. Thoát mã 1 nếu có mục nào trượt.
+"""
+import fnmatch
+import glob
+import json
+import sys
+
+# (lỗi người dùng báo, [(mẫu ô, mẫu bài), ...], số hàng tối thiểu)
+GUARDS = [
+    ("fx.sh ở Helium / Chromium: không gõ được dấu — \"cha2o cha2ào\" (2026-12-11)",
+     [("helium*wterm*", "wterm-*"), ("helium*fx*", "wterm-*"), ("chrome*wterm*", "wterm-*"), ("chrome*fx*", "wterm-*"),
+      ("brave*wterm*", "wterm-*"), ("brave*fx*", "wterm-*")], 200),
+    ("fx.sh ở Zen / Firefox / LibreWolf: \"d99a38ng cap11\" (2026-12-11, 2026-12-16)",
+     [("zen*wterm*", "wterm-*"), ("zen*fx*", "wterm-*"), ("firefox*wterm*", "wterm-*"), ("firefox*fx*", "wterm-*"),
+      ("librewolf*wterm*", "wterm-*"), ("librewolf*fx*", "wterm-*")], 200),
+    ("Từ đầu tiên sau khi bấm vào terminal trong trang: \"dđ9a3ảẳ8ng\" (2026-12-15, 2026-12-16)",
+     [("*wterm*", "wterm-limit-first-word"), ("*fx*", "wterm-limit-first-word"),
+      ("*wterm*", "wterm-cold-*"), ("*fx*", "wterm-cold-*")], 140),
+    ("Dorion: chọn kênh rồi gõ \"đẳng\" ra \"d9ẳng\" — WebKit gắn bộ gõ muộn (2026-12-16)",
+     [("safari*", "late-focus-*"), ("safari*", "late-attach-*")], 24),
+    ("Dorion / Discord: từ đầu của mỗi tin đi nguyên văn ở trình soạn Slate (2026-12-08)",
+     [("*slate*", "slate-*")], 40),
+    ("Ô có gợi ý tự điền: gợi ý dính lại thành chữ thật (\"á xyz\")",
+     [("*ac*", "ac-*")], 30),
+    ("Firefox / Zen / LibreWolf: ký tự vô hình của bộ gõ nằm lại trong ô nhập mã từng ký tự, ô tự viết lại chữ (tự tìm ra 2026-12-17)",
+     [("*adv*", "adv-*"), ("*upper*", "upper-*")], 150),
+    ("Chế độ tự nhảy sang English khi chuyển ứng dụng nếu không có LockIME (2026-12-22): ⌘⇧+chữ, ⌘Tab bấm hụt thành ⌘⇧",
+     [("modes*", "cmdshift-letter-*"), ("modes*", "slip-*"), ("modes*", "cmdtab-*"), ("modes*", "locker-*"),
+      ("modes*", "slow-tap-*"), ("modes*", "toggle-*"), ("modes*", "hotkey-*")], 90),
+    ("Rời terminal trong trang web rồi quay lại: từ đầu tiên đúng ngay, không có rác trên dòng lệnh (tự tìm ra 2026-12-18)",
+     [("*wterm*", "wterm-back-*"), ("*fx*", "wterm-back-*")], 20),
+    ("Terminal xterm.js trong trang (code-server, ttyd…) ở trình duyệt nhân Chromium (tự tìm ra 2026-12-22)",
+     [("helium*xterm*", "wterm-*"), ("chrome*xterm*", "wterm-*"), ("brave*xterm*", "wterm-*")], 80),
+    ("Terminal xterm.js trong trang ở Firefox / Zen / LibreWolf (2026-12-22)",
+     [("firefox*xterm*", "wterm-*"), ("zen*xterm*", "wterm-*"), ("librewolf*xterm*", "wterm-*")], 80),
+    ("Terminal của VS Code (và Cursor, Windsurf…): chữ đôi \"teêen\", \"dđaảẳng\" (issue #1 của bản gốc; 2026-12-22)",
+     [("vscodeterm*", "*")], 16),
+    ("Trình soạn tự vẽ chữ kiểu Google Docs: không gõ được dấu (2026-12-22)",
+     [("*docs*", "docs-*")], 40),
+    ("Máy khựng một nhịp rồi phím tới dồn cục: \"đẳngcấp\" mất dấu cách (dựng lại 2026-12-22)",
+     [("*", "*burst-*"), ("*", "vni-burst*"), ("*", "telex-burst*")], 60),
+    ("Ô thường trong trình duyệt không bao giờ nhận ký tự rác: ô đầy, ô số, click giữa từ, ô chat tự xoá (2026-12-22)",
+     [("*forms*", "forms-*")], 60),
+    ("Ô tự vẽ SDL / Tk (trò chơi, Jump Desktop, IDLE): cứ một từ có dấu lại một từ không (2026-12-22)",
+     [("sdl*", "*"), ("tk*", "*")], 30),
+    ("Gõ thừa một chữ rồi ⌫ ngay: từ mất dấu ở terminal và ứng dụng winit (2026-12-22)",
+     [("*", "vni-typo*"), ("*", "telex-typo*")], 24),
+    ("Ô mật khẩu: phím đi thẳng, ra khỏi đó lại gõ tiếng Việt (2026-12-22)",
+     [("*pass*", "pass-*"), ("secure*", "pass-*")], 40),
+    ("RustCord / Serein (winit): gõ dấu, ⌥⌫ rồi gõ tiếp (2026-12-08, 2026-12-09)",
+     [("rustcord*", "*")], 20),
+    ("GTV không bao giờ chết giữa chừng: phím chen vào lúc nó đang hỏi trình duyệt (2026-12-22)",
+     [("gtv", "never-died")], 10),
+    ("Terminal của Orca: gõ kiểu terminal, ô ghi chú gõ như ô thường",
+     [("orca*", "*")], 40),
+]
+
+
+# Giới hạn đã biết, ghi công khai trong README: hàng khớp ở đây không tính vào chốt (vẫn được in ra, kèm kết quả).
+# Mỗi mục: (mẫu ô, mẫu bài, lý do). Chỉ thêm vào đây thứ CHƯA TỪNG chạy được — không bao giờ để che một lỗi mới.
+KNOWN_LIMITS = [
+    # macOS 27 đổi sang bàn phím U.S. khi ô mật khẩu của Safari được focus và chỉ trả bộ gõ lại lúc rời trang: nó chỉ cho bộ gõ nằm trong
+    # /Library/Input Methods ở lại (đo 2026-12-22: 1.15.4 cũng vậy).
+    ("safari*pass*", "pass-*then-text", "Safari: sau ô mật khẩu, macOS giữ bàn phím U.S. tới khi rời trang — với mọi bộ gõ cài trong thư mục người dùng"),
+    # Chromium không gắn lại bộ gõ khi trang tự nhảy focus sang ô kế tiếp: hai chữ giống nhau gõ liền (Telex "aa", "dd")
+    # rơi vào hai ô một ký tự nhưng bộ gõ vẫn coi là một từ. Lượt đối chứng tắt mọi phần theo dõi cho đúng kết quả này
+    # (`h-reg-off`, `g-reg-off`), các lượt từ `fin-helium` trở về trước cũng vậy — không phải thứ bản này làm hỏng.
+    ("helium*adv*", "adv-telex",
+     "Telex gõ hai chữ giống nhau liền nhau vào ô một ký tự tự nhảy ô ở Chromium — có từ trước 1.15.4, chưa sửa"),
+]
+
+
+def known_limit(r):
+    for t, n, why in KNOWN_LIMITS:
+        if fnmatch.fnmatch(r.get("terminal") or "", t) and fnmatch.fnmatch(r.get("test") or "", n):
+            return why
+    return None
+
+
+def load(dirs):
+    rows = []
+    for d in dirs:
+        found = glob.glob(d.rstrip("/") + "/**/results.json", recursive=True)
+        if not found:
+            print(f"!! không có results.json trong {d}")
+        for path in found:
+            for r in json.load(open(path, encoding="utf-8")):
+                r["_run"] = d.rstrip("/").split("/")[-1]
+                rows.append(r)
+    return rows
+
+
+def main():
+    if len(sys.argv) < 2:
+        sys.exit(__doc__)
+    rows = load(sys.argv[1:])
+    bad = 0
+    for title, patterns, minimum in GUARDS:
+        hit = [r for r in rows if r.get("expect") is not None and r.get("test") not in (None, "-")
+               and any(fnmatch.fnmatch(r.get("terminal") or "", t) and fnmatch.fnmatch(r.get("test") or "", n)
+                       for t, n in patterns)]
+        # Ứng dụng không mở được cũng là trượt (hàng lỗi mang tên ô, bài "-").
+        errors = [r for r in rows if r.get("test") == "-" and r.get("error")
+                  and any(fnmatch.fnmatch(r.get("terminal") or "", t) for t, _ in patterns)]
+        limits = [r for r in hit if known_limit(r)]
+        hit = [r for r in hit if not known_limit(r)]
+        failed = [r for r in hit if not r.get("pass")]
+        ok = not failed and not errors and len(hit) >= minimum
+        bad += 0 if ok else 1
+        print(f"{'ĐỖ  ' if ok else 'TRƯỢT'} {title}\n      {len(hit) - len(failed)}/{len(hit)} hàng đỗ (cần ít nhất {minimum} hàng)")
+        if limits:
+            still = sum(1 for r in limits if not r.get("pass"))
+            print(f"      (giới hạn đã biết, không tính: {len(limits)} hàng, {still} còn trượt — {known_limit(limits[0])})")
+        for r in errors:
+            print(f"      ! {r['_run']} {r.get('terminal')}: {r.get('error')}")
+        for r in failed:
+            print(f"      ✗ {r['_run']} {r.get('terminal')} / {r.get('test')}: {r.get('final')!r} — muốn {r.get('expect')!r}"
+                  f"{' — ' + str(r['error']) if r.get('error') else ''}{' — ' + str(r['info'])[:120] if r.get('info') else ''}")
+    print(f"\n{len(GUARDS) - bad}/{len(GUARDS)} mục đỗ")
+    sys.exit(1 if bad else 0)
+
+
+if __name__ == "__main__":
+    main()
