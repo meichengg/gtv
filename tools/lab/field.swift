@@ -10,6 +10,8 @@
 // TinyCast / Spotlight: lab gõ ngay khi cửa sổ vừa hiện (phím đầu có thể tới trước lời gọi setValue của InputMethodKit).
 import Cocoa
 
+//   field <file> --secure: ô mật khẩu (NSSecureTextField) trên một ô thường (⇥ để sang); <file> ghi "<mật khẩu>|<ô thường>".
+let secureMode = CommandLine.arguments.contains("--secure")
 let blindMode = CommandLine.arguments.contains("--blind")
 let chatMode = CommandLine.arguments.contains("--chat")
 
@@ -122,7 +124,9 @@ let ready = URL(fileURLWithPath: CommandLine.arguments[1] + ".ready")
 /// Lab tạo file này để xoá chữ trong ô (không dùng phím tắt: đó cũng là thứ cần kiểm tra).
 let clear = URL(fileURLWithPath: CommandLine.arguments[1] + ".clear")
 
-final class Delegate: NSObject, NSApplicationDelegate, NSTextViewDelegate {
+final class Delegate: NSObject, NSApplicationDelegate, NSTextViewDelegate, NSTextFieldDelegate {
+    var secure: NSSecureTextField?
+    var plain: NSTextField?
     var window: NSWindow!
     var text: NSTextView!
     var blind: BlindView?
@@ -165,20 +169,45 @@ final class Delegate: NSObject, NSApplicationDelegate, NSTextViewDelegate {
                 return nil
             }
         }
+        if secureMode {
+            text.removeFromSuperview()
+            let password = NSSecureTextField(frame: NSRect(x: 20, y: 90, width: 600, height: 30))
+            let field = NSTextField(frame: NSRect(x: 20, y: 30, width: 600, height: 30))
+            for f in [password, field] {
+                f.font = NSFont.systemFont(ofSize: 18)
+                f.delegate = self
+                window.contentView!.addSubview(f)
+            }
+            password.nextKeyView = field
+            field.nextKeyView = password
+            (secure, plain) = (password, field)
+        }
         window.makeKeyAndOrderFront(nil)
-        window.makeFirstResponder(blind ?? text)
+        window.makeFirstResponder(first)
         NSApp.mainMenu = Self.menu()
         NSApp.activate(ignoringOtherApps: true)
         Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
             guard let self, FileManager.default.fileExists(atPath: clear.path) else { return }
             try? FileManager.default.removeItem(at: clear)
-            self.text.string = ""
-            self.sent = []
-            self.blind?.line = []
-            self.blind?.cursor = 0
-            self.blind?.marked = ""
+            self.empty()
+            if self.secure != nil { self.window.makeFirstResponder(self.first) }
             self.dump()
         }
+    }
+
+    /// Ô nhận phím lúc cửa sổ hiện.
+    var first: NSView { secure ?? blind ?? text }
+
+    func empty() {
+        text.string = ""
+        sent = []
+        blind?.line = []
+        blind?.cursor = 0
+        blind?.marked = ""
+        // Bỏ focus trước: đặt chữ lúc ô đang sửa thì trình soạn của nó giữ chữ cũ.
+        if secure != nil { window.makeFirstResponder(nil) }
+        secure?.stringValue = ""
+        plain?.stringValue = ""
     }
 
     /// Menu Edit để ⌘A / ⌘C / ⌘V chạy như ứng dụng thật (phím tắt qua menu: bộ gõ không thấy).
@@ -201,25 +230,25 @@ final class Delegate: NSObject, NSApplicationDelegate, NSTextViewDelegate {
 
     func applicationDidBecomeActive(_ notification: Notification) {
         window.makeKeyAndOrderFront(nil)
-        window.makeFirstResponder(blind ?? text)
+        window.makeFirstResponder(first)
         try? "ready".write(to: ready, atomically: true, encoding: .utf8)
     }
 
     /// Xoá chữ lúc rời đi (không phải lúc quay lại: phím gõ ngay khi vừa kích hoạt không được bị xoá theo).
     func applicationDidResignActive(_ notification: Notification) {
         try? FileManager.default.removeItem(at: ready)
-        text.string = ""
-        sent = []
-        blind?.line = []
-        blind?.cursor = 0
-        blind?.marked = ""
+        empty()
         dump()
     }
 
     func textDidChange(_ notification: Notification) { dump() }
+    func controlTextDidChange(_ obj: Notification) { dump() }
 
     func dump() {
-        let shown = blind?.text ?? ((sent + [text.string]).joined(separator: "⏎"))
+        var shown = blind?.text ?? ((sent + [text.string]).joined(separator: "⏎"))
+        if let secure, let plain {
+            shown = secure.stringValue.isEmpty && plain.stringValue.isEmpty ? "" : "\(secure.stringValue)|\(plain.stringValue)"
+        }
         try? shown.write(to: out, atomically: true, encoding: .utf8)
     }
 }
