@@ -66,6 +66,9 @@ CAPTURE = [
     ("vni-fast", "vni", "Vie65t Nam, to6i ye6u tie61ng Vie65t d9a5i ho5c.", "Việt Nam, tôi yêu tiếng Việt đại học.", 12),
     ("vni-backspace", "vni", "tie61ng{BS}{BS}{BS}e65t ", "tiệt ", 45),
     ("telex-words", "telex", "Vieetj Nam, tooi yeeu tieengs Vieetj ddaij hocj.", "Việt Nam, tôi yêu tiếng Việt đại học.", 45),
+    # Gõ thừa một chữ (từ hết là tiếng Việt, về phím thô), ⌫ ngay rồi gõ tiếp: từ phải có dấu lại. Phím thanh gõ trước mũ / móc.
+    ("vni-typo", "vni", "tie61nj{BS}g d9a38nv{BS}g hoi3{BS}c5 nhieu762", "tiếng đẳng học nhiều", 45),
+    ("telex-typo", "telex", "vieejtg{BS} nam hoafn{BS} tieesnk{BS}g", "việt nam hòa tiếng", 45),
     # ⌘V giữa từ: phím đi vòng bộ gõ (sổ phím phải thấy), chữ dán không được bị xoá. Bộ nhớ tạm: PASTE.
     ("vni-paste", "vni", "tie{CMDV}{WAIT300}6 to6i", "tie/tmp6 tôi", 45),
     # Ứng dụng treo (SIGSTOP) giữa từ: phím dồn lại rồi tới cùng lúc — không bỏ từ oan, chữ vẫn đúng. Log: thời điểm
@@ -118,6 +121,12 @@ APP_TESTS = [
     # Từ viết tắt có đ (đ đứng đầu không bị trả về phím gõ; đ không đứng đầu), tên riêng viết k trước a, số dính liền chữ.
     ("vni-abbrev", "vni", "HD9 d9c ND9-CP Ba81c Ka5n i18n ", "HĐ đc NĐ-CP Bắc Kạn i18n ", 45),
     ("telex-abbrev", "telex", "HDD ddc keeper Kanj ", "HĐ đc keeper Kạn ", 45),
+    # Gõ thừa một chữ (từ hết là tiếng Việt, về phím thô), ⌫ ngay rồi gõ tiếp: từ phải có dấu lại. Phím thanh gõ trước mũ / móc.
+    ("vni-typo", "vni", "tie61nj{BS}g d9a38nv{BS}g hoi3{BS}c5 nhieu762 ", "tiếng đẳng học nhiều ", 45),
+    ("telex-typo", "telex", "vieejtg{BS} nam hoafn{BS} tieesnk{BS}g ", "việt nam hòa tiếng ", 45),
+    # Ứng dụng bận 1,2 giây rồi nhận phím dồn cục (máy khựng): không phím dấu nào rơi, không chữ nào nhảy chỗ.
+    ("vni-burst", "vni", "xin {BUSYFRONT}cha2o d9a38ng ca61p tu{WAIT1700}ye65t ", "xin chào đẳng cấp tuyệt ", 110),
+    ("telex-burst", "telex", "xin {BUSYFRONT}chaof ddawngr caaps tu{WAIT1700}yeetj ", "xin chào đẳng cấp tuyệt ", 110),
 ]
 # Gõ sai, xoá cả từ (⌥⌫) hay cả dòng (⌘⌫) rồi gõ lại NGAY, không ngừng tay — người dùng báo: từ gõ lại ra số (VNI) thay vì ra
 # dấu, trong Claude desktop / Zalo (Chromium). Ô Chromium trả lời vị trí con trỏ từ một bộ đệm; ngay sau phím xoá bộ gõ chưa chắc
@@ -229,17 +238,124 @@ WTERM_TESTS = [
     ("wterm-enter-tone-last", "vni", "xin nhe1{RET}d9i d9a6u a5{RET}o73 d9a6y ", "xin nhé⏎đi đâu ạ⏎ở đây ", 100),
     ("wterm-sentence", "vni", "to6i d9ang go4 tie61ng Vie65t o73 d9a6y, ra61t muo71t ", "tôi đang gõ tiếng Việt ở đây, rất mướt ", 70),
     ("wterm-retype", "vni", "xin chao{BS}{BS}a2o ba5n ", "xin chào bạn ", 90),
-    # Giới hạn đã biết (ghi lại, chưa sửa): từ ĐẦU TIÊN gõ vào ô ngay sau khi focus mà phím thứ hai đã là phím dấu — chưa đủ
-    # hai lần chèn để có bằng chứng ô nuốt phím, từ đó đi đường ô web như trước.
+    # Bài nghiệm thu của người dùng: từ ĐẦU TIÊN gõ vào ô ngay sau khi focus mà phím thứ hai đã là phím dấu.
     ("wterm-limit-first-word", "vni", "d9a38ng ca61p ", "đẳng cấp ", 100),
+    # {BACK}: người dùng rời terminal rồi quay lại giữa chừng (trình duyệt Gecko rời / gắn lại bộ gõ; chỗ terminal được nhớ
+    # như ở bản phát hành — không ép). Con trỏ của terminal vẫn ở chỗ cũ: từ đầu tiên sau khi quay lại phải đúng NGAY, không
+    # có rác nào ra dòng lệnh rồi mới được sửa (`line_repairs` phải là 0). Bài "new-line": quay lại lúc dấu nhắc đã xuống
+    # hàng mới (cùng cột).
+    ("wterm-back-first-word", "vni", "xin cha2o {BACK}d9a38ng ca61p ", "xin chào đẳng cấp ", 110),
+    ("wterm-back-telex", "telex", "xin chaof {BACK}ddawngr caaps ", "xin chào đẳng cấp ", 110),
+    ("wterm-back-new-line", "vni", "xin cha2o{RET}{BACK}d9a38ng ca61p ", "xin chào\u23ceđẳng cấp ", 110),
+    # {NOPLACE}: bộ gõ không nhớ chỗ nào là terminal, nhưng ô vừa có bằng chứng ở bài trước (không gắn lại bộ gõ).
+    ("wterm-noplace-first-word", "vni", "{NOPLACE}d9a38ng ca61p ", "đẳng cấp ", 110),
+    ("wterm-noplace-telex", "telex", "{NOPLACE}ddawngr caaps ", "đẳng cấp ", 110),
+    # {COLD}: như người vừa mở trang, vừa bấm vào terminal LẦN ĐẦU — bộ gõ được gắn lại (không còn gì đã biết về ô) và không
+    # nhớ chỗ nào là terminal. Lần sửa đầu của từ tới trước mọi kết luận: nó đi đường ô web, dòng lệnh có rác một hai nhịp
+    # phím, rồi cả dòng được sửa lại khi có kết luận. {COLD}{RIGHT}: thêm một phím mũi tên trước khi gõ (đầu chuỗi của
+    # đường ô web chưa đáng tin — phím dấu bị giữ rồi chèn lại, terminal in nó cả ở keydown).
+    ("wterm-cold-arrow-first-word", "vni", "{COLD}{RIGHT}d9a38ng ca61p ", "đẳng cấp ", 110),
+    ("wterm-cold-arrow-telex", "telex", "{COLD}{RIGHT}ddawngr caaps ", "đẳng cấp ", 110),
+    ("wterm-cold-arrow-sentence", "vni", "{COLD}{RIGHT}xin cha2o to6i d9ang go4 ", "xin chào tôi đang gõ ", 100),
+    ("wterm-cold-fast", "vni", "{COLD}d9a38ng ca61p tuye65t d9o61i ", "đẳng cấp tuyệt đối ", 45),
+    ("wterm-cold-user", "vni", "{COLD}cha2o ", "chào ", 120),
+    # (bài {COLD} cũ, giờ là "lần đầu" thật:)
+    # {COLD}: trình duyệt Gecko CHƯA TỪNG có bằng chứng ô nuốt phím (người mới mở trang lần đầu — bộ gõ không đặt dấu mốc
+    # sớm ở ô rỗng): lần sửa đầu của từ đi đường ô web (dòng lệnh có rác một nhịp), dấu mốc đặt sau nó, có bằng chứng thì cả
+    # từ được sửa lại ở phím kế tiếp. Ở Chromium {COLD} không đổi gì (bằng chứng ở đó không cần dấu mốc).
+    ("wterm-cold-first-word", "vni", "{COLD}d9a38ng ca61p ", "đẳng cấp ", 110),
+    ("wterm-cold-telex", "telex", "{COLD}ddawngr caaps ", "đẳng cấp ", 110),
+    ("wterm-cold-sentence", "vni", "{COLD}xin cha2o to6i d9ang go4 ", "xin chào tôi đang gõ ", 100),
+    ("wterm-cold-late-tone", "vni", "{COLD}tie61ng vie65t a1 ", "tiếng việt á ", 100),
+    ("wterm-cold-plain", "vni", "{COLD}ls -la /tmp ", "ls -la /tmp ", 80),
+    # ⏎ ngay sau một từ phải trả lại nguyên văn: từ được sửa trước, rồi ⏎ phải tới terminal như một phím (không phải một dấu xuống dòng).
+    ("wterm-enter-restore", "telex", "xin user{RET}chaof ", "xin user\u23cechào ", 100),
+    ("wterm-enter-restore-vni", "vni", "xin file2{RET}cha2o ", "xin file2\u23cechào ", 100),
+    # Từ mà phím ĐẦU đã phải sửa (Telex "w" → "ư"): chưa ký tự nào của từ vào ô lúc sửa.
+    ("wterm-telex-w-first", "telex", "xin w tuw uwowcs ", "xin ư tư ước ", 110),
+    # Trình duyệt bận 1,2 giây ({BUSYFRONT}) rồi nhận phím dồn cục, cách nhau vài mili giây: phím dấu tới trước khi trang kịp trả lời
+    # về ký tự ngay trước nó. IME Lab 50986529843 (Chrome, Helium; trước khi sửa): "đẳngcấp" — mất dấu cách —, "bán d9a38ng".
+    ("wterm-burst-pair", "vni", "xin cha2o{RET}d9a38ng c{BUSYFRONT}a6{WAIT1700}1p nhe1 ", "xin chào\u23ceđẳng cấp nhé ", 110),
+    ("wterm-burst-word", "vni", "xin cha2o ba1n {BUSYFRONT}tu7o7ng{WAIT1700}2 nhe1 ", "xin chào bán tường nhé ", 110),
+    ("wterm-burst-first", "vni", "{BUSYFRONT}d9a38ng ca61p{WAIT1700} a1 ", "đẳng cấp á ", 110),
+    ("wterm-burst-backspace", "vni", "xin cha2o ba1n {BUSYFRONT}ca61p{BS}n{WAIT1700} a1 ", "xin chào bán cấn á ", 110),
+    ("wterm-burst-telex", "telex", "xin chaof {BUSYFRONT}ddawngr caaps w{WAIT1700} as ", "xin chào đẳng cấp ư á ", 110),
+    # → ở cuối dòng: bằng chứng bị bỏ (phím ấy có thể đưa focus đi), nhưng dòng lệnh đã có chữ. Sửa lại từ đầu tiên sau đó mà đếm thừa
+    # một ký tự là mất dấu cách của người dùng — bài bắt đầu ở dòng rỗng thì không thấy được.
+    ("wterm-arrow-word", "vni", "xin cha2o {RIGHT}d9a38ng ca61p ", "xin chào đẳng cấp ", 110),
+    ("wterm-arrow-word-early", "vni", "xin cha2o {RIGHT}{MS:5}d{MS:110}9a38ng ca61p ", "xin chào đẳng cấp ", 110),
+    ("wterm-arrow-fast", "vni", "xin cha2o {RIGHT}d9u7o7ng2 tuye65t nhe1 ", "xin chào đường tuyệt nhé ", 25),
+    ("wterm-arrow-telex-w", "telex", "xin chaof {RIGHT}w tuw ", "xin chào ư tư ", 110),
+    ("wterm-cold-telex-w-first", "telex", "{COLD}w tuw uwowcs ", "ư tư ước ", 110),
 ]
-# Ô một ký tự tự chuyển focus: chỉ ghi (so lượt có theo dõi ô nuốt phím với lượt SWALLOW=off — phải giống nhau, và không
-# bao giờ có ký tự điều khiển).
+# Ô một ký tự tự chuyển focus sang ô kế tiếp (ô nhập mã xác nhận, ô chữ): mỗi phím vào đúng một ô, nguyên văn — bộ gõ được
+# gắn lại ở mỗi ô nên không từ nào thành hình. Không ký tự nào người dùng không gõ được nằm trong ô (bản 1.15.6 soạn một ký
+# tự không bề rộng làm dấu mốc ở Gecko: IME Lab 50069135202 bắt được nó nằm lại — "h|e|<U+200B>|l|l|o"). Kết quả mong đợi là
+# thứ 27 / 28 lượt Gecko trước đó ghi được (mọi lượt đối chứng SWALLOW=off).
 ADV_TESTS = [
-    ("adv-telex", "telex", "aaddoo abc", None, 120),
-    ("adv-vni", "vni", "d9a1o6 abc", None, 120),
-    ("adv-vni-slow", "vni", "a1e2o3u4", None, 300),
-    ("adv-plain", "vni", "hello abc", None, 90),
+    ("adv-telex", "telex", "aaddoo abc", "a|a|d|d|o|o| |a|b|c", 120),
+    ("adv-vni", "vni", "d9a1o6 abc", "d|9|a|1|o|6| |a|b|c", 120),
+    ("adv-vni-slow", "vni", "a1e2o3u4", "a|1|e|2|o|3|u|4", 300),
+    ("adv-plain", "vni", "hello abc", "h|e|l|l|o| |a|b|c", 90),
+    ("adv-code", "vni", "482913", "4|8|2|9|1|3", 90),
+    ("adv-code-letters", "vni", "kx7q2m", "k|x|7|q|2|m", 90),
+    ("adv-fast", "vni", "hello abc", "h|e|l|l|o| |a|b|c", 30),
+    ("adv-roll", "vni", "{MS:8}hello abc", "h|e|l|l|o| |a|b|c", 8),
+    ("adv-cold-plain", "vni", "{COLD}hello abc", "h|e|l|l|o| |a|b|c", 90),
+    ("adv-cold-fast", "vni", "{COLD}kx7q2m", "k|x|7|q|2|m", 30),
+]
+# Ô tự viết lại `value` ở mỗi lần nhập (tự viết hoa): trang kết thúc mọi lần soạn giữa chừng. Chữ không dấu phải y nguyên;
+# các bài có dấu chỉ ghi (đường ô web đối chiếu chữ thường với chữ trang đã viết hoa — so với lượt đối chứng).
+UPPER_TESTS = [
+    ("upper-plain", "vni", "hello abc ", "HELLO ABC ", 90),
+    ("upper-name", "vni", "nguyen van a ", "NGUYEN VAN A ", 90),
+    ("upper-fast", "vni", "hello abc ", "HELLO ABC ", 30),
+    ("upper-roll", "vni", "{MS:8}hello abc ", "HELLO ABC ", 8),
+    ("upper-code", "vni", "ab12 cd34 ", "AB12 CD34 ", 90),
+    ("upper-cold-plain", "vni", "{COLD}hello abc ", "HELLO ABC ", 90),
+    ("upper-vni", "vni", "xin cha2o ", None, 110),
+    ("upper-telex", "telex", "xin chaof ", None, 110),
+]
+# Lượt đo (LAB_PROBE=own): mỗi phím SỐ được bộ gõ soạn (marked text) đúng ký tự của nó rồi chốt lại sau một lúc
+# (`runOwnCharProbe` trong InputController) — không ký tự lạ nào vào trang. Số lẻ / chẵn: lúc trang đòi chốt giữa chừng thì
+# bộ gõ tự chốt / để trình duyệt tự chốt. 1–2: soạn đúng 20 ms; 5–6: đúng 40 ms; 3–4: giữ 150 ms, cứ 3 ms hỏi ô của ký tự
+# sau phần soạn (trang báo phần soạn về thì ô đó có dời không, sau bao lâu); 7–8: chốt ngay khi ô đó dời (hay sau 60 ms);
+# 9–0: giữ 400 ms — phím kế tiếp tới lúc còn đang soạn. Chỉ ghi.
+OWN_TESTS = [
+    ("own-20-first", "vni", "1ab ", None, 300),
+    ("own-20-second", "vni", "a1b ", None, 300),
+    ("own-20-third", "vni", "ab1 ", None, 300),
+    ("own-40-first", "vni", "5ab ", None, 300),
+    ("own-40-third", "vni", "ab5 ", None, 300),
+    ("own-hold-first", "vni", "3ab ", None, 300),
+    ("own-hold-third", "vni", "ab3 ", None, 300),
+    ("own-hold-even", "vni", "4ab ", None, 300),
+    ("own-gate-first", "vni", "7ab ", None, 300),
+    ("own-gate-second", "vni", "a7b ", None, 300),
+    ("own-gate-third", "vni", "ab7 ", None, 300),
+    ("own-gate-even", "vni", "8ab ", None, 300),
+    # Nhịp gõ thật (100 ms một phím): bốn lần đo liền trong một dòng.
+    ("own-20-pace", "vni", "1ab 1cd 1ef 1gh ", None, 100),
+    ("own-40-pace", "vni", "5ab 5cd 5ef 5gh ", None, 100),
+    ("own-gate-pace", "vni", "7ab 7cd 7ef 7gh ", None, 100),
+    ("own-gate-pace-fast", "vni", "7ab 7cd 7ef 7gh ", None, 60),
+    ("own-hold-pace", "vni", "3ab 3cd ", None, 200),
+    # Phím kế tiếp tới lúc ký tự còn đang soạn (giữ 400 ms, phím sau 120 ms): bộ gõ chốt trong phím rồi để phím đi.
+    ("own-coll-letter", "vni", "ab9cd ", None, 120),
+    ("own-coll-space", "vni", "ab9 cd ", None, 120),
+    ("own-coll-bs", "vni", "ab9{BS}cd ", None, 120),
+    ("own-coll-bs-first", "vni", "9{BS}cd ", None, 120),
+    ("own-coll-left", "vni", "ab9{LEFT}x ", None, 120),
+    ("own-coll-enter", "vni", "ab9{RET}cd ", None, 120),
+    ("own-coll-enter-first", "vni", "9{RET}cd ", None, 120),
+    ("own-coll-esc", "vni", "ab9{ESC}cd ", None, 120),
+]
+OWN_ADV_TESTS = [
+    ("own-adv-20", "vni", "1357", None, 200),
+    ("own-adv-even", "vni", "2468", None, 200),
+    ("own-adv-gate", "vni", "7a7b", None, 200),
+    ("own-adv-hold", "vni", "3a3b", None, 300),
+    ("own-adv-pace", "vni", "135791", None, 90),
 ]
 # Lượt đo (LAB_PROBE=digits): bản Debug chạy một thí nghiệm ở mỗi phím số (`runLabProbe` trong InputController) — bộ đệm
 # của trình duyệt ở các mốc sau đó nằm trong nhật ký Debug, sự kiện trang nhận nằm trong `page_events`. Chỉ ghi, không chấm.
@@ -250,6 +366,27 @@ PROBE_TESTS = [(f"probe-{d}", "vni", f"ab{d} ", None, 350) for d in "9012345678"
     ("probe-fast-9", "vni", "a9{WAIT700} ", None, 40),
     ("probe-fast-0", "vni", "a0{WAIT700} ", None, 40),
     ("probe-empty-9", "vni", "9{WAIT700} ", None, 350),
+]
+# WebKit gắn bộ gõ MUỘN vào ô được trang tự focus (Dorion: chọn kênh xong gõ ngay — nhật ký máy người dùng 2026-12-16): ký
+# tự đầu người dùng gõ đi thẳng vào trang, bộ gõ thấy phím thứ hai là phím đầu tiên ("d9a38ng" ra "d9ẳng").
+# {LATE}: trang bỏ focus, một phím mũi tên cho AppKit thấy không còn ô soạn thảo (bộ gõ bị gỡ khỏi ô), rồi trang TỰ focus lại
+# ô; mọi phím sau đó là phím thật — đúng chuỗi việc ở Dorion.
+# {RAW:x}: như trên nhưng trang còn tự chèn x bằng JavaScript (ký tự đã lọt ra ngoài), rồi các phím sau gõ thật — không dùng
+# cho ô Slate (chèn bằng JavaScript vào Slate không đặt con trỏ như một phím gõ thật). Hai bài cuối: chữ có sẵn dài / phím
+# đầu là dấu cách thì chữ có sẵn không được đụng tới.
+LATE_FOCUS_TESTS = [
+    ("late-focus-vni", "vni", "{LATE}d9a38ng ca61p ", "đẳng cấp ", 110),
+    ("late-focus-telex", "telex", "{LATE}ddawngr caaps ", "đẳng cấp ", 110),
+    ("late-focus-slow", "vni", "{LATE}d9a38ng ", "đẳng ", 250),
+    ("late-focus-plain", "vni", "{LATE}xin cha2o to6i ", "xin chào tôi ", 110),
+]
+LATE_ATTACH_TESTS = [
+    ("late-attach-vni", "vni", "{RAW:d}9a38ng ca61p ", "đẳng cấp ", 110),
+    ("late-attach-telex", "telex", "{RAW:d}dawngr caaps ", "đẳng cấp ", 110),
+    ("late-attach-slow", "vni", "{RAW:d}{WAIT450}9a38ng ", "đẳng ", 160),
+    ("late-attach-two", "vni", "{RAW:to}6i d9i ", "tôi đi ", 110),
+    ("late-attach-existing", "vni", "{RAW:xin chao}2 d9i ", "xin chao2 đi ", 110),
+    ("late-attach-space", "vni", "{RAW:ban} a1 ", "ban á ", 110),
 ]
 # Trang fx.sh thật (`_FxSite`): cùng các bài của trang kiểu wterm, không bài nào có ⏎ (không gửi gì cho mô hình của trang).
 FX_TESTS = [t for t in WTERM_TESTS if "{RET}" not in t[2]]
@@ -278,8 +415,20 @@ WEB_AC_TESTS = [
 ]
 # Ô EditContext / contenteditable: không có ⏎ / mũi tên / ⌘A của các bài chung (trang thử tự xử lý phím theo cách riêng).
 WEB_EDIT_TESTS = [t for t in APP_TESTS if t[0] in ("vni-words", "vni-fast", "telex-words", "vni-backspace", "vni-punct",
-                                                    "vni-bs-burst", "vni-fast3", "vni-abbrev", "telex-abbrev")] \
+                                                    "vni-bs-burst", "vni-fast3", "vni-abbrev", "telex-abbrev",
+                                                    "vni-typo", "telex-typo",
+                                                    "vni-burst", "telex-burst")] \
     + DELETE_RETYPE_TESTS + WEB_PARTIAL_TESTS + WEB_FLASH_TESTS
+# Trình soạn Monaco thật trong trình duyệt (`PAGE_KINDS`): gõ như ô web thường, thêm từ đầu tiên sau khi gắn lại bộ gõ
+# ({COLD}: chỗ này chưa từng được nhớ là terminal; không có {COLD}: nhớ theo `GECKO_PROOF` của lượt) và nhiều dòng.
+MONACO_TESTS = WEB_EDIT_TESTS + [
+    ("monaco-first-word", "vni", "{COLD}d9a38ng ca61p ", "đẳng cấp ", 110),
+    ("monaco-first-telex", "telex", "{COLD}ddawngr caaps ", "đẳng cấp ", 110),
+    ("monaco-first-tone", "vni", "{COLD}a1 o6ng u7 ", "á ông ư ", 120),
+    ("monaco-lines", "vni", "xin cha2o{RET}d9a38ng ca61p{RET}a1 ", "xin chào\nđẳng cấp\ná ", 100),
+    ("monaco-sentence", "vni", "to6i d9ang go4 tie61ng vie65t trong tri2nh soa5n ", "tôi đang gõ tiếng việt trong trình soạn ", 90),
+    ("monaco-fast", "vni", "xin cha2o d9a38ng ca61p tuye65t d9o61i ", "xin chào đẳng cấp tuyệt đối ", 30),
+]
 # Chrome (Chromium: cũng là Electron, VS Code, Claude desktop…): gõ rất nhanh (bộ đệm văn bản phía trình duyệt cập nhật
 # chậm sau lần thay của bộ gõ: có thể mất dấu) và ⌫ làm dời dấu thanh (kiểu cũ: "hoàn" ⌫ → "hòa"; Chromium có thể vừa
 # nhận lần thay của bộ gõ vừa tự xoá).
@@ -289,12 +438,73 @@ CHROME_TESTS = APP_TESTS + DELETE_RETYPE_TESTS + WEB_PARTIAL_TESTS + WEB_FLASH_T
     ("telex-bs-tone", "telex", "hoafn{BS} ", "hòa ", 45),
     ("vni-bs-tone", "vni", "toa1n{BS} ", "tóa ", 45),
 ]
+# Trình soạn tự vẽ chữ kiểu Google Docs (`?docs=1`): ô nhận chữ ẩn luôn rỗng như của terminal, nhưng ký tự xoá không có tác dụng.
+DOCS_TESTS = [
+    # Lần đầu gặp trang: hai chữ cái đầu cho biết ô là gì, từ thứ hai trở đi đúng. Các bài sau: chỗ này đã biết.
+    ("docs-learn", "vni", "xin cha2o d9a38ng ca61p ", "xin chào đẳng cấp ", 110),
+    ("docs-first-word", "vni", "{COLD}d9a38ng ca61p ", "đẳng cấp ", 110),
+    ("docs-first-telex", "telex", "{COLD}ddawngr caaps ", "đẳng cấp ", 110),
+    ("docs-first-tone", "vni", "{COLD}a1 o6ng u7 ", "á ông ư ", 120),
+    ("docs-words", "vni", "xin cha2o ba5n d9a38ng ca61p ", "xin chào bạn đẳng cấp ", 100),
+    ("docs-sentence", "vni", "to6i d9ang go4 tie61ng Vie65t o73 d9a6y, ra61t muo71t ", "tôi đang gõ tiếng Việt ở đây, rất mướt ", 80),
+    ("docs-telex-w", "telex", "xin w tuw uwowcs ", "xin ư tư ước ", 110),
+    ("docs-backspace", "vni", "xin tie61ng{BS}{BS}{BS}e65t ", "xin tiệt ", 100),
+    ("docs-enter", "vni", "xin cha2o{RET}d9a38ng ca61p{RET}a1 ", "xin chào\u23ceđẳng cấp\u23ceá ", 110),
+    ("docs-plain", "vni", "hello the world v1 ", "hello the world v1 ", 80),
+]
+# Ô mật khẩu (2026-12-22: macOS 27 không còn chuyển sang ABC ở đó, GTV vẫn nhận phím và sửa chữ — người dùng không thấy gì ngoài các
+# dấu chấm): mọi phím đi nguyên văn; ⇥ sang ô thường cạnh nó thì lại gõ tiếng Việt. Kết quả là "<mật khẩu>|<ô thường>".
+PASSWORD_TESTS = [
+    ("pass-vni", "vni", "hoa123", "hoa123|", 90),
+    ("pass-vni-word", "vni", "d9a38ng6", "d9a38ng6|", 60),
+    ("pass-vni-fast", "vni", "minh2024", "minh2024|", 20),
+    ("pass-telex", "telex", "password", "password|", 90),
+    ("pass-telex-brackets", "telex", "wow[x]ww", "wow[x]ww|", 60),
+    ("pass-then-text", "vni", "hoa1{TAB}d9a38ng ca61p ", "hoa1|đẳng cấp ", 90),
+    ("pass-telex-then-text", "telex", "wss{TAB}ddawngr caaps ", "wss|đẳng cấp ", 90),
+]
+# Trang biểu mẫu (`?forms=1`): những ô thường mà cách bộ gõ dò terminal trong trang từng (hay suýt) làm hỏng — ô đã đầy làm phím biến mất
+# như terminal, ô số lọc phím, click sang ô khác giữa một từ — và ô chat trang tự xoá sau ⏎. {AT:<ô>:<n>}: click thật vào trước ký tự thứ n.
+# Mọi bài: không ký tự xoá nào (U+007F) được nằm lại trong ô (`run_apps`).
+FORMS_TESTS = [
+    ("forms-full-retype", "vni", "{AT:a:0}ba5n tie61ng{BS}{BS}a1 ", "bạn á |||", 110),
+    ("forms-full-next", "vni", "{AT:a:0}ho5c sinh gio3i{WAIT300}{AT:b:0}d9i to6i ", "học si|đi tôi ||", 110),
+    ("forms-full-next-telex", "telex", "{AT:a:0}hocj sinh gioir{WAIT300}{AT:b:0}ddi tooi ", "học si|đi tôi ||", 110),
+    ("forms-digits-next", "vni", "{AT:c:0}so61 0912{WAIT300}{AT:b:0}d9i to6i ", None, 110),
+    ("forms-digits-only", "vni", "{AT:c:0}0912 345{WAIT300}{AT:b:0}d9i ", "|đi |0912345|", 110),
+    # Click sang chỗ khác giữa một từ chưa có dấu cách: từ gõ ở chỗ mới là từ mới.
+    ("forms-click-midword", "vni", "{AT:b:0}mot hai ba ho5c{WAIT1200}{AT:b:4}{WAIT900}d9i ", "|mot đi hai ba học||", 110),
+    ("forms-click-midword-telex", "telex", "{AT:b:0}mot hai ba hocj{WAIT1200}{AT:b:4}{WAIT900}ddi ", "|mot đi hai ba học||", 110),
+    ("forms-click-other-field", "vni", "{AT:b:0}xin tie61ng{WAIT1200}{AT:d:0}{WAIT900}d9a38ng ca61p ", "|xin tiếng||đẳng cấp ", 110),
+    # Ô chat trang tự xoá trắng một nhịp sau ⏎; từ đầu của tin sau bắt đầu bằng một phím sửa.
+    ("forms-chat", "vni", "{AT:d:0}xin cha2o{RET}d9a38ng ca61p{RET}a1 ", "|||xin chào\u23ceđẳng cấp\u23ceá ", 110),
+    ("forms-chat-telex-w", "telex", "{AT:d:0}xin chao{RET}{WAIT250}wf ban{RET}{WAIT250}w tuw ", "|||xin chao\u23ceừ ban\u23ceư tư ", 110),
+    # Trình duyệt bận 1,2 giây rồi nhận phím dồn cục.
+    ("forms-burst", "vni", "{AT:b:0}xin cha2o {BUSYFRONT}d9a38ng ca61p tu{WAIT1700}ye65t ", "|xin chào đẳng cấp tuyệt ||", 110),
+    ("forms-burst-first", "vni", "{AT:b:0}{WAIT300}{BUSYFRONT}d9a38ng ca61p{WAIT1700} a1 ", "|đẳng cấp á ||", 110),
+    ("forms-burst-telex", "telex", "{AT:b:0}xin {BUSYFRONT}ddawngr caaps w{WAIT1700} as ", "|xin đẳng cấp ư á ||", 110),
+]
+# Trang quá tải: mỗi phím bận 220 ms, phím tới nhanh hơn trang xử lý — trang tụt lại cả chục phím.
+FORMS_SLOW_TESTS = [
+    ("forms-overload", "vni", "{AT:b:0}{WAIT600}Vie65t Nam d9a5i ho5c d9a38ng tie61ng ngu7o72i ", "|Việt Nam đại học đẳng tiếng người ||", 60),
+    ("forms-overload-telex", "telex", "{AT:b:0}{WAIT600}Vieetj Nam ddaij hocj tieengs nguwowif ", "|Việt Nam đại học tiếng người ||", 60),
+    ("forms-overload-two", "vni", "{AT:b:0}{WAIT600}xin cha2o ca1c ba5n{WAIT3000} to6i la2 ai d9a6y ", "|xin chào các bạn tôi là ai đây ||", 60),
+]
 # View tự vẽ "mù con trỏ" (field.swift --blind: như view terminal GPUI / Herdr / Zed khi GTV chưa biết ứng dụng): mọi từ phải ra
 # đúng (gõ bằng marked text), không từ nào đi nguyên văn. Không có ⌘A (view không có menu Edit).
 BLIND_TESTS = [t for t in APP_TESTS if t[0] not in ("vni-shortcut", "vni-optbs")] + [
     ("telex-first-word", "telex", "ddawngf ", "đằng ", 45),
     ("vni-first-word-fast", "vni", "d9a82ng tie61ng ", "đằng tiếng ", 10),
 ]
+# Ứng dụng SDL 2 / SDL 3 (sdl_field.c) và Tk (tk_field.py): view tự vẽ bỏ qua vùng cần thay, không cho đọc chữ — GTV phải nhận ra bộ
+# công cụ và soạn từ NGAY từ từ đầu tiên (tới 1.15.6: từ đầu sau mỗi click đi nguyên văn). ⏎ giữa một từ đang soạn là việc của bộ gõ ở
+# các ứng dụng ấy: không có bài nào như vậy.
+SELFDRAWN_TESTS = [
+    ("selfdrawn-first-word", "vni", "d9a38ng ca61p ", "đẳng cấp ", 110),
+    ("selfdrawn-first-telex", "telex", "ddawngr caaps ", "đẳng cấp ", 110),
+    ("selfdrawn-first-tone", "vni", "a1 o6ng u7 ", "á ông ư ", 110),
+] + [t for t in APP_TESTS if t[0] in ("vni-words", "vni-fast", "telex-words", "vni-backspace", "vni-punct", "vni-fast3", "vni-abbrev",
+                                      "telex-abbrev", "vni-burst", "telex-burst")]
 # Trang chậm (mỗi phím bận 100 ms): người dùng gõ "d9a38ng" ra "đa38ng" / "đả8ng" ở Electron.
 CHROME_SLOW_TESTS = [
     ("slow-dang-60", "vni", "d9a38ng ", "đẳng ", 60),
@@ -314,21 +524,30 @@ BROWSERS = {
     "chrome": (CHROME, CHROME_ID),
     # Helium (Chromium; trình duyệt người dùng gõ ở fx.sh — đúng bản họ dùng, cài bằng cask helium-browser).
     "helium": ("/Applications/Helium.app", "net.imput.helium"),
+    # Brave: một bản Chromium của hãng khác, để chắc cách nhận ra ô nuốt phím không dựa vào riêng Chrome / Helium.
+    "brave": ("/Applications/Brave Browser.app", "com.brave.Browser"),
     # Gecko (Firefox, Zen): trả lời bộ gõ từ một bộ đệm chỉ cập nhật khi trang báo về, không hỏi đồng bộ sang trang được.
     "firefox": ("/Applications/Firefox.app", "org.mozilla.firefox"),
     "zen": ("/Applications/Zen.app", "app.zen-browser.zen"),
+    # LibreWolf (Gecko, bật sẵn chống lấy dấu vân tay — privacy.resistFingerprinting): trình duyệt người dùng báo lỗi fx.sh.
+    "librewolf": ("/Applications/LibreWolf.app", "net.librewolf.librewolf"),
     # WebKit (Safari; cùng lõi với WKWebView của các ứng dụng Tauri như Dorion).
     "safari": ("/Applications/Safari.app", "com.apple.Safari"),
 }
-CHROMIUMS = ("chrome", "helium")
+CHROMIUMS = ("chrome", "helium", "brave")
 # "slate": ô soạn thảo Slate thật (thư viện của ô soạn tin Discord — Dorion, Serein web…), nạp từ unpkg.
 # "wterm": terminal trong trang kiểu wterm (trang fx.sh), xem `WTERM_TESTS`.
 # "fx": trang fx.sh thật (chỉ trình duyệt Chromium — đọc kết quả qua Chrome DevTools Protocol), xem `_FxSite`.
 # "ev" / "wtermev": ô thường / trang kiểu wterm có ghi lại mọi sự kiện trang nhận (lượt đo, xem `PROBE_TESTS`).
 # "adv": dãy ô một ký tự tự chuyển focus sang ô kế tiếp (ô nhập mã xác nhận, ô chữ) — ô mới nào cũng rỗng, ký tự vừa gõ
 # nằm ở ô trước; bộ gõ không được coi đó là ô nuốt phím (`ADV_TESTS`).
+# "monaco": trình soạn Monaco thật (VS Code web, GitHub.dev, LeetCode…), nạp từ unpkg: ô nhận chữ là một textarea ẩn mà
+# trang tự viết lại sau mỗi lần nhập (trên macOS nó giữ TỪ đứng trước con trỏ) — một kiểu ô "trang tự quản" khác hẳn
+# terminal vẽ trong trang; phần theo dõi ô nuốt phím không được làm nó đổi (`MONACO_TESTS`).
 PAGE_KINDS = {"": "", "slow": "?slow=100", "ec": "?ec=1", "ce": "?ce=1", "ac": "?ac=1", "slate": "?slate=1",
-              "wterm": "?wterm=1", "fx": None, "ev": "?ev=1", "wtermev": "?wterm=1&ev=1", "adv": "?adv=1"}
+              "wterm": "?wterm=1", "fx": None, "ev": "?ev=1", "wtermev": "?wterm=1&ev=1", "adv": "?adv=1",
+              "advslow": "?adv=1&slow=60", "upper": "?upper=1", "upperslow": "?upper=1&slow=60",
+              "monaco": "?monaco=1", "pass": "?pass=1", "docs": "?docs=1", "docsev": "?docs=1&ev=1", "xterm": "?xterm=1", "xtermev": "?xterm=1&ev=1", "forms": "?forms=1", "formsslow": "?forms=1&slow=220"}
 FIREFOX_PREFS = {
     "browser.shell.checkDefaultBrowser": False, "browser.aboutwelcome.enabled": False,
     "browser.startup.homepage_override.mstone": "ignore", "startup.homepage_welcome_url": "",
@@ -365,8 +584,9 @@ def open_browser(name, url):
     if sh(["xattr", "-dr", "com.apple.quarantine", path]).returncode:
         sh(["sudo", "-n", "xattr", "-dr", "com.apple.quarantine", path])
     if name in CHROMIUMS:
+        # (Brave báo sai chỗ của cửa sổ cho trang — chống lấy dấu vân tay: cú click của bài lab trúng menu Apple, IME Lab 51062668266.)
         args = [f"--user-data-dir=/tmp/l/{name}-profile", "--no-first-run", "--no-default-browser-check",
-                "--disable-features=Translate"]
+                "--disable-features=Translate" + (",BraveBlockScreenFingerprinting" if name == "brave" else "")]
         if url == _FxSite.URL:
             args += [f"--remote-debugging-port={_FxSite.PORT}", "--remote-allow-origins=*"]
         sh(["open", "-na", path, "--args", *args, "--new-window", url])
@@ -435,12 +655,19 @@ def ensure_mode(bid, target):
         time.sleep(0.3)
 
 
-def configure(method, style, delay=None):
+def configure(method, style, delay=None, proof=None):
     """Đổi kiểu gõ / cách gõ trong terminal mà không tắt bộ gõ (bản Debug nghe com.gtv.lab.reload).
-    `delay`: thời gian chờ (ms) trước khi gửi lần sửa của kiểu deferred (Ghostty); None = mặc định của GTV."""
+    `delay`: thời gian chờ (ms) trước khi gửi lần sửa của kiểu deferred (Ghostty); None = mặc định của GTV.
+    `proof`: ép mức "trình duyệt Gecko này vừa có bằng chứng ô nuốt phím" (`GeckoSwallowProof`) cho bài này — "none" (bài
+    {COLD}) / "recent"; None: theo GECKO_PROOF của lượt (recent / none), không đặt thì để bộ gõ tự nhớ như bản phát hành."""
     d = "com.gtv.inputmethod.GTV"
     sh(["defaults", "write", d, "method", "-int", "1" if method == "vni" else "0"])
     sh(["defaults", "write", d, "terminalStyle", "-string", style])
+    proof = proof or os.environ.get("GECKO_PROOF")
+    if proof in ("recent", "none"):
+        sh(["defaults", "write", d, "labGeckoProof", "-string", proof])
+    else:
+        sh(["defaults", "delete", d, "labGeckoProof"])
     # MARKED_APPS: mã các ứng dụng bật thêm "Soạn từng từ" (cách người dùng tự bật trong menu bộ gõ) cho lượt này.
     sh(["defaults", "write", d, "markedApps", "-array", *TERMINAL_IDS, *os.environ.get("MARKED_APPS", "").split()])
     if delay is None:
@@ -451,13 +678,22 @@ def configure(method, style, delay=None):
     time.sleep(0.4)
 
 
+DIALOG_APPS = ("com.apple.UserNotificationCenter", "com.apple.UserNotificationCenterAgent")
+
+
 def dismiss_dialogs():
     """Hộp thoại hệ thống (vd. iTerm2 xin quyền mạng nội bộ) chiếm phía trước: bấm Esc (= Không cho phép)."""
     for _ in range(5):
-        if front() not in ("com.apple.UserNotificationCenter", "com.apple.UserNotificationCenterAgent"):
+        if front() not in DIALOG_APPS:
             return
         sh([DRV, "-", "10", "{ESC}"])
         time.sleep(0.8)
+
+
+def floating_dialog():
+    """Hộp thoại xin quyền nổi trên cửa sổ đang gõ mà ứng dụng vẫn ở phía trước (macOS 26: "Python" xin quyền mạng nội bộ) — trang mất
+    focus một nhịp. Tiến trình vẽ nó chỉ chạy khi có hộp thoại: tắt nó đi là hộp thoại mất. Trả về: vừa có một cái không."""
+    return subprocess.run(["pkill", "-x", "UserNotificationCenter"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
 
 
 def open_terminal(key):
@@ -746,6 +982,8 @@ RUSTCORD_TESTS = [
     ("vni-backspace", "vni", "tie61ng{BS}{BS}{BS}e65t ", "tiệt ", 45),
     ("vni-abbrev", "vni", "HD9 d9c ND9-CP Ba81c Ka5n i18n ", "HĐ đc NĐ-CP Bắc Kạn i18n ", 45),
     ("telex-abbrev", "telex", "HDD ddc keeper Kanj ", "HĐ đc keeper Kạn ", 45),
+    ("vni-typo", "vni", "tie61nj{BS}g d9a38nv{BS}g hoi3{BS}c5 nhieu762 ", "tiếng đẳng học nhiều ", 45),
+    ("telex-typo", "telex", "vieejtg{BS} nam hoafn{BS} tieesnk{BS}g ", "việt nam hòa tiếng ", 45),
     # Xoá hết từ đang soạn bằng ⌫ rồi gõ lại (chữ cuối của từ cũ không được nằm lại).
     ("vni-bs-retype", "vni", "xin ca{BS}{BS}vie65t ", "xin việt ", 45),
     ("vni-bs-space", "vni", "xin ca{BS}{BS} vie65t ", "xin  việt ", 45),
@@ -1005,6 +1243,25 @@ def type_keys(key, bid, keys, ms):
             drv(bid, part, ms)
 
 
+def delivery_stall(mark, ms):
+    """Phím tới bộ gõ DỒN CỤC sau một quãng đứng: sau ít nhất 0,5 s không phím nào tới, ba trong bốn phím kế tiếp tới cách
+    nhau dưới 60 % nhịp gõ của bài — trình gõ phím của lab vẫn bấm đều, còn trình duyệt (hay cả máy lab) đứng hình rồi nhận
+    bù một lúc (IME Lab 50069126568 / 50069135202: Firefox đứng 1,4 s, 8–11 phím tới trong 60–150 ms). Bài như vậy không
+    còn là bài "gõ ở nhịp thường". Trả về (quãng đứng tính bằng giây, số phím dồn) hay None."""
+    times = [float(m.group(1)) for m in (re.match(r"(\d+\.\d+) sổ phím: ", l) for l in log_since(mark).splitlines()) if m]
+    floor = max(0.012, 0.6 * (ms + 6) / 1000)
+    for i in range(1, len(times) - 3):
+        if times[i] - times[i - 1] < 0.5:
+            continue
+        gaps = [times[j + 1] - times[j] for j in range(i, min(i + 4, len(times) - 1))]
+        if sum(g < floor for g in gaps) >= 3:
+            burst = 1
+            while i + burst < len(times) and times[i + burst] - times[i + burst - 1] < floor:
+                burst += 1
+            return round(times[i] - times[i - 1], 2), burst
+    return None
+
+
 def deliveries(mark):
     """"tới sau … ms" của các phím GTV nhận kể từ `mark` (GTV-debug.log, dòng sổ phím)."""
     if not GTV_LOG.exists():
@@ -1127,6 +1384,22 @@ def build_field_app():
 <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict></plist>
 """)
+
+
+def self_drawn_app(app):
+    """Lệnh chạy ứng dụng thử SDL 2 / SDL 3 / Tk (thư viện cài bằng Homebrew ở bước "Install SDL / Tk"); None nếu không có."""
+    brew = pathlib.Path("/opt/homebrew/opt" if pathlib.Path("/opt/homebrew/opt").exists() else "/usr/local/opt")
+    if app == "tk":
+        for exe in sorted(pathlib.Path(brew.parent / "bin").glob("python3.1?"), reverse=True):
+            if sh([str(exe), "-c", "import tkinter"]).returncode == 0:
+                return [str(exe), str(HERE / "tk_field.py")]
+        return None
+    exe = pathlib.Path("/tmp/l") / f"{app}_field"
+    keg = brew / app
+    flags = ["-DUSE_SDL3", f"-I{keg}/include", "-lSDL3"] if app == "sdl3" else [f"-I{keg}/include/SDL2", "-lSDL2"]
+    r = sh(["cc", "-O1", "-o", str(exe), str(HERE / "sdl_field.c"), f"-L{keg}/lib", *flags])
+    print(app, r.stderr.strip()[-300:], sh(["otool", "-L", str(exe)]).stdout.strip().split("\n")[1:3], flush=True)
+    return [str(exe)] if r.returncode == 0 else None
 
 
 def find_java():
@@ -1258,6 +1531,45 @@ def clear_field(out_file, web=None):
     raise RuntimeError(f"không xoá được ô (còn {read_text(out_file)!r})")
 
 
+def late_attach(bid, web, raw):
+    """Dựng lại cảnh WebKit gắn bộ gõ muộn (xem `LATE_FOCUS_TESTS`): ô mất focus, bộ gõ bị gỡ khỏi ô, rồi trang tự focus
+    lại ô — và, nếu có `raw`, tự chèn nó mà không qua bộ gõ."""
+    def sent(cmd):
+        web.cmd = cmd
+        for _ in range(60):
+            if not web.cmd:
+                break
+            time.sleep(0.05)
+        else:
+            raise RuntimeError(f"trang không nhận lệnh {cmd!r}")
+    sent("blur")
+    time.sleep(0.3)
+    drv(bid, "{RIGHT}", 30)             # một phím lúc không có ô soạn thảo nào: AppKit bỏ ngữ cảnh nhập của ô cũ
+    time.sleep(0.3)
+    sent("refocus" if raw is None else "raw:" + raw)
+    time.sleep(0.15)
+
+
+def reattach(web):
+    """Bỏ focus khỏi ô rồi focus lại: trình duyệt rời / gắn lại bộ gõ — bộ gõ bắt đầu lại như ở một ô nó chưa từng gõ
+    (người vừa mở trang, vừa bấm vào ô lần đầu). Dùng cho bài {COLD} ở trình duyệt Gecko."""
+    def sent(cmd):
+        web.cmd = cmd
+        for _ in range(80):
+            if not web.cmd:
+                return
+            time.sleep(0.05)
+        raise RuntimeError(f"trang không nhận lệnh {cmd!r}")
+    if isinstance(web, _FxSite):
+        sent("reattach")
+        time.sleep(0.7)                     # vòng đọc của `_FxSite` thấy ô mất focus thì tự focus lại
+    else:
+        sent("blur")
+        time.sleep(0.3)
+        sent("refocus")
+        time.sleep(0.3)
+
+
 class _Web:
     """Máy chủ nhỏ cho trang thử trong Chrome: trang gửi nội dung ô (POST /t), lấy lệnh xoá (GET /cmd)."""
     PAGE = """<!doctype html><meta charset=utf-8><title>GTV Lab web</title>
@@ -1267,6 +1579,8 @@ class _Web:
 const q = new URLSearchParams(location.search);
 const t = document.getElementById('t');
 let value = () => t.value, clear = () => { t.value = ''; }, focus = () => t.focus();
+// Chèn chữ như một phím đi thẳng vào trang, không qua bộ gõ (lệnh 'raw:' — xem `LATE_ATTACH_TESTS`).
+let insertRaw = s => document.execCommand('insertText', false, s);
 const send = () => fetch('/t', {method: 'POST', body: value()});
 // ?slow=N: trang bận N ms ở mỗi phím (như VS Code / Zalo lúc nặng) — bộ đệm của Chromium chậm vài phím.
 const slow = +(q.get('slow') || 0);
@@ -1340,6 +1654,11 @@ if (q.get('ec')) {
     Slate.Transforms.delete(editor);
   };
   focus = () => { if (editor) { try { SlateReact.ReactEditor.focus(editor); } catch (e) {} } };
+  insertRaw = s => {
+    if (!editor) return;
+    Slate.Transforms.select(editor, Slate.Editor.end(editor, []));
+    Slate.Transforms.insertText(editor, s);
+  };
   (async () => {
     await load('https://unpkg.com/react@18.3.1/umd/react.production.min.js');
     await load('https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js');
@@ -1352,6 +1671,91 @@ if (q.get('ec')) {
     ReactDOM.createRoot(host).render(app);
     setTimeout(() => { focus(); fetch('/ready', {method: 'POST', body: '1'}); }, 600);
   })().catch(err => { document.title = 'slate: ' + err; });
+} else if (q.get('forms')) {
+  // ?forms=1: vài ô thường của một trang biểu mẫu; bài thử chuyển ô bằng click thật ({AT:<ô>:<ký tự>} — `_Web.spot`).
+  // a: giới hạn 6 ký tự (maxlength); b: ô thường; c: ô số lọc ở keypress (onkeypress="return isNumber(event)"); d: ô chat — ⏎ gửi, rồi
+  // trang tự xoá trắng ô một nhịp sau (không nằm trong lúc xử lý phím: Chromium không báo gì). Kết quả "<a>|<b>|<c>|<các tin đã gửi, d>".
+  const css = 'display:block;box-sizing:border-box;width:640px;height:34px;margin:0 0 10px;padding:4px;border:1px solid #888;'
+    + 'font:18px monospace;resize:none;overflow:hidden';
+  const make = (tag, id) => {
+    const e = document.createElement(tag);
+    e.id = id; e.style = css; e.autocomplete = 'off'; e.spellcheck = false;
+    e.addEventListener('input', () => send());
+    if (slow) e.addEventListener('keydown', () => { const t0 = performance.now() + slow; while (performance.now() < t0) {} });
+    return e;
+  };
+  const a = make('input', 'a'), b = make('input', 'b'), c = make('input', 'c'), d = make('textarea', 'd');
+  a.maxLength = 6;
+  c.addEventListener('keypress', ev => { if (!/[0-9]/.test(ev.key)) ev.preventDefault(); });
+  let sentLines = '';
+  d.addEventListener('keydown', ev => {
+    if (ev.key !== 'Enter' || ev.isComposing || ev.keyCode === 229) return;
+    ev.preventDefault();
+    const v = d.value;
+    setTimeout(() => { sentLines += v + '\u23ce'; d.value = ''; send(); }, 4);
+  });
+  t.replaceWith(a, b, c, d);
+  value = () => a.value || b.value || c.value || sentLines || d.value ? [a.value, b.value, c.value, sentLines + d.value].join('|') : '';
+  clear = () => { for (const e of [a, b, c, d]) e.value = ''; sentLines = ''; if (document.activeElement) document.activeElement.blur(); };
+  focus = () => {};
+  const ctx = document.createElement('canvas').getContext('2d');
+  ctx.font = '18px monospace';
+  const cw = ctx.measureText('0'.repeat(50)).width / 50;
+  const place = () => {
+    const gecko = window.mozInnerScreenX !== undefined;
+    const ox = gecko ? window.mozInnerScreenX : window.screenX + (window.outerWidth - window.innerWidth) / 2;
+    const oy = gecko ? window.mozInnerScreenY : window.screenY + window.outerHeight - window.innerHeight;
+    const spots = {cw};
+    for (const e of [a, b, c, d]) {
+      const r = e.getBoundingClientRect();
+      spots[e.id] = [ox + r.left + 5, oy + r.top + 17];
+    }
+    fetch('/rects', {method: 'POST', body: JSON.stringify(spots)});
+  };
+  place();
+  setInterval(place, 700);
+} else if (q.get('pass')) {
+  // ?pass=1: ô mật khẩu trên một ô thường (⇥ để sang), như trang đăng nhập. Kết quả "<mật khẩu>|<ô thường>".
+  t.outerHTML = '<input id=p type=password style="width:640px;font-size:18px"><br><input id=u type=text autocomplete=off spellcheck=false style="width:640px;font-size:18px">';
+  const p = document.getElementById('p'), u = document.getElementById('u');
+  value = () => p.value || u.value ? p.value + '|' + u.value : '';
+  clear = () => { p.value = ''; u.value = ''; p.focus(); };
+  focus = () => { if (document.activeElement !== u) p.focus(); };
+  for (const e of [p, u]) e.addEventListener('input', () => send());
+  p.focus();
+} else if (q.get('monaco')) {
+  // ?monaco=1: trình soạn Monaco thật. Tắt mọi thứ tự chèn chữ (gợi ý, đóng ngoặc, thụt dòng) để chữ trong trình soạn chỉ
+  // là thứ bàn phím + bộ gõ đưa vào.
+  deferReady = true;
+  const host = document.createElement('div');
+  host.style = 'width:640px;height:160px;border:1px solid #888';
+  t.replaceWith(host);
+  let editor = null;
+  const load = src => new Promise((ok, bad) => {
+    const s = document.createElement('script');
+    s.src = src; s.onload = ok; s.onerror = bad;
+    document.head.appendChild(s);
+  });
+  value = () => editor ? editor.getValue() : '';
+  clear = () => { if (editor) { editor.setValue(''); editor.setPosition({lineNumber: 1, column: 1}); } };
+  focus = () => { if (editor && !editor.hasTextFocus()) editor.focus(); };
+  insertRaw = s => { if (editor) editor.trigger('lab', 'type', {text: s}); };
+  (async () => {
+    const base = 'https://unpkg.com/monaco-editor@0.52.2/min';
+    await load(base + '/vs/loader.js');
+    require.config({paths: {vs: base + '/vs'}});
+    require(['vs/editor/editor.main'], () => {
+      editor = monaco.editor.create(host, {
+        value: '', language: 'plaintext', fontSize: 18, lineNumbers: 'off', minimap: {enabled: false},
+        quickSuggestions: false, wordBasedSuggestions: 'off', suggestOnTriggerCharacters: false,
+        acceptSuggestionOnEnter: 'off', tabCompletion: 'off', autoClosingBrackets: 'never', autoClosingQuotes: 'never',
+        autoSurround: 'never', autoIndent: 'none', occurrencesHighlight: 'off', renderWhitespace: 'none',
+        links: false, contextmenu: false, unicodeHighlight: {ambiguousCharacters: false, invisibleCharacters: false},
+      });
+      editor.onDidChangeModelContent(send);
+      setTimeout(() => { focus(); fetch('/ready', {method: 'POST', body: '1'}); }, 800);
+    }, err => { document.title = 'monaco: ' + (err && err.message || err); });
+  })().catch(err => { document.title = 'monaco: ' + err; });
 } else if (q.get('adv')) {
   // ?adv=1: 14 ô một ký tự; có chữ vào ô nào thì focus sang ô kế tiếp ngay (như ô nhập mã xác nhận).
   const row = document.createElement('div');
@@ -1361,12 +1765,21 @@ if (q.get('ec')) {
     const c = document.createElement('input');
     c.size = 2; c.autocomplete = 'off'; c.spellcheck = false; c.style = 'font:18px monospace;width:30px;margin:2px';
     c.addEventListener('input', () => { send(); if (c.value && cells[i + 1]) cells[i + 1].focus(); });
+    if (slow) c.addEventListener('keydown', () => { const e = performance.now() + slow; while (performance.now() < e) {} });
     row.appendChild(c);
     cells.push(c);
   }
   value = () => cells.map(c => c.value).join('|').replace(/\\|+$/, '');
   clear = () => { for (const c of cells) c.value = ''; cells[0].focus(); };
   focus = () => { if (!cells.includes(document.activeElement)) cells[0].focus(); };
+} else if (q.get('upper')) {
+  // ?upper=1: ô tự viết hoa — trình xử lý input viết lại value (mọi lần soạn đang có bị kết thúc ngay).
+  t.addEventListener('input', () => {
+    const v = t.value.toUpperCase();
+    if (v !== t.value) { const at = t.selectionStart; t.value = v; t.setSelectionRange(at, at); }
+    send();
+  });
+  if (slow) t.addEventListener('keydown', () => { const e = performance.now() + slow; while (performance.now() < e) {} });
 } else if (q.get('wterm')) {
   // ?wterm=1: terminal trong trang kiểu wterm (fx.sh). Lớp nhận chữ chép theo mã của trang đó:
   // - textarea ẩn 1×1 đặt ở chỗ con trỏ của terminal, không bao giờ giữ chữ;
@@ -1395,6 +1808,13 @@ if (q.get('ec')) {
   hide();
   host.appendChild(ta);
   let line = '', composing = false, recent = null;
+  // Như wterm thật: textarea ẩn đi theo con trỏ của terminal — mỗi ⏎ xuống một hàng, mỗi ký tự sang một cột (bộ gõ nhớ
+  // chỗ con trỏ của terminal đã có bằng chứng theo đúng toạ độ đó: `GeckoTerminalPlaces`).
+  const place = () => {
+    const rows = line.split('\\u23ce');
+    st.left = (8 + 10 * Array.from(rows[rows.length - 1]).length) + 'px';
+    st.top = (4 + 22 * (rows.length - 1)) + 'px';
+  };
   const onData = d => {
     if (d.charCodeAt(0) === 0x1b) return;                    // chuỗi ESC (mũi tên…): dòng lệnh thử không dùng
     for (const ch of Array.from(d)) {
@@ -1405,6 +1825,7 @@ if (q.get('ec')) {
       else if (c >= 0x20) line += ch;
     }
     view.textContent = line;
+    place();
     send();
   };
   const encode = e => {
@@ -1441,8 +1862,91 @@ if (q.get('ec')) {
   });
   ta.addEventListener('blur', () => { composing = false; recent = null; hide(); ta.value = ''; });
   value = () => line;
-  clear = () => { line = ''; ta.value = ''; view.textContent = ''; };
+  clear = () => { line = ''; ta.value = ''; view.textContent = ''; place(); };
   focus = () => ta.focus({preventScroll: true});
+} else if (q.get('docs')) {
+  // ?docs=1: trình soạn tự vẽ chữ kiểu Google Docs / Slides. Cấu trúc chép từ trang thật (2026-12-22, tài liệu công khai chỉ xem): một iframe
+  // trong suốt cao 1 px nằm ngay trên mép trang, trong đó một div contenteditable luôn RỖNG. Ký tự thường được lấy ở keypress rồi chặn; chữ
+  // bộ gõ đưa (sự kiện input, hay lúc soạn xong) được lấy ra khỏi div rồi div bị xoá trắng. Với bộ gõ nó giống hệt terminal vẽ trong trang,
+  // nhưng ký tự xoá (U+007F) trong chữ không xoá gì cả. (Cách xử lý phím là phỏng theo; phần đo được từ trang thật là cấu trúc.)
+  const view = document.createElement('div');
+  view.style = box;
+  t.replaceWith(view);
+  const f = document.createElement('iframe');
+  f.style.cssText = 'position:absolute;left:0;top:-1px;width:625px;height:1px;border:0;opacity:0;overflow:clip;contain:strict';
+  document.body.appendChild(f);
+  const d = f.contentDocument;
+  d.open();
+  d.write('<!doctype html><body role="presentation" style="background-color:transparent;margin:0"><div tabindex="0" spellcheck="false" ' +
+          'autocapitalize="off" role="textbox" aria-multiline="true" contenteditable="true" style="outline:none;contain:content"></div>');
+  d.close();
+  const ce = d.querySelector('div');
+  let text = '', composing = false;
+  const show = () => { view.textContent = text; send(); };
+  // (Dấu cách bộ gõ chèn vào div rỗng nằm trong DOM thành U+00A0 ở Gecko.)
+  const put = s => { text += Array.from(s).filter(c => c >= ' ' && c !== '\x7f').join('').replace(/\\u00a0/g, ' '); show(); };
+  value = () => text;
+  clear = () => { text = ''; ce.textContent = ''; view.textContent = ''; };
+  focus = () => { if (document.activeElement !== f || d.activeElement !== ce) { f.contentWindow.focus(); ce.focus(); } };
+  ce.addEventListener('keydown', e => {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Backspace') {
+      e.preventDefault();
+      text = e.metaKey ? '' : e.altKey ? text.replace(/\\S*\\s*$/, '') : Array.from(text).slice(0, -1).join('');
+      show();
+    } else if (e.key === 'Enter') { e.preventDefault(); text += '\u23ce'; show(); }
+    else if (e.key.startsWith('Arrow') || e.key === 'Tab') e.preventDefault();
+  });
+  ce.addEventListener('keypress', e => { e.preventDefault(); if (e.charCode >= 32) put(String.fromCharCode(e.charCode)); });
+  ce.addEventListener('compositionstart', () => { composing = true; });
+  ce.addEventListener('compositionend', e => { composing = false; ce.textContent = ''; if (e.data) put(e.data); });
+  ce.addEventListener('input', () => {
+    if (composing) return;
+    const s = ce.textContent;
+    ce.textContent = '';
+    if (s) put(s);
+  });
+  focus();
+} else if (q.get('xterm')) {
+  // ?xterm=1: terminal xterm.js thật (code-server, ttyd, Cloud Shell, JupyterLab, trang quản trị máy chủ…), nạp từ unpkg. Cùng kiểu với wterm
+  // — phím thường được in và chặn ngay ở keydown — nhưng ô nhập ẩn của nó GIỮ mọi chuỗi bộ gõ đưa cho tới ⏎ / ⌃C / mất focus.
+  // "Ứng dụng" là một dòng lệnh như ở trang wterm: DEL / BS xoá một ký tự, ⏎ ghi "⏎".
+  deferReady = true;
+  const host = document.createElement('div');
+  host.style.cssText = 'width:700px;height:220px';
+  t.replaceWith(host);
+  let line = '', term = null;
+  const onData = d => {
+    if (d.charCodeAt(0) === 0x1b) return;
+    for (const ch of Array.from(d)) {
+      const c = ch.codePointAt(0);
+      if (c === 0x7f || c === 0x08) { if (line && !line.endsWith('\u23ce')) { line = Array.from(line).slice(0, -1).join(''); term.write('\\b \\b'); } }
+      else if (c === 0x15) { line = ''; term.write('\\r\\x1b[K'); }
+      else if (c === 0x0d || c === 0x0a) { line += '\u23ce'; term.write('\\r\\n'); }     // (⌃J cũng chạy dòng lệnh ở mọi shell)
+      else if (c >= 0x20) { line += ch; term.write(ch); }
+    }
+    send();
+  };
+  value = () => line;
+  // (Dấu nhắc như terminal thật: không in gì sau khi xoá thì xterm.js không dời ô nhập ẩn, nó nằm lại chỗ con trỏ của dòng trước — IME Lab
+  // 51071469544, mọi hàng "lạnh" ở Gecko trượt vì vậy.)
+  clear = () => { line = ''; if (term) { term.reset(); term.textarea.value = ''; term.write('$ '); } };
+  focus = () => { if (term && document.activeElement !== term.textarea) term.focus(); };
+  const css = document.createElement('link');
+  css.rel = 'stylesheet'; css.href = 'https://unpkg.com/@xterm/xterm@5.5.0/css/xterm.css';
+  document.head.appendChild(css);
+  const js = document.createElement('script');
+  js.src = 'https://unpkg.com/@xterm/xterm@5.5.0/lib/xterm.js';
+  js.onload = () => {
+    term = new Terminal({fontSize: 16, cols: 70, rows: 10});
+    term.open(host);
+    term.onData(onData);
+    term.write('$ ');
+    term.focus();
+    setTimeout(() => fetch('/ready', {method: 'POST', body: '1'}), 600);
+  };
+  js.onerror = () => { document.title = 'xterm: không nạp được'; };
+  document.head.appendChild(js);
 } else if (q.get('ce')) {
   // ?ce=1: ô contenteditable như ô chat của Zalo / Claude / Slack.
   const e = document.createElement('div');
@@ -1495,10 +1999,17 @@ if (q.get('ev')) {
     fetch('/ev', {method: 'POST', body});
   }, 40);
 }
+// Lệnh 'blur': bỏ focus khỏi ô và thôi tự focus lại; 'raw:<chữ>': focus ô rồi chèn <chữ> bằng JavaScript — như ký tự người
+// dùng gõ đi thẳng vào trang lúc WebKit chưa gắn bộ gõ vào ô (ô được trang tự focus; xem `LATE_ATTACH_TESTS`).
+let held = false;
 setInterval(async () => {
-  focus();
+  if (!held) focus();
   const c = await (await fetch('/cmd')).text();
   if (c === 'clear') { clear(); send(); }
+  else if (c === 'sync') { fetch('/t?sync=1', {method: 'POST', body: value()}); }
+  else if (c === 'blur') { held = true; if (document.activeElement) document.activeElement.blur(); }
+  else if (c.startsWith('raw:')) { focus(); insertRaw(c.slice(4)); held = false; send(); }
+  else if (c === 'refocus') { focus(); held = false; }
 }, 100);
 if (!deferReady) fetch('/ready', {method: 'POST', body: '1'});
 </script>"""
@@ -1508,6 +2019,8 @@ if (!deferReady) fetch('/ready', {method: 'POST', body: '1'});
         import threading
         web = self
         self.cmd = ""
+        self.synced = None
+        self.rects = {}
 
         class H(http.server.BaseHTTPRequestHandler):
             def log_message(self, *a):
@@ -1532,9 +2045,13 @@ if (!deferReady) fetch('/ready', {method: 'POST', body: '1'});
                 body = self.rfile.read(n).decode("utf-8", "replace")
                 if self.path == "/t":
                     out_file.write_text(body, encoding="utf-8")
+                elif self.path == "/t?sync=1":
+                    web.synced = body
                 elif self.path == "/ev":
                     with open(str(out_file) + ".ev", "a", encoding="utf-8") as f:
                         f.write(body)
+                elif self.path == "/rects":
+                    web.rects = json.loads(body)
                 elif self.path == "/ready":
                     ready.write_text("ready")
                 self._reply()
@@ -1545,6 +2062,23 @@ if (!deferReady) fetch('/ready', {method: 'POST', body: '1'});
 
     def close(self):
         self.server.shutdown()
+
+    def spot(self, field, index):
+        """Chỗ click (toạ độ màn hình) ngay trước ký tự thứ `index` của ô `field` ở trang biểu mẫu."""
+        x, y = self.rects[field]
+        return round(x + index * self.rects["cw"], 1), round(y, 1)
+
+    def sync(self, seconds=6.0):
+        """Chữ ĐANG có trong ô của trang, do chính trang trả lời một câu hỏi gửi lúc này — không dựa vào các lần trang tự báo
+        sau mỗi lần nhập: mấy lần báo đó có thể tới muộn hay lộn thứ tự (máy lab bật hộp thoại "Python" xin quyền mạng nội
+        bộ giữa bài: IME Lab 50013801662, ảnh chụp có đủ "HĐ đc keeper Kạn" mà file kết quả chỉ có "HĐ d"). None: trang không
+        trả lời kịp."""
+        self.synced = None
+        self.cmd = "sync"
+        end = time.time() + seconds
+        while self.synced is None and time.time() < end:
+            time.sleep(0.03)
+        return self.synced
 
 
 
@@ -1657,6 +2191,20 @@ class _FxSite:
                          ta: [Math.round(r.x), Math.round(r.y), ta.style.pointerEvents]});
 })()"""
 
+    # Lượt đo (LAB_PROBE): ghi mọi sự kiện bàn phím / nhập liệu của trang thật (pha capture ở document, trước mọi trình xử lý của
+    # trang), như trang thử `?ev=1`.
+    LOG = """(() => {
+  if (!window.__gtv) {
+    const q = window.__gtv = []; let n = 0;
+    const esc = v => v == null ? null : String(v).replace(/[\\x00-\\x1f\\x7f\\u200b]/g, c => '<' + c.charCodeAt(0).toString(16) + '>');
+    for (const type of ['keydown', 'beforeinput', 'input', 'compositionstart', 'compositionend'])
+      document.addEventListener(type, e => q.push(JSON.stringify({n: ++n, t: Math.round(performance.now()), type,
+        key: esc(e.key), keyCode: e.keyCode, data: esc(e.data), inputType: e.inputType,
+        value: esc(e.target && e.target.value), at: e.target && e.target.selectionStart})), {capture: true});
+  }
+  return JSON.stringify(window.__gtv.splice(0));
+})()"""
+
     def __init__(self, out_file, ready, gecko=False):
         self.cmd = ""
         self.port = self.PORT
@@ -1735,6 +2283,10 @@ class _FxSite:
                         continue
                     (cdp.call_cdp if self.gecko else cdp.call)("Page.bringToFront")
                 st = json.loads(cdp.evaluate(self.READ) or "{}")
+                if os.environ.get("LAB_PROBE") and st.get("live"):
+                    events = json.loads(cdp.evaluate(self.LOG) or "[]")
+                    with open(str(self.out_file) + ".ev", "a", encoding="utf-8") as f:
+                        f.writelines(e + "\n" for e in events)
                 if not st.get("live"):
                     self.note = f"terminal của fx.sh chưa chạy: {st}"
                     # Bản thử WebAssembly báo "could not start" (không vẽ kịp lúc cửa sổ chưa ra trước): nạp lại trang.
@@ -1743,6 +2295,12 @@ class _FxSite:
                         (cdp.call_cdp if self.gecko else cdp.call)("Page.reload")
                         time.sleep(4)
                     time.sleep(0.3)
+                    continue
+                if self.cmd == "reattach":
+                    # Bỏ focus khỏi ô nhập của terminal: trình duyệt rời bộ gõ; vòng kế tiếp focus lại (gắn lại).
+                    cdp.evaluate("document.activeElement && document.activeElement.blur()")
+                    self.cmd = ""
+                    time.sleep(0.35)
                     continue
                 if not st.get("focused"):
                     cdp.evaluate("document.querySelector('.fx-wasm-host textarea').focus({preventScroll: true})")
@@ -1819,14 +2377,17 @@ def run_app_suite(app, only=None, tag=None):
         web = None
         tests = APP_TESTS
         browser = browser_of(app)
-        if app in ("field", "blind", "chat"):
+        if app in ("field", "blind", "chat", "secure"):
             build_field_app()
-            sh(["open", "-a", str(FIELD_APP), "--args", str(out_file)] + {"blind": ["--blind"], "chat": ["--chat"]}.get(app, []))
+            sh(["open", "-a", str(FIELD_APP), "--args", str(out_file)]
+               + {"blind": ["--blind"], "chat": ["--chat"], "secure": ["--secure"]}.get(app, []))
             bid, pid = FIELD_ID, None
             if app == "blind":
                 tests = BLIND_TESTS
             elif app == "chat":
                 tests = CHAT_TESTS
+            elif app == "secure":
+                tests = PASSWORD_TESTS
             else:
                 tests = APP_TESTS + DELETE_RETYPE_TESTS
         elif browser:
@@ -1838,11 +2399,32 @@ def run_app_suite(app, only=None, tag=None):
             web = _FxSite(out_file, ready, gecko=name not in CHROMIUMS) if kind == "fx" else _Web(out_file, ready)
             tests = {"": CHROME_TESTS, "slow": CHROME_SLOW_TESTS, "ac": WEB_AC_TESTS, "fx": FX_TESTS,
                      "slate": SLATE_TESTS + WEB_EDIT_TESTS, "wterm": WTERM_TESTS, "wtermev": WTERM_TESTS,
-                     "ev": CHROME_TESTS, "adv": ADV_TESTS}.get(kind, WEB_EDIT_TESTS)
+                     "ev": CHROME_TESTS, "adv": ADV_TESTS, "advslow": ADV_TESTS, "upper": UPPER_TESTS,
+                     "upperslow": UPPER_TESTS, "monaco": MONACO_TESTS, "pass": PASSWORD_TESTS, "forms": FORMS_TESTS,
+                     "xterm": WTERM_TESTS, "xtermev": WTERM_TESTS, "docs": DOCS_TESTS, "docsev": DOCS_TESTS,
+                     "formsslow": FORMS_SLOW_TESTS}.get(kind, WEB_EDIT_TESTS)
+            if kind.startswith("docs") and name not in CHROMIUMS:
+                # Gecko cần hai từ mới biết ô là của trình soạn tự vẽ chữ (con trỏ của nó đứng yên): bài học lần đầu chỉ ghi.
+                tests = [(t[0], t[1], t[2] + "xin cha2o ba5n ", None, t[4]) if t[0] == "docs-learn" else t for t in tests]
             if os.environ.get("LAB_PROBE") == "digits":
                 tests = PROBE_TESTS
+            if os.environ.get("LAB_PROBE") == "events":       # chỉ các bài phím dồn cục / mất bằng chứng, kèm sự kiện trang nhận
+                tests = [t for t in tests if "burst" in t[0] or "arrow-" in t[0]]
+            if os.environ.get("LAB_PROBE") == "own":
+                tests = OWN_ADV_TESTS if kind.startswith("adv") else OWN_TESTS
+                if kind == "fx":            # trang thật: không gửi gì cho mô hình của trang, không ⎋
+                    tests = [t for t in tests if "{RET}" not in t[2] and "{ESC}" not in t[2]]
+            if name == "safari" and kind in ("", "slate", "ce"):
+                tests = tests + LATE_FOCUS_TESTS + ([] if kind == "slate" else LATE_ATTACH_TESTS)
             open_browser(name, _FxSite.URL if kind == "fx" else f"http://127.0.0.1:{web.port}/{PAGE_KINDS[kind]}")
             bid, pid = BROWSERS[name][1], None
+        elif app in ("sdl2", "sdl3", "tk"):
+            cmd = self_drawn_app(app)
+            if not cmd:
+                return [{"terminal": app, "test": "-", "error": f"không dựng được ứng dụng thử {app}"}]
+            tests = SELFDRAWN_TESTS
+            proc = subprocess.Popen(cmd + [str(out_file)], stdout=open(OUT / "logs" / f"{app}.log", "w"), stderr=subprocess.STDOUT)
+            bid, pid = "-", proc.pid
         else:
             java = find_jbr() if app == "swingjbr" else find_java()
             if not java:
@@ -1891,21 +2473,38 @@ def run_app_suite(app, only=None, tag=None):
         if only:
             tests = [t for t in tests if t[0] in only]
         pathlib.Path(str(out_file) + ".attrs").unlink(missing_ok=True)
-        for name, method, keys, expect, ms in tests:
-            r = {"terminal": app, "style": "-", "test": name, "expect": expect}
+        for name, method, keys0, expect, ms in tests:
+          r = {"terminal": app, "style": "-", "test": name, "expect": expect}
+          disturbed = 0
+          stalled = 0
+          while True:
+            keys = keys0
             try:
                 dismiss_dialogs()       # hộp thoại hệ thống hiện muộn (vd. "Python" xin quyền mạng nội bộ) chiếm phía trước
+                if browser:
+                    floating_dialog()
+                if browser and disturbed and front() != BROWSERS[browser[0]][1]:
+                    sh(["open", "-a", BROWSERS[browser[0]][0]])
+                    time.sleep(1.5)
                 if pid is not None and front_pid() != pid:
                     raise RuntimeError(f"ô {app} không ở phía trước (front={front()}, pid={front_pid()})")
-                configure(method, "auto")
+                cold = keys.startswith("{COLD}")
+                noplace = keys.startswith("{NOPLACE}")
+                if cold:
+                    keys = keys[len("{COLD}"):]
+                if noplace:
+                    keys = keys[len("{NOPLACE}"):]
+                configure(method, "auto", proof="none" if cold or noplace else None)
                 ensure_mode(bid, "vi")
-                if browser and browser[1] in ("slate", "wterm", "fx", "wtermev"):
+                if browser and browser[1] in ("slate", "wterm", "fx", "wtermev", "xterm", "xtermev", "docs", "docsev"):
                     # Bài trước có thể kết thúc giữa một từ (không có dấu cách): một phím mũi tên cho bộ gõ biết từ đó đã hết —
                     # như ⏎ gửi tin hay ⌘⌫ ở ứng dụng thật — trước khi trang tự xoá ô. Không thì bài sau bắt đầu bằng "bộ gõ
                     # còn nhớ một từ mà ô đã trống", không phải kịch bản đang thử.
                     drv(bid, "{RIGHT}", 30)
                     time.sleep(0.2)
                 clear_field(out_file, web)
+                if cold and browser and browser[0] not in CHROMIUMS and browser[0] != "safari" and web:
+                    reattach(web)
                 mark = log_mark()
                 ev_file = pathlib.Path(str(out_file) + ".ev")
                 ev_from = ev_file.stat().st_size if ev_file.exists() else 0
@@ -1913,19 +2512,94 @@ def run_app_suite(app, only=None, tag=None):
                     append_events(out_file, f"=== {name}")
                 marked_flag = pathlib.Path(str(out_file) + ".marked")
                 marked_flag.unlink(missing_ok=True)
-                drive(bid, keys, ms, out_file)
+                raw = re.match(r"\{RAW:([^}]*)\}|\{LATE\}", keys)
+                if raw and isinstance(web, _Web):
+                    late_attach(bid, web, raw.group(1))
+                    keys = keys[raw.end():]
+                gecko_page = bool(browser and browser[0] not in CHROMIUMS and browser[0] != "safari" and web)
+                for i, part in enumerate(keys.split("{BACK}")):
+                    if i and gecko_page:
+                        time.sleep(0.5)             # terminal in xong phím cuối, textarea về đúng chỗ con trỏ
+                        reattach(web)
+                    for j, piece in enumerate(re.split(r"\{AT:(\w:\d+)\}", part)):
+                        if j % 2:
+                            field, index = piece.split(":")
+                            drv(bid, "{CLICK:%s,%s}" % web.spot(field, int(index)), 60)
+                            time.sleep(0.25)
+                        elif piece:
+                            drive(bid, piece, ms, out_file)
                 time.sleep(0.8)
+                if front() in DIALOG_APPS and disturbed < 2:
+                    # Hộp thoại hệ thống bật lên GIỮA bài (máy lab: "Python" xin quyền mạng nội bộ) — mấy phím cuối rơi vào
+                    # nó, trang không nhận: bài này không chấm được. Bỏ hộp thoại, gõ lại cả bài.
+                    disturbed += 1
+                    r["disturbed"] = disturbed
+                    shot(f"{app}{'-' + tag if tag else ''}-{name}-dialog{disturbed}")
+                    print(f"{app}/{name}: hộp thoại hệ thống bật lên giữa bài — gõ lại (lần {disturbed})", flush=True)
+                    continue
                 if isinstance(web, _FxSite):
                     web.wait_fresh()
+                    # Dòng đọc ra rỗng mà bài chờ có chữ: lúc đọc con trỏ của terminal đang tắt / trang vừa mất focus một nhịp
+                    # (hộp thoại hệ thống bật lên — IME Lab 49998083677, ảnh chụp có đủ chữ): đọc lại thêm vài giây.
+                    for _ in range(60):
+                        if read_text(out_file) or not expect:
+                            break
+                        time.sleep(0.05)
+                elif isinstance(web, _Web):
+                    if browser and browser[1] == "formsslow":       # trang còn cả chục phím chưa xử lý (220 ms mỗi phím)
+                        time.sleep(0.25 * len(re.sub(r"\{[^}]*\}", "", keys)) + 1.5)
+                    answer = web.sync()
+                    if answer is None:
+                        r["sync"] = "trang không trả lời câu hỏi đọc lại"
+                    else:
+                        out_file.write_text(answer, encoding="utf-8")
                 got = read_text(out_file)
                 if expect is not None and "|" in expect and app.startswith("swing"):
                     got = f"{got}|{read_text(pathlib.Path(str(out_file) + '.title')) or ''}"
+                if browser and expect is not None and got != expect and stalled < 2 and ms >= 20 \
+                        and not any(x in keys0 for x in ("{MS:", "{STOP}", "IMESTALL")):
+                    # Bài trượt mà trong lúc gõ trình duyệt đứng hình rồi nhận bù phím dồn cục: không chấm được nhịp gõ
+                    # thường trên lần gõ đó — gõ lại cả bài (nhiều nhất hai lần), giữ lại lần hỏng để báo cáo.
+                    stall = delivery_stall(mark, ms)
+                    if stall:
+                        stalled += 1
+                        r.setdefault("stalls", []).append({"gap": stall[0], "burst": stall[1], "final": got})
+                        print(f"{app}/{name}: trình duyệt đứng {stall[0]} s rồi {stall[1]} phím tới dồn cục — gõ lại (lần {stalled})", flush=True)
+                        continue
+                    # Phím lab bấm mà KHÔNG TỚI bộ gõ (trình duyệt đứng hình rồi bỏ luôn mấy phím cuối — IME Lab 50217129088,
+                    # `firefox vni-optbs-raw-word`: 22 phím bấm, bộ gõ thấy 20, sau một quãng đứng 1,2 s): bài không chấm được,
+                    # và bài sau bắt đầu lúc bộ gõ còn đang dở một từ. Chữ thường, ⌫ và ⌥⌫ luôn đi qua bộ gõ ở trình duyệt
+                    # Chromium / Gecko, nên bộ gõ thấy ít phím hơn số đó là phím bị rơi trước khi tới nó.
+                    if browser[0] != "safari":
+                        sent = len(re.sub(r"\{[^}]*\}", "", keys)) + len(re.findall(r"\{(?:BS|OPTBS)\}", keys))
+                        seen = ime_seen(mark, bid)["ime_keys"]
+                        if seen < sent:
+                            stalled += 1
+                            r.setdefault("stalls", []).append({"lost": sent - seen, "final": got})
+                            print(f"{app}/{name}: {sent - seen} phím không tới bộ gõ — gõ lại (lần {stalled})", flush=True)
+                            drv(bid, "{RIGHT}", 30)     # bộ gõ đang dở một từ: phím mũi tên kết thúc nó trước khi gõ lại
+                            time.sleep(0.2)
+                            continue
+                if browser and expect is not None and got != expect and disturbed < 2 and floating_dialog():
+                    # Hộp thoại nổi hiện ra giữa bài (lượt 51025105853: ô nhập của xterm.js mất focus, chuỗi đang gửi rơi mất).
+                    disturbed += 1
+                    r["disturbed"] = disturbed
+                    print(f"{app}/{name}: hộp thoại nổi giữa bài — gõ lại (lần {disturbed})", flush=True)
+                    continue
                 underline = used_underline(app, out_file, name)
-                r.update({"final": got, "pass": got == expect and not underline,
+                r.update({"final": got, "pass": got == expect and not underline and "\x7f" not in got,
                           "shot": shot(f"{app}{'-' + tag if tag else ''}-{name}")})
+                if gecko_page:
+                    # Số lần bộ gõ phải SỬA LẠI chữ đã ra dòng lệnh của terminal trong trang (rác của đường ô web hiện ra rồi
+                    # mới được sửa). Bài {BACK}: phải là 0 — chỗ con trỏ đã được nhớ, từ đầu tiên phải đúng ngay (trừ lượt ép
+                    # "không nhớ chỗ nào", GECKO_PROOF=none: ở đó quay lại cũng là chỗ lạ).
+                    r["line_repairs"] = log_since(mark).count("sửa lại từ đang gõ trên dòng lệnh")
+                    if "{BACK}" in keys0 and r["line_repairs"] and os.environ.get("GECKO_PROOF") != "none":
+                        r["pass"] = False
+                        r["info"] = f"có {r['line_repairs']} lần sửa lại trên dòng lệnh sau khi quay lại terminal"
                 if underline:
                     r["underline"] = underline
-                r.update(ime_seen(mark, None if app.startswith("swing") else bid))
+                r.update(ime_seen(mark, None if bid == "-" else bid))
                 if browser and ev_file.exists():
                     with open(ev_file, encoding="utf-8") as f:
                         f.seek(ev_from)
@@ -1959,8 +2633,9 @@ def run_app_suite(app, only=None, tag=None):
             except Exception as e:  # noqa: BLE001
                 r["error"] = str(e)
                 shot(f"{app}-{name}-error")
-            results.append(r)
-            print(f"{app}/{name}", json.dumps(r, ensure_ascii=False), flush=True)
+            break
+          results.append(r)
+          print(f"{app}/{name}", json.dumps(r, ensure_ascii=False), flush=True)
         if app == "field":
             results += run_race(bid, out_file, ready)
     finally:
@@ -2185,7 +2860,85 @@ def run_modes():
             sh([DRV, "-", "20", "{TAPCTRL}{IS:abc}{WAIT1000}{TAPCTRL}{IS:" + target + "}"])
             check(f"user-abc-then-{target}-{i + 1}", target)
     out += run_hotkey_modes(term, check, out)
+    out += run_slip_modes(term, check, switch_then)
     sh(["pkill", "-x", "TextEdit"])
+    return out
+
+
+def run_slip_modes(term, check, switch_then):
+    """Lỗi người dùng báo 2026-12-22: "không dùng LockIME thì GTV tiếng Việt hay bị nhảy sang GTV English khi chuyển sang app
+    khác". Sổ của LockIME trên máy họ: mỗi lần nhảy bắt đầu bằng chính phím tắt ⌘⇧ của GTV, dưới 1 s trước một lần chuyển ứng
+    dụng (⌘Tab bấm hụt thành ⌘⇧); và GTV giành lại chế độ với LockIME nhiều lần mỗi giây tới khi LockIME bỏ cuộc."""
+    out = []
+    textedit = "/System/Applications/TextEdit.app"
+    def to_vi():
+        for _ in range(4):
+            if current_source().endswith(".vi"):
+                return
+            sh([DRV, "-", "20", "{TOGGLE}"])
+            time.sleep(0.5)
+    sh(["open", "-a", term[1]]); time.sleep(1.5)
+    to_vi()
+    time.sleep(1.0)
+    # Bấm hụt: ⌘⇧, nhả, ⌘ lại, sang ứng dụng khác — chưa gõ gì.
+    for i in range(2):
+        sh([DRV, "-", "20", "{TOGGLE}{TAPCMD}"]); sh(["open", "-a", textedit])
+        check(f"slip-then-switch-keeps-vi-{i + 1}", "vi")
+        sh([DRV, "-", "20", "{TOGGLE}{TAPCMD}"]); sh(["open", "-a", term[1]])
+        check(f"slip-then-switch-back-keeps-vi-{i + 1}", "vi")
+        to_vi()
+    # Như trên mà ứng dụng đang rời bận: lần nhấn lại ⌘ không tới bộ gõ.
+    sh([DRV, "-", "20", "{TOGGLE}{BUSYFRONT}{TAPCMD}"]); sh(["open", "-a", textedit]); check("slip-in-a-busy-app-keeps-vi", "vi")
+    sh(["open", "-a", term[1]]); time.sleep(1.5)
+    to_vi()
+    # Đối chứng: đổi thật rồi mới sang ứng dụng khác (không ⌘ ngay sau đó; hay đã gõ ở chế độ mới) — giữ tiếng Anh.
+    sh([DRV, "-", "20", "{TOGGLE}{WAIT1500}{TAPCMD}"]); sh(["open", "-a", textedit]); check("toggle-then-switch-later-keeps-en", "en")
+    sh([DRV, "-", "20", "{TOGGLE}"]); check("toggle-back-to-vi", "vi")
+    sh([DRV, "-", "60", "{TOGGLE}ls {TAPCMD}"]); sh(["open", "-a", term[1]]); check("toggle-type-then-switch-keeps-en", "en")
+    sh([DRV, "-", "20", "{TOGGLE}"]); check("toggle-back-to-vi-2", "vi")
+    # Phím tắt ⌘⇧+chữ của ứng dụng (⌘⇧C chép địa chỉ trang ở Zen — thao tác của người dùng ngay trước mỗi lần chế độ nhảy; ở
+    # TextEdit nó mở / đóng bảng màu): không phải phím tắt đổi chế độ, dù bộ gõ không thấy phím chữ. (⌘⇧Z thì không dùng được: chưa
+    # có gì để làm lại thì TextEdit đưa phím Z cho bộ gõ — bản cũ cũng đạt.) Ở lượt "coarse" không có đồng hồ HID
+    # nào cho phím giả — đúng như máy đang được điều khiển từ xa: bản cũ đổi sang tiếng Anh ở mỗi lần bấm.
+    sh(["open", "-a", textedit]); time.sleep(1.5)
+    to_vi(); time.sleep(0.8)
+    for i in range(3):
+        sh([DRV, "-", "20", "{CMDSHIFT:c}"]); check(f"cmdshift-letter-keeps-vi-{i + 1}", "vi")
+        to_vi()
+    sh([DRV, "-", "20", "{CMDSHIFT:c}{WAIT250}{TAPCMD}"]); sh(["open", "-a", term[1]]); check("cmdshift-letter-then-switch-keeps-vi", "vi")
+    to_vi()
+    sh(["open", "-a", textedit]); time.sleep(1.2)
+    # Bấm ⌘⇧ chậm (giữ 200 ms) rồi gõ ngay: có tác dụng từ phím đầu tiên, dù còn chờ đối chiếu.
+    mark = log_mark()
+    sh([DRV, "-", "60", "{TOGGLE:200}d9a "])
+    time.sleep(0.3)
+    raw = sum("chế độ E, đi thẳng" in l and " phím " in l for l in log_since(mark).splitlines())
+    out.append({"terminal": "modes", "style": "-", "test": "slow-tap-applies-to-the-next-key", "expect": "4", "final": str(raw),
+                "pass": raw == 4, "info": "số phím đi ở chế độ tiếng Anh ngay sau phím tắt"})
+    print("modes", "slow-tap-applies-to-the-next-key", raw, flush=True)
+    check("slow-tap-then-typing", "en")
+    sh([DRV, "-", "20", "{CMDSHIFT:c}"]); check("cmdshift-letter-keeps-en", "en")
+    sh([DRV, "-", "20", "{TOGGLE:250}"]); check("slow-tap-back-to-vi", "vi")
+    to_vi()
+    sh(["open", "-a", term[1]]); time.sleep(1.2)
+    # ⌘Tab rồi chạm ⇧ trước khi nhả ⌘: không phải phím tắt đổi chế độ.
+    for i in range(2):
+        sh([DRV, "-", "20", "{CMDTAB:SHIFT}"]); check(f"cmdtab-shift-keeps-vi-{i + 1}", "vi")
+        to_vi()
+    # Công cụ giữ bộ gõ (như LockIME): đổi sang tiếng Anh ngay sau khi chuyển ứng dụng, lúc GTV đang giữ chế độ của mình —
+    # GTV phải nhường, không giành nhau mãi.
+    for app, bid in ((textedit, "com.apple.TextEdit"), (term[1], term[0])):
+        lock = subprocess.Popen([str(L / "is"), "lock", "com.gtv.inputmethod.GTV.vi", "6"], stdout=subprocess.PIPE, text=True)
+        lock.stdout.readline()
+        mark = log_mark()
+        switch_then(app, bid, "{TOGGLE}")
+        again = int((lock.communicate(timeout=20)[0] or "0").strip() or 0)
+        name = pathlib.Path(app).stem
+        check(f"locker-wins-{name}", "vi")
+        out.append({"terminal": "modes", "style": "-", "test": f"locker-fight-{name}", "expect": "≤4", "final": str(again),
+                    "pass": again <= 4, "info": f"số lần công cụ giữ bộ gõ phải chọn lại; GTV nhường: {log_since(mark).count('thôi giành')}"})
+        print("modes", f"locker-fight-{name}", again, flush=True)
+        to_vi()
     return out
 
 
@@ -2246,8 +2999,31 @@ def run_suite(key, bid, style, delay, method, repeat):
     return out
 
 
+def gtv_starts():
+    """GTV đã khởi động mấy lần (nhật ký Debug). Trong lúc chạy các bài không ai tắt nó: thêm một lần là nó đã chết giữa chừng — phím ở ứng
+    dụng đang mở đi thẳng tới khi người dùng đổi ứng dụng (lượt 51009927093, Zen: 83 phím liền không tới bộ gõ)."""
+    try:
+        return GTV_LOG.read_text(errors="replace").count("khởi động, phiên bản")
+    except OSError:
+        return 0
+
+
+def preflight():
+    """Gõ thử ở ô thường của lab trước cả lượt. GTV không nhận phím (chưa được bật, máy ảo hỏng) thì dừng ngay: cả trăm hàng chữ thô vừa mất
+    một tiếng máy vừa trông như một lỗi thật (lab 51106905086, máy Intel)."""
+    for _ in range(2):
+        part = run_app_suite("field", only={"vni-words"})
+        if part and all(r.get("pass") for r in part):
+            return
+    shot("preflight")
+    print(f"::error::GTV không nhận phím trên máy này: {part}")
+    sys.exit(1)
+
+
 def main():
     (OUT / "logs").mkdir(parents=True, exist_ok=True)
+    preflight()
+    starts = gtv_starts()
     # Lượt đo: ở mỗi phím vào ô web, bản Debug ghi trang trả lời gì về các ký tự quanh con trỏ (`labRectProbe`).
     if os.environ.get("RECT_PROBE") == "1":
         sh(["defaults", "write", "com.gtv.inputmethod.GTV", "labRectProbe", "-bool", "true"])
@@ -2261,10 +3037,15 @@ def main():
     # cho trình duyệt thật; SWALLOW=off: lượt đối chứng, không theo dõi ở đâu cả (đường ô web như 1.15.4). Không đặt: như
     # bản phát hành (chỉ Helium).
     # LAB_PROBE=digits: mỗi phím số chạy một thí nghiệm (`PROBE_TESTS`); LAB_PROBE=term: mọi ô web được gõ kiểu terminal.
-    if os.environ.get("LAB_PROBE") in ("digits", "term"):
+    if os.environ.get("LAB_PROBE") in ("digits", "term", "own"):
         sh(["defaults", "write", "com.gtv.inputmethod.GTV", "labProbe", "-string", os.environ["LAB_PROBE"]])
     else:
         sh(["defaults", "delete", "com.gtv.inputmethod.GTV", "labProbe"])
+    # ATTACH_RESUME=off: lượt đối chứng — không gõ tiếp vào chữ cái đã lọt ra ngoài trước khi ô WebKit được gắn.
+    if os.environ.get("ATTACH_RESUME") == "off":
+        sh(["defaults", "write", "com.gtv.inputmethod.GTV", "labNoAttachResume", "-bool", "YES"])
+    else:
+        sh(["defaults", "delete", "com.gtv.inputmethod.GTV", "labNoAttachResume"])
     if os.environ.get("SWALLOW") in ("all", "off"):
         sh(["defaults", "write", "com.gtv.inputmethod.GTV", "labSwallow", "-string", os.environ["SWALLOW"]])
     else:
@@ -2439,6 +3220,9 @@ def main():
                 r["terminal"] = r.get("terminal", "modes") + suffix
             results += part
     set_counter_mode("auto")
+    died = max(0, gtv_starts() - max(starts, 1))
+    results.append({"terminal": "gtv", "style": "-", "test": "never-died", "expect": "0", "final": str(died), "pass": died == 0,
+                    "info": f"GTV khởi động lại {died} lần giữa chừng" if died else ""})
     (OUT / "results.json").write_text(json.dumps(results, ensure_ascii=False, indent=1))
     rows = ["| terminal | kiểu | bài | kết quả | shell nhận | xoá tách rời | ghi chú |", "|---|---|---|---|---|---|---|"]
     for r in results:
