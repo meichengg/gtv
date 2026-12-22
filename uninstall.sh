@@ -25,7 +25,11 @@ rm -rf "$HOME/Library/Input Methods/GTVInput.app" "$HOME/Library/Input Methods/G
 defaults delete com.gtv.inputmethod.GTV 2>/dev/null || true
 defaults delete com.gtv.GTV 2>/dev/null || true
 rm -rf "$HOME/Library/Caches/com.gtv.inputmethod.GTV" "$HOME/Library/Caches/com.gtv.GTV" \
-       "$HOME/Library/HTTPStorages/com.gtv.inputmethod.GTV" "$HOME/Library/HTTPStorages/com.gtv.GTV"
+       "$HOME/Library/HTTPStorages/com.gtv.inputmethod.GTV" "$HOME/Library/HTTPStorages/com.gtv.GTV" \
+       "$HOME/Library/HTTPStorages/com.gtv.inputmethod.GTV.binarycookies" "$HOME/Library/HTTPStorages/com.gtv.GTV.binarycookies" \
+       "$HOME/Library/WebKit/com.gtv.inputmethod.GTV" "$HOME/Library/WebKit/com.gtv.GTV"
+# Nhật ký chẩn đoán (chỉ có khi người dùng đã bật `trace`)
+rm -f "$HOME/Library/Logs/"GTV-*.log
 # File trạng thái của trợ thủ Java (mỗi tiến trình Java một file nhỏ, tên là pid): chỉ dọn file của tiến trình đã thoát.
 # File của ứng dụng Java đang chạy thì để nguyên — xoá nó thì cài lại GTV xong, ứng dụng đó "mất" trợ thủ (quay về soạn
 # từng từ) tới lần đổi ô kế tiếp.
