@@ -777,3 +777,14 @@ final class KeyFieldTests: XCTestCase {
         XCTAssertNil(f.ownBackspace())
     }
 }
+
+extension KeyFieldTests {
+    /// Đường phím (RustCord, Serein): gõ thừa một chữ rồi ⌫ — từ phải có dấu như ở ô thường.
+    func testKeyRouteTypoThenBackspace() {
+        XCTAssertEqual(KeyApp.typed("tie61nj\u{8}g ", method: .vni), "tiếng ")
+        XCTAssertEqual(KeyApp.typed("d9a38nv\u{8}g ca61p ", method: .vni), "đẳng cấp ")
+        XCTAssertEqual(KeyApp.typed("vieejtg\u{8} nam ", method: .telex), "việt nam ")
+        XCTAssertEqual(KeyApp.typed("hoafn\u{8} ", method: .telex), "hòa ")
+        XCTAssertEqual(KeyApp.typed("xin tie61nj" + String(repeating: "\u{8}", count: 7) + "cha2o ", method: .vni), "xin chào ")
+    }
+}
