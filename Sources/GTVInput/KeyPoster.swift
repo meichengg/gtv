@@ -109,6 +109,12 @@ final class KeyPoster {
             return true
         }
         for _ in 0..<backspaces { guard add(CGKeyCode(kVK_Delete), replayed: false) else { return false } }
+        #if DEBUG
+        // Lượt đo của IME Lab (`labKeyMark` = "200,200000"): mỗi phím ⌫ mang một cờ lạ, xem cờ nào quay về được tới bộ gõ (`match`).
+        if let marks = UserDefaults.standard.string(forKey: "labKeyMark")?.split(separator: ",").compactMap({ UInt64($0, radix: 16) }), !marks.isEmpty {
+            for (i, e) in events.enumerated() { e.flags = CGEventFlags(rawValue: marks[(i / 2) % marks.count]) }
+        }
+        #endif
         if let thenKey { guard add(thenKey, replayed: true) else { return false } }
         guard !events.isEmpty else { return false }
         expire()
@@ -119,6 +125,11 @@ final class KeyPoster {
 
     /// `event` có phải phím bộ gõ đã gửi không. Gọi với mọi keyDown bộ gõ nhận, trước khi xử lý.
     func match(_ event: NSEvent) -> Own? {
+        #if DEBUG
+        if event.keyCode == UInt16(kVK_Delete), UserDefaults.standard.string(forKey: "labKeyMark") != nil {
+            DebugLog.write("đo cờ: ⌫ tới, cờ \(String(event.modifierFlags.rawValue, radix: 16)), chờ \(expected.count) phím đã gửi")
+        }
+        #endif
         guard !expected.isEmpty else { return nil }
         expire()
         guard let first = expected.first, event.keyCode == first.keyCode,
