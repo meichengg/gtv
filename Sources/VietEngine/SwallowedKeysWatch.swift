@@ -40,16 +40,46 @@
 /// mọi phím, giữa các từ — làm bộ đệm của ô thường mới hơn lúc phiên gõ tưởng, và đường ô web sửa nhầm chỗ ở trang chậm
 /// (bài thử `testSwallowWatchLeavesPlainWebFieldsAlone`: "tôi đang" ra "đôi dang").
 ///
-/// Lần sửa đầu của từ ĐẦU TIÊN sau khi focus rơi vào phím thứ hai ("d9…", "a1…") thì mới có một lần chèn — chưa có cặp.
-/// Lần sửa đó đi đường ô web như mọi ô thường (thay chữ có vùng thay: Chromium gửi thẳng cho trang, không chèn chữ đoán). Phím
-/// như vậy là "trong suốt" với cặp (`keyEnded(transparent:)`): ở ô nuốt phím trang không báo gì nên bộ đệm đứng yên, và ký tự
-/// thường kế tiếp ("a") rơi TRƯỚC ký tự đầu ("d") — cặp ngược "a|d". Ô giữ chữ thì trang báo chữ đã thay ("đ"), bộ đệm khác
-/// đi, mọi thứ đã ghi bị bỏ. Có cặp rồi thì phiên gõ sửa lại cả từ trên dòng lệnh (`Session.repairWebWord`): GTVInput xem
-/// lại bộ đệm ngay sau rào của ký tự đó (`recheck`), không đợi phím kế tiếp.
+/// Lần sửa đầu của từ ĐẦU TIÊN sau khi focus rơi vào phím thứ hai ("d9…", "a1…") thì mới có một lần chèn — chưa có cặp,
+/// và với một ký tự thì bộ đệm của ô nuốt phím giống hệt ô giữ chữ. Thứ phân biệt được lúc đó là CHỖ CON TRỎ TRÊN MÀN HÌNH
+/// trình duyệt báo (GTVInput đọc ở đầu mỗi phím): ô giữ chữ thì con trỏ đã dời đi sau ký tự vừa gõ (đo trên Helium, IME
+/// Lab 49489984585: ô nhập thường dời ở từng ký tự, trang kiểu wterm đứng yên suốt). Con trỏ ĐÃ DỜI: chắc chắn không phải ô
+/// nuốt phím kiểu này — lần sửa đi đường ô web như mọi ô thường. Con trỏ ĐỨNG YÊN dù trang đã xử lý xong ký tự đó từ lâu
+/// (`barrierAge` — rào xong đủ lâu để trang kịp vẽ lại): CHƯA NÓI ĐƯỢC, không phải bằng chứng (ô căn phải cũng đứng yên) —
+/// phiên gõ không sửa kiểu nào cả, phím đi nguyên văn; nó là lần chèn thứ hai, có cặp ngay ("9|d" ở ô nuốt phím, "d9|" ở
+/// ô giữ chữ). GTVInput xem lại bộ đệm ngay sau rào của phím đó (`recheck`): cặp ngược thì phiên gõ sửa cả từ trên dòng
+/// lệnh (`Session.repairWebWord`), không thì đường ô web tự sửa phần nguyên văn như vẫn làm.
+///
+/// Phím dấu tới sớm hơn thế (chưa có rào, hay rào vừa xong): lần sửa đi đường ô web (thay chữ có vùng thay: Chromium gửi
+/// thẳng cho trang, không chèn chữ đoán). Phím như vậy là "trong suốt" với cặp (`keyEnded(transparent:)`): ở ô nuốt phím
+/// trang không báo gì nên bộ đệm đứng yên, và ký tự thường kế tiếp ("a") rơi TRƯỚC ký tự đầu ("d") — cặp ngược "a|d". Ô giữ
+/// chữ thì trang báo chữ đã thay ("đ"), bộ đệm khác đi, mọi thứ đã ghi bị bỏ. Có cặp rồi thì phiên gõ cũng sửa lại cả từ.
+///
+/// Lần thay ấy tới terminal thì chữ thay được in như chữ gõ thêm rồi ô nhập bị xoá trắng: trang báo ô RỖNG (`rangesPrint`). Chưa phải
+/// bằng chứng — ô thường mà trang tự lọc mọi chữ có dấu (tên đăng nhập, mã giảm giá) cũng cho thấy đúng như vậy — nhưng đủ để các
+/// phím dấu sau đó đi nguyên văn: ở terminal chúng thành cặp ngược, ở ô lọc chữ thì đằng nào chữ có dấu cũng không vào được.
+///
+/// Từ mà phím ĐẦU đã là lần sửa (Telex "w" → "ư": chưa ký tự nào của từ vào ô): chỉ dựa vào CHUỖI CÒN NGUYÊN — phiên gõ đặt
+/// rào sau phím kết thúc từ trước khi ô đã có bằng chứng (`proven`). Từ ĐẦU TIÊN sau khi click mà như vậy thì chưa có gì để
+/// dựa vào: đi đường ô web như trước.
 ///
 /// Không nhận ra được (ô đi đường ô web như trước, không tệ hơn): trình duyệt đang chèn chữ đoán ở đúng chỗ con trỏ (bộ đệm
-/// trông như ô giữ chữ); từ đầu tiên sau khi click vào ô mà phím ĐẦU đã là lần sửa (Telex "w" → "ư": chưa ký tự nào của
-/// từ vào ô).
+/// trông như ô giữ chữ).
+///
+/// Ô giữ chữ mà cũng làm phím biến mất: ô có giới hạn độ dài (`maxlength`) đã ĐẦY, và ô số lọc phím ở keypress. Hai ký tự gõ vào ô
+/// đầy cũng thành "cặp ngược" sau rào — bằng chứng giả, rồi ký tự xoá nằm lại trong ô thành chữ rác. Hai chốt chặn:
+/// - `keepsText`: ô đã cho thấy hai ký tự gõ liền nhau nằm ĐÚNG thứ tự trong nó — ô giữ chữ, không cặp ngược nào sau đó được tính, tới
+///   khi focus có thể đã đổi. Ô đầy nào cũng đã từng nhận chữ trước khi đầy. (Ở ô nuốt phím hai ký tự gõ liền nhau không bao giờ đúng
+///   thứ tự: chỗ chèn đứng yên.) Biết vậy rồi thì ô không được đọc thêm gì ở các phím sau.
+/// - `showsPlainText`: trang vừa báo chữ về mà không có ký tự xoá nào trong đó — không phải tiếng vọng của chuỗi bộ gõ đưa. Đang gõ
+///   kiểu terminal thì thôi ngay ở phím này (ô đầy vừa bị ⌫ bớt, hay người dùng vừa click sang một ô thường cùng trang).
+/// Lọt qua cả hai (ô số còn rỗng: hai chữ cái gõ nhầm bị bỏ, rồi chuỗi bộ gõ đưa thì ô lại nhận) thì ô giữ luôn ký tự xoá như chữ —
+/// `stained`: chuỗi như vậy còn nằm trước con trỏ trong một ô vừa cho thấy nó giữ cả ký tự GÕ. GTVInput dọn ngay ở phím ấy. (Chỉ thấy
+/// các chuỗi còn nằm đó thì chưa đủ: ô nhập ẩn của xterm.js cũng giữ mọi chuỗi bộ gõ đưa cho tới ⏎, dù không phím gõ nào vào nó.)
+///
+/// XTERM.JS: ô nhập ẩn của nó không bị xoá trắng, dấu cách, chữ hoa và mọi chuỗi bộ gõ đưa nằm lại trong đó (`XtermField`). Chữ trang báo
+/// đúng là những thứ ấy mà thiếu các chữ thường gõ xen giữa thì cũng là bằng chứng (`keepsSome`); không thiếu gì thì chỉ giữ nguyên bằng
+/// chứng đang có. Khớp rồi thì phần đó thành chữ cũ: mọi vị trí tính lại từ sau nó, và ô lại như một ô nuốt phím vừa trống.
 public struct SwallowedKeysWatch {
     /// Con trỏ bộ đệm ở xa hơn ngần này đơn vị UTF-16 thì chắc chắn là ô giữ chữ — không đọc gì: ở ô nuốt phím con trỏ không
     /// bao giờ ra xa hơn chỗ chèn cộng độ dài một chuỗi bộ gõ đưa.
@@ -65,8 +95,9 @@ public struct SwallowedKeysWatch {
 
     /// Bộ đệm ở lần xem gần nhất (đầu phím trước, hay lần `recheck` sau đó).
     private var previous: Snapshot?
-    /// Chuỗi được chèn vào ô (theo cách Chromium có đoán) từ lần xem đó tới giờ; nil: không gì.
-    private var pending: [UInt16]?
+    /// Các chuỗi được chèn vào ô (theo cách Chromium có đoán) từ lần xem đó tới giờ, theo thứ tự chèn; rỗng: không gì. Một phím có thể có
+    /// hai lần chèn (chuỗi sửa của bộ gõ, rồi ký tự của chính phím): cả hai ở cùng một chỗ, lần sau nằm TRƯỚC lần đầu.
+    private var pending: [[UInt16]] = []
     /// Hai lần chèn gần nhất không có phím nào khác xen giữa (trừ phím "trong suốt"), và từ đó bộ đệm chưa bị trang thay.
     private var last: [UInt16]?
     private var older: [UInt16]?
@@ -86,6 +117,41 @@ public struct SwallowedKeysWatch {
     /// chữ mới, focus sang ô khác…).
     public private(set) var pageReported = false
 
+    /// Đã có bằng chứng ô nuốt phím và từ đó tới lần xem gần nhất trang chưa báo gì về. Chưa đủ để gửi ký tự xoá — cần rào xong
+    /// sau phím trước (`swallowed`) — nhưng đủ để biết đáng đặt rào đó (`TextClient.webSwallowProven`), và để phím dấu tới trước
+    /// rào đi nguyên văn rồi được sửa ngay sau rào, thay vì sửa kiểu ô web (terminal nhận thêm chữ).
+    public var proven: Bool { intact }
+    /// Ô đã cho thấy nó GIỮ chữ (xem trên), từ lần cuối focus có thể đã đổi.
+    public private(set) var keepsText = false
+    /// Ở lần xem gần nhất: trang vừa báo chữ về, không phải tiếng vọng của chuỗi kiểu terminal (không có ký tự xoá nào).
+    public private(set) var showsPlainText = false
+    /// Ở lần xem gần nhất: ô giữ chữ (bằng chứng trước đó là giả) và chữ trước con trỏ có ký tự xoá bộ gõ đã đưa. nil: không.
+    public private(set) var stained: String?
+    /// Các chuỗi dài hơn một đơn vị bộ gõ đưa gần đây. Trang báo lại chúng có khi muộn — sau khi một hai phím nữa đã tới. `deletes`:
+    /// những ký tự mà các ký tự xoá của chuỗi nhắm tới (theo thứ tự xoá, không tính ký tự mồi).
+    private var chunks: [(text: [UInt16], deletes: [UInt16])] = []
+    /// Dòng lệnh nếu ô là terminal, dựng lại từ mọi thứ đã đưa vào ô từ lần cuối focus có thể đã đổi — để biết `deletes`.
+    private var typed: [UInt16] = []
+    private var keptAt = 0.0
+    /// Có một lần thay CÓ vùng đã gửi mà trang chưa báo gì từ đó.
+    private var rangeAwaiting = false
+    /// Từ lần cuối focus có thể đã đổi: một lần thay có vùng đã tới ô nhập, và ô nhập lại RỖNG ngay — terminal vẽ trong trang nhận chữ
+    /// thay như chữ gõ thêm rồi xoá trắng ô (đo ở Helium, IME Lab 49489984585: bộ đệm từ "a|" thành rỗng, con trỏ 0, và dòng lệnh có
+    /// thêm "â"). Không thấy vậy thì chữ thay chưa bao giờ ra dòng lệnh: trình duyệt bỏ cả lần thay (vùng nằm ngoài chữ của ô), hay ô
+    /// nhập giữ nó lại (xterm.js).
+    public private(set) var rangesPrint = false
+    /// Thứ nằm lại trong ô nếu nó là của xterm.js. Mọi vị trí khác trong bộ theo dõi tính từ `xterm.base`.
+    private var xterm = XtermField()
+    /// Đã thấy ô chỉ giữ dấu cách, chữ hoa và chuỗi bộ gõ đưa: ô nhập ẩn của xterm.js. Nó bỏ chữ bộ gõ đưa NGOÀI phím khi còn phím đang giữ
+    /// (`_inputEvent`: `_keyDownSeen`), và bỏ chuỗi đi cùng ⏎ (nó đọc ô sau một nhịp, mà ⏎ đã xoá trắng ô).
+    public private(set) var keepsSome = false
+    /// Focus có thể đã đổi lúc đang ở ô như vậy: không còn bằng chứng, nhưng con trỏ ở xa đầu ô chưa nói lên rằng ô giữ chữ. (Tới khi có
+    /// một ô cho thấy nó giữ chữ.)
+    private var rebaseNext = false
+    /// Ngừng gõ lâu hơn thế thì trang có thể đã tự đưa focus sang chỗ khác mà không cần phím / click nào (nhập mã xong, trang mở
+    /// terminal): `keepsText` phải được thấy lại.
+    private static let keepsTextFor = 3.0
+
     public init() {}
 
     public mutating func reset() { self = SwallowedKeysWatch() }
@@ -93,19 +159,97 @@ public struct SwallowedKeysWatch {
     /// Rào đồng bộ vừa xong: trang đã xử lý mọi phím gửi trước đó.
     public mutating func settled(at now: Double) { barrier = (keys, now) }
 
+    /// Rào gần nhất xong SAU phím vừa xử lý: nó xong được bao lâu rồi (giây, tính tới `now`); nil: chưa có rào nào như vậy.
+    public func barrierAge(at now: Double) -> Double? {
+        guard let barrier, barrier.key == keys else { return nil }
+        return now - barrier.at
+    }
+
     /// Focus có thể đã sang ô khác mà bộ gõ không được gắn lại (phím tắt ⌘, click, chuột dời): những gì đã ghi là của ô trước.
     public mutating func focusMayHaveMoved() {
+        keepsText = false
         intact = false
         last = nil
         older = nil
+        typed = []
+        rangeAwaiting = false
+        rangesPrint = false
+        rebaseNext = keepsSome || rebaseNext || xterm.base > 0
+        keepsSome = false
+        xterm = XtermField()
         plausible = false
         swallowed = false
     }
+
+    /// Con trỏ bộ đệm còn ở gần chỗ bộ theo dõi đang xét (xa hơn: ô giữ chữ).
+    public func near(_ caret: Int) -> Bool { caret - xterm.base <= Self.window }
 
     /// Một phím vừa tới (chưa xử lý). `caret`: con trỏ bộ đệm báo (nil: ô không cho biết, hay đang có vùng chọn); `now`: lúc
     /// phím được BẤM; `read(location, length)`: chữ của bộ đệm ở vùng đó — nil nếu vùng vượt quá chữ đang có.
     public mutating func keyBegan(caret: Int?, now: Double, read: (Int, Int) -> String?) {
         look(caret: caret, now: now, read: read)
+    }
+
+    /// Ô đã biết là giữ chữ (`keepsText`, còn hiệu lực ở phím bấm lúc `now`): phím này không cần xem gì. Gọi thay `keyBegan`.
+    public mutating func skips(now: Double) -> Bool {
+        guard keepsText else { return false }
+        if now - keptAt > Self.keepsTextFor {
+            focusMayHaveMoved()
+            return false
+        }
+        keptAt = now
+        previous = nil
+        pending = []
+        pageReported = false
+        showsPlainText = false
+        stained = nil
+        return true
+    }
+
+    /// Chữ trước con trỏ (`stained`) sau khi dọn: mỗi chuỗi kiểu terminal còn nằm trong đó được thay bằng phần chữ mới của nó, và chữ nó
+    /// định xoá thì xoá thật — chỉ khi đúng ký tự ấy đang đứng ngay trước nó. Ô có thể chưa bao giờ nhận các ký tự ấy (ô số bỏ mọi chữ
+    /// cái); xoá theo số đếm là xoá mất chữ có sẵn của người dùng.
+    public func cleaned(_ text: String) -> String {
+        let units = Array(text.utf16)
+        var out: [UInt16] = []
+        var i = 0
+        while i < units.count {
+            if let chunk = chunks.last(where: { c in
+                c.text.contains(0x7f) && i + c.text.count <= units.count && Array(units[i..<(i + c.text.count)]) == c.text
+            }) {
+                for unit in chunk.deletes {
+                    guard out.last == unit else { break }
+                    out.removeLast()
+                }
+                out.append(contentsOf: chunk.text[(chunk.text.lastIndex(of: 0x7f)! + 1)...])
+                i += chunk.text.count
+            } else {
+                if units[i] != 0x7f { out.append(units[i]) }
+                i += 1
+            }
+        }
+        return String(decoding: out, as: UTF16.self)
+    }
+
+    /// Từ lần xem gần nhất tới giờ trang chưa báo gì: bộ đệm vẫn đúng là lần đó cộng thứ vừa chèn. Chỉ đọc, không ghi nhận gì.
+    public func silent(caret absolute: Int?, read absoluteRead: (Int, Int) -> String?) -> Bool {
+        let start = xterm.base
+        func read(_ location: Int, _ length: Int) -> String? { absoluteRead(start + location, length) }
+        guard !keepsText, let previous, let caret = absolute.map({ $0 - start }), caret >= 0, caret <= Self.window,
+              let before = caret == 0 ? [] : read(0, caret).map({ Array($0.utf16) }) else { return false }
+        if chunks.contains(where: { $0.text == before }), read(caret, 1) == nil { return true }    // tiếng vọng của chuỗi bộ gõ đưa
+        guard let expected = Self.expected(previous, pending, caret: caret), before == Array(expected.prefix(caret)) else { return false }
+        let count = min(expected.count - caret, Self.tail)
+        return count <= 0 || read(caret, count).map { Array($0.utf16) } == Array(expected[caret..<(caret + count)])
+    }
+
+    /// Bộ đệm phải là gì nếu từ lần xem `previous` tới giờ trang không báo gì: bộ đệm lúc đó, cộng chuỗi vừa chèn nằm ngay trước con
+    /// trỏ hiện giờ (không chèn gì: y nguyên). nil: con trỏ ở chỗ không thể có.
+    private static func expected(_ previous: Snapshot, _ pending: [[UInt16]], caret: Int) -> [UInt16]? {
+        guard let final = pending.last else { return previous.caret == caret ? previous.known : nil }
+        let at = caret - final.count
+        guard at >= 0, at <= previous.known.count else { return nil }
+        return Array(previous.known[..<at]) + pending.reversed().joined() + Array(previous.known[at...])
     }
 
     /// Xem lại bộ đệm giữa hai phím, sau rào của phím vừa rồi (`now`: lúc này): có bằng chứng chưa. Dùng khi một từ đang chờ
@@ -119,43 +263,71 @@ public struct SwallowedKeysWatch {
     public mutating func insertedBetweenKeys(_ text: String) {
         let units = Array(text.utf16)
         guard !units.isEmpty else { return }
-        pending = units
+        pending.append(units)
         older = last
         last = units
+        note(units)
+        xterm.inserted(units)
     }
 
-    private mutating func look(caret: Int?, now: Double, read: (Int, Int) -> String?) {
+    /// Bộ gõ vừa thay chữ CÓ vùng NGOÀI lúc xử lý phím.
+    public mutating func replacedBetweenKeys() {
+        rangeAwaiting = true
+        xterm.replaced()
+    }
+
+    /// Lần sửa đầu của từ (phím chưa xử lý, đã xem bộ đệm): true — terminal, sửa bằng ký tự xoá; nil — chưa nói được, phím đi nguyên văn
+    /// rồi từ được sửa khi biết; false — ô thường. `typedBefore`: đã có ký tự nào của từ vào ô chưa; `caretUnmoved`: con trỏ trên màn
+    /// hình đứng yên sau ký tự đó (xem trên).
+    public func verdict(typedBefore: Bool, caretUnmoved: Bool) -> Bool? {
+        if swallowed { return true }
+        return intact || rangesPrint || (typedBefore && caretUnmoved) ? nil : false
+    }
+
+    private mutating func note(_ inserted: [UInt16]) {
+        var deletes: [UInt16] = []
+        for (i, unit) in inserted.enumerated() {
+            if unit != 0x7f {
+                typed.append(unit)
+            } else if let gone = typed.popLast(), i > 1 {       // (ký tự xoá đầu tiên là của ký tự mồi)
+                deletes.append(gone)
+            }
+        }
+        if typed.count > 128 { typed.removeFirst(typed.count - 128) }
+        guard inserted.count > 1 else { return }
+        chunks.append((inserted, deletes))
+        if chunks.count > 4 { chunks.removeFirst() }
+    }
+
+    private mutating func look(caret absolute: Int?, now: Double, read absoluteRead: (Int, Int) -> String?) {
         let confirmed = barrier.map { $0.key == keys && now - $0.at >= Self.barrierMargin } ?? false
         let hadPrevious = previous != nil
         plausible = false
         swallowed = false
         pageReported = false
-        guard let caret, caret <= Self.window, let before = caret == 0 ? [] : read(0, caret).map({ Array($0.utf16) }),
-              before.count == caret else {
+        showsPlainText = false
+        stained = nil
+        if let absolute {
+            if rebaseNext { xterm.base = absolute }
+            if absolute < xterm.base { xterm.base = 0 }         // ⏎ vừa xoá trắng ô (hay focus đã sang ô khác)
+            rebaseNext = false
+        }
+        let start = xterm.base
+        func read(_ location: Int, _ length: Int) -> String? { absoluteRead(start + location, length) }
+        guard let caret = absolute.map({ $0 - start }), caret <= Self.window,
+              let before = caret == 0 ? [] : read(0, caret).map({ Array($0.utf16) }), before.count == caret else {
             previous = nil
-            pending = nil
+            pending = []
             last = nil
             older = nil
             intact = false
+            keepsSome = false
             pageReported = hadPrevious
+            // (Con trỏ ở xa đầu ô: ô giữ chữ. Đang có vùng chọn / không biết con trỏ thì chưa nói được gì.)
+            showsPlainText = absolute.map { $0 - start > Self.window } ?? false
             return
         }
-        // Bộ đệm phải là gì nếu từ lần xem trước tới giờ trang không báo gì: bộ đệm lúc đó, cộng chuỗi vừa chèn nằm ngay
-        // trước con trỏ hiện giờ (không chèn gì: y nguyên).
-        var expected: [UInt16]?
-        if let previous {
-            if let pending {
-                let at = caret - pending.count
-                if at >= 0, at <= previous.known.count {
-                    var joined = Array(previous.known[..<at])
-                    joined.append(contentsOf: pending)
-                    joined.append(contentsOf: previous.known[at...])
-                    expected = joined
-                }
-            } else if previous.caret == caret {
-                expected = previous.known
-            }
-        }
+        let expected = previous.flatMap { Self.expected($0, pending, caret: caret) }
         var known = before
         var unbroken = false
         if let expected, Array(expected.prefix(caret)) == before {
@@ -167,19 +339,54 @@ public struct SwallowedKeysWatch {
                 known += after
             }
         }
-        // Trang vừa báo lại đúng chuỗi bộ gõ đưa cho terminal (xem trên): bộ đệm chỉ còn chuỗi đó.
-        var echoed = false
-        if !unbroken, intact, let pending, pending.count > 1, pending.contains(0x7f), caret == pending.count, before == pending,
-           read(caret, 1) == nil {
-            echoed = true
+        // Trang vừa báo lại đúng một chuỗi bộ gõ đưa (xem trên) — chuỗi vừa đưa, hay chuỗi trước đó nếu các phím sau nó tới
+        // trước lần báo: bộ đệm chỉ còn chuỗi đó. Chuỗi kiểu terminal thì bằng chứng còn nguyên. Chuỗi thường (phím bộ gõ đã giữ lại, chèn
+        // cùng phím sau) thì chưa nói được gì: không giữ bằng chứng, nhưng cũng không phải chữ của trang.
+        let atEnd = !unbroken && read(caret, 1) == nil
+        let echo = atEnd && chunks.contains { $0.text == before }
+        let echoed = echo && intact && before.contains(0x7f)
+        // xterm.js (xem trên): chữ trang báo đúng là những thứ nó giữ lại. `proof`: một ô giữ chữ thì phải có chữ khác.
+        let stays = atEnd && !echo && !keepsText ? xterm.state(before) : nil
+        let proof = stays?.lacksLetters ?? false
+        // Ô ấy vừa bị ⏎ xoá trắng (có thể kèm ký tự gõ sau đó mà trình duyệt đoán).
+        let typedOnly = before.isEmpty || (pending.count == 1 && before == pending[0])
+        let cleared = atEnd && !echo && stays == nil && xterm.clearing && intact && typedOnly
+        if !unbroken { xterm.clearing = false }
+        // Lần thay có vùng vừa rồi tới một ô nhập không giữ chữ: trang báo ô rỗng (có thể kèm ký tự gõ sau đó mà trình duyệt đoán).
+        let emptied = !unbroken && !echo && rangeAwaiting && typedOnly && read(caret, 1) == nil
+        if emptied { rangesPrint = true }
+        if !unbroken { rangeAwaiting = false }
+        // Hai ký tự gõ liền nhau nằm đúng thứ tự ngay trước con trỏ (trang báo, hay trình duyệt đoán đúng chỗ): ô giữ chữ, bằng chứng nào
+        // trước đó cũng là giả. (Ở terminal chỗ chèn chỉ dời khi trang báo lại một chuỗi bộ gõ đưa, mà lúc đó ký tự gõ trước đã mất
+        // khỏi bộ đệm.) Ký tự trước còn đứng cả SAU con trỏ thì không kết luận: ở terminal chỗ chèn nằm ngay sau một chuỗi cũ, và chuỗi
+        // ấy có thể tình cờ kết thúc bằng đúng ký tự đó ("…ờng" + "g" + " ": bộ đệm "…ờng |g" — IME Lab 50989204367, hàng burst-fresh).
+        // Ký tự trước là dấu cách / chữ hoa thì cũng không: xterm.js giữ chúng, ký tự sau chỉ là chữ trình duyệt đoán ngay sau đó.
+        var inOrder = false
+        if stays == nil, !cleared, let last, let older, last.count <= 2, older.count <= 2, !last.contains(0x7f), !older.contains(0x7f),
+           !older.allSatisfy(XtermField.stays),
+           before.count >= older.count + last.count, Array(before.suffix(older.count + last.count)) == older + last,
+           read(caret, older.count).map({ Array($0.utf16) }) != older {
+            inOrder = true
+        }
+        if inOrder {
+            keepsText = true
+            keptAt = now
+            rangesPrint = false
+            keepsSome = false
+            // (Chữ từ đầu ô, không phải từ `base`: nơi dọn tính vị trí từ đầu ô.)
+            let all = start == 0 ? before : absoluteRead(0, start + caret).map { Array($0.utf16) } ?? []
+            if all.contains(0x7f) { stained = String(decoding: all, as: UTF16.self) }
+            xterm.base = 0
         }
         if !unbroken {
             // Trang đã báo (bộ đệm không còn là "lần trước cộng thứ vừa chèn"): các lần chèn đã ghi không còn nằm ở chỗ bộ
             // gõ nghĩ — cặp phải là hai lần chèn SAU lần báo này.
-            last = nil
+            last = (emptied || cleared) && !before.isEmpty ? last : nil
             older = nil
-            pageReported = hadPrevious && !echoed
+            pageReported = hadPrevious && !echo && !emptied && !cleared && !(stays != nil && (intact || proof))
+            showsPlainText = pageReported && !before.contains(0x7f)
         }
+        if inOrder { showsPlainText = true }
         func has(_ part: [UInt16], at start: Int) -> Bool {
             start >= 0 && start + part.count <= known.count && Array(known[start..<(start + part.count)]) == part
         }
@@ -192,15 +399,29 @@ public struct SwallowedKeysWatch {
             }
             // Lần chèn không rơi vào chỗ con trỏ của lần xem trước (ô giữ chữ mà trang đã báo thì luôn rơi đúng đó), hoặc nó
             // là thứ duy nhất trước con trỏ (ký tự đầu của một ô rỗng — hay của một ô nuốt phím).
-            landedBehind = pending != nil && at != previous?.caret
+            landedBehind = !pending.isEmpty && at != previous?.caret
             alone = shown && at == 0
         }
-        let pair = confirmed && reversed
-        intact = (intact && (unbroken || echoed)) || pair
+        let pair = confirmed && reversed && !keepsText
+        intact = !keepsText && ((intact && (unbroken || echoed || emptied || cleared || stays != nil)) || pair || proof)
         swallowed = pair || (confirmed && intact)
-        plausible = intact || landedBehind || alone
+        plausible = !keepsText && (intact || landedBehind || alone)
         previous = Snapshot(known: known, caret: caret)
-        pending = nil
+        pending = []
+        if stays != nil || cleared, intact { keepsSome = true }
+        if intact, let state = stays ?? (echo && keepsSome ? xterm.state(before) : nil) {
+            xterm.rebase(caret, after: state)
+            previous = Snapshot(known: [], caret: 0)
+        } else if echo {
+            xterm.holdsOnly(before)         // ô vừa bị xoá trắng trước chuỗi này (wterm), hay chưa từng có gì khác
+        } else if emptied {
+            xterm.forget()
+        } else if xterm.unknown, pair, let last {
+            // Chữ thay lúc chưa biết ô là gì còn nằm trong ô (xterm.js giữ nó): trang đã báo tới đúng chỗ trình duyệt đang chèn chữ đoán.
+            let at = caret - last.count
+            xterm.rebase(at, after: nil)
+            previous = Snapshot(known: Array(known[at...]), caret: last.count)
+        }
     }
 
     /// Phím vừa xử lý xong. `inserted`: chuỗi nó đưa vào ô theo cách Chromium có đoán (ký tự của phím đi thẳng, chuỗi bộ gõ
@@ -208,19 +429,169 @@ public struct SwallowedKeysWatch {
     /// vùng thay của chính bộ gõ (đường ô web) — nó không ngắt cặp (xem trên). `keepsFocus`: phím không đưa gì vào ô nhưng
     /// cũng không thể đưa focus đi đâu nếu ô là terminal (⏎, ⌫ không kèm phím bổ trợ) — giữ chuỗi còn nguyên, ngắt cặp.
     /// `unseen`: trước phím này có click / phím tắt bộ gõ không thấy.
-    public mutating func keyEnded(inserted: String?, keepsFocus: Bool = false, transparent: Bool = false, unseen: Bool = false) {
+    /// (Phím bộ gõ giữ lại mà chưa đưa gì vào ô — lần sửa còn chờ trang báo — cũng là "trong suốt".) `enter`: phím là ⏎ — ở một ô giữ
+    /// chữ nó có thể đưa focus sang terminal: `keepsText` phải được thấy lại. `replaced`: trong phím này bộ gõ đã thay chữ có vùng.
+    /// `parts`: các lần chèn làm nên `inserted`, theo thứ tự (nil: một lần).
+    public mutating func keyEnded(inserted: String?, parts: [String]? = nil, keepsFocus: Bool = false, transparent: Bool = false, enter: Bool = false,
+                                  replaced: Bool = false, unseen: Bool = false) {
         keys += 1
         plausible = false
         swallowed = false
+        if enter { keepsText = false }
         let text = inserted.flatMap { $0.isEmpty ? nil : Array($0.utf16) }
         if unseen || (text == nil && !keepsFocus && !transparent) { focusMayHaveMoved() }
-        pending = text
+        if replaced {
+            rangeAwaiting = true
+            xterm.replaced()
+        }
+        pending = text == nil ? [] : (parts ?? [inserted!]).filter { !$0.isEmpty }.map { Array($0.utf16) }
         if let text {
-            older = last
-            last = text
+            for part in pending {
+                older = last
+                last = part
+            }
+            note(text)
+            xterm.inserted(text)
         } else if !transparent {
             older = nil
             last = nil
+            if keepsFocus, enter {                              // ⏎: dòng mới; xterm.js xoá trắng ô nhập
+                typed = []
+                xterm.entered()
+            } else if keepsFocus {                              // ⌫
+                _ = typed.popLast()
+                xterm.backspaced()
+            }
         }
+    }
+}
+
+/// Ô nhập ẩn của XTERM.JS (code-server, ttyd, Cloud Shell, JupyterLab, trang quản trị máy chủ…): thứ gì NẰM LẠI trong đó.
+///
+/// Nó in và chặn phím ở keydown như mọi terminal vẽ trong trang, nhưng không xoá trắng ô nhập (mã nguồn 5.5 và bản chính:
+/// `CoreBrowserTerminal._keyDown` / `_keyPress`, `CompositionHelper`): dấu cách và chữ hoa A–Z được xử lý ở keypress mà không chặn, nên ký tự
+/// ấy vào ô và ở lại; mọi thứ bộ gõ đưa cũng vậy. ⏎, ⌃C, mất focus mới xoá trắng ô. Trang báo về sau mỗi thứ nằm lại: gõ "xin " thì ô ấy chỉ
+/// có " " (Gecko, chữ "i" vừa được bộ gõ soạn hộ: "i " — IME Lab 50999840600), ô giữ chữ thì có trọn "xin ".
+///
+/// `kept`: ô phải có gì nếu là của xterm.js; `whole`: phải có gì nếu nó giữ chữ. Cả hai tính từ `base` — số đơn vị ở đầu ô đã khớp ở các
+/// lần xem trước. Các trạng thái gần đây được nhớ (`past`): trang báo về có khi muộn một hai phím.
+struct XtermField {
+    struct State {
+        let kept: [UInt16]
+        let whole: [UInt16]
+        /// Một ô giữ chữ thì phải có thêm các chữ thường đã gõ: ô chỉ có `kept` là bằng chứng nó nuốt phím.
+        var lacksLetters: Bool { kept != whole }
+    }
+
+    var base = 0
+    /// Vừa ⏎ lúc ô (nếu là của xterm.js) còn giữ gì đó: lần báo kế tiếp có thể là ô vừa bị xoá trắng.
+    var clearing = false
+    private(set) var kept: [UInt16] = []
+    private(set) var whole: [UInt16] = []
+    /// Vừa có lần thay có vùng: không biết trong ô còn gì.
+    private(set) var unknown = false
+    private var past: [State] = []
+
+    /// Ký tự gõ bằng phím mà xterm.js để lại trong ô.
+    static func stays(_ unit: UInt16) -> Bool { unit == 0x20 || (0x41...0x5a).contains(unit) }
+
+    /// `units` vừa được đưa vào ô không kèm vùng thay. `composed`: bằng đường soạn / lệnh chèn chữ — nằm lại dù là ký tự gì.
+    mutating func inserted(_ units: [UInt16], composed: Bool = false) {
+        whole += units
+        guard composed || units.count > 1 || Self.stays(units[0]) else { return }
+        kept += units
+        past.append(State(kept: kept, whole: whole))
+        if past.count > 4 { past.removeFirst() }
+        if kept.count > 256 { unknown = true }              // (trang không báo gì suốt ngần ấy chữ: không phải xterm.js)
+    }
+
+    mutating func replaced() { unknown = true }
+    mutating func backspaced() { _ = whole.popLast() }      // (xterm.js chặn phím ấy: ô của nó không đổi)
+    mutating func entered() {
+        clearing = !kept.isEmpty || base > 0
+        forget()
+    }
+
+    mutating func forget() {
+        kept = []
+        whole = []
+        past = []
+        unknown = false
+    }
+
+    /// Trang báo ô chỉ có đúng `chunk` (từ `base`).
+    mutating func holdsOnly(_ chunk: [UInt16]) {
+        let known = kept.count >= chunk.count && Array(kept.suffix(chunk.count)) == chunk
+        forget()
+        if known { inserted(chunk, composed: true) }
+    }
+
+    /// Trạng thái mà ở đó xterm.js có đúng `before` (chữ từ `base` tới con trỏ, không có gì sau nó).
+    func state(_ before: [UInt16]) -> State? {
+        unknown || before.isEmpty ? nil : past.last { $0.kept == before }
+    }
+
+    /// `count` đơn vị kể từ `base` là chữ đã nằm lại: tính lại từ sau nó. `state`: trạng thái vừa khớp (nil: không rõ).
+    mutating func rebase(_ count: Int, after state: State?) {
+        base += count
+        var rest: State?
+        if let state, kept.starts(with: state.kept), whole.starts(with: state.whole) {
+            rest = State(kept: Array(kept.dropFirst(state.kept.count)), whole: Array(whole.dropFirst(state.whole.count)))
+        }
+        forget()
+        guard let rest else { return }
+        kept = rest.kept
+        whole = rest.whole
+        if !kept.isEmpty { past = [rest] }
+    }
+}
+
+/// Trang (Chromium) còn phím nào chưa xử lý không.
+///
+/// Câu hỏi đồng bộ của bộ gõ (`TextClient.settle`) đi một đường riêng: trang trả lời ngay sau phím nó ĐANG xử lý, không phải sau mọi phím đã
+/// nhận — phím xếp hàng ở chỗ khác. Trang theo kịp nhịp gõ thì hàng luôn rỗng và câu trả lời đúng là "đã xử lý hết"; trang chậm hơn nhịp
+/// gõ thì không: IME Lab 50994751360, mỗi phím làm trang bận 220 ms, trang tụt lại hơn chục phím mà câu hỏi nào cũng được trả lời sau
+/// 217–440 ms — bộ gõ tưởng trang đã xong, chữ đoán của trình duyệt thành "bằng chứng ô nuốt phím", ký tự xoá vào ô thường.
+///
+/// Nên hàng ấy được ước lượng: mỗi phím làm trang bận nhiều nhất bằng quãng lâu nhất gần đây từ lúc một phím được gửi tới lúc câu hỏi sau nó
+/// được trả lời. Câu trả lời chỉ được tin khi theo ước lượng đó hàng đã rỗng lúc phím cuối được gửi (chỉ còn đúng nó phải xử lý), hay lúc
+/// trang trả lời.
+public struct PageQueue {
+    /// Các phím đã gửi từ câu trả lời đáng tin gần nhất (lúc gửi).
+    private var sent: [Double] = []
+    /// Các câu trả lời gần đây: lúc nào, và phím ngay trước nó làm trang bận nhiều nhất bao lâu.
+    private var answers: [(at: Double, cost: Double)] = []
+    /// Câu trả lời cũ hơn thế không còn nói gì về trang lúc này.
+    private static let memory = 5.0
+    /// Câu hỏi được đặt sau phím chừng này (`Session.webSettleAfter`, và trễ của hẹn giờ).
+    private static let lead = 0.008
+    /// Mới hỏi lần đầu: trang bình thường xử lý một phím trong chừng này.
+    private static let usual = 0.02
+
+    public init() {}
+
+    /// Một phím (hay một việc khác trang phải xử lý) vừa được gửi cho trang.
+    public mutating func sent(at now: Double) {
+        sent.append(now)
+        if sent.count > 64 { sent.removeFirst() }
+    }
+
+    /// Trang vừa trả lời câu hỏi đặt lúc `asked`. true: lúc trả lời nó chắc đã xử lý mọi phím gửi trước câu hỏi.
+    public mutating func answered(asked: Double, at now: Double) -> Bool {
+        answers.append((now, min(now - (sent.last ?? asked), now - asked + Self.lead)))
+        answers.removeAll { now - $0.at > Self.memory }
+        let cost = (answers.map(\.cost).max() ?? 0) + 0.001
+        let each = answers.count > 1 ? cost : max(cost, Self.usual)
+        var busy = -Double.infinity, idle = true
+        for t in sent {
+            idle = busy <= t
+            busy = max(busy, t) + each
+        }
+        guard idle || now >= busy else {
+            if !sent.isEmpty { sent.removeFirst() }     // phím nó đang xử lý thì đã xong
+            return false
+        }
+        sent = []
+        return true
     }
 }
