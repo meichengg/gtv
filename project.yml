@@ -15,7 +15,7 @@ packages:
 
 settings:
   base:
-    MARKETING_VERSION: "1.15.6"
+    MARKETING_VERSION: "1.15.7"
     # Số build mặc định = phiên bản (bản build bằng Xcode / IME Lab). build.sh (DMG, install.sh, phát hành) ghi đè
     # CFBundleVersion = YYYYMMDD.HHMMSS và GTVBuildStamp: Sparkle so CFBundleVersion, nên mọi bản phát hành phải qua
     # build.sh (số luôn tăng; bản đã cài có số dạng ngày sẽ không nhận bản có số kiểu 1.12).
@@ -33,6 +33,9 @@ settings:
     DEAD_CODE_STRIPPING: YES
   configs:
     Release:
+      # Xcode tự thêm com.apple.security.get-task-allow (cho phép tiến trình khác gắn trình gỡ lỗi) vào bản ký để chạy thử: bộ gõ
+      # thấy mọi phím người dùng gõ, bản phát hành không được có nó (Apple cũng từ chối notarize).
+      CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
       SWIFT_OPTIMIZATION_LEVEL: "-Osize"
       STRIP_INSTALLED_PRODUCT: YES
       STRIP_STYLE: non-global
