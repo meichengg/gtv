@@ -48,6 +48,8 @@ final class KeyWatch {
     private var lastTerminalRead: Double?
     /// Lúc bộ gõ nhận keyDown gần nhất (mọi ứng dụng): `Hotkey.isCleanTap` hỏi người dùng có gõ gì lúc giữ tổ hợp không.
     private(set) var lastKeyAt: Double = 0
+    /// Thời điểm các keyDown (không tính phím lặp) bộ gõ đã nhận gần đây (`ChordProof`).
+    private(set) var receivedKeys: [Double] = []
     /// Vì sao lần đọc gần nhất báo có ngắt (cho nhật ký sự kiện; rỗng: không có ngắt).
     private(set) var lastReason = ""
 
@@ -175,6 +177,10 @@ final class KeyWatch {
         checkTimer = nil
         let previousStamp = lastKeyAt
         lastKeyAt = event.timestamp
+        if !event.isARepeat {
+            receivedKeys.append(event.timestamp)
+            if receivedKeys.count > 48 { receivedKeys.removeFirst() }
+        }
         let live = LiveInput.shared
         live.endHID()                       // phím tới: InputController đã bỏ lần nhấn phím tắt đổi chế độ (nếu có)
         let previousRead = lastTerminalRead

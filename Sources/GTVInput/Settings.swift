@@ -226,6 +226,15 @@ final class Settings {
         "fun.tw93.kaku", "dorienherremans.com.Iruka",
     ]
 
+    /// Tiến trình của macOS chỉ có ô mật khẩu: màn hình khoá, hộp thoại xin quyền quản trị, hộp thoại Touch ID / mật khẩu. macOS 27
+    /// để nguyên bộ gõ đang chọn ở đó (các bản trước chuyển sang ABC), nên phím mật khẩu đi qua GTV: ô không cho đọc chữ, bộ gõ
+    /// giữ phím chữ lại rồi chèn sau còn phím số đi thẳng (gõ nhanh là đảo thứ tự), và Telex đổi hẳn "w" thành "ư" (máy người
+    /// dùng, 12/2026). Ở đây GTV không xử lý phím nào và không ghi nhật ký phím nào — kể cả loại phím: chuỗi "chữ, số, chữ" là
+    /// hình dạng của mật khẩu.
+    static let passwordHosts: Set<String> = [
+        "com.apple.loginwindow", "com.apple.SecurityAgent", "com.apple.LocalAuthenticationRemoteService",
+    ]
+
     /// Mọi terminal (kể cả terminal chưa kiểm chứng, chỉ dùng gạch chân): khi gõ có gạch chân thì chốt sớm phần
     /// không còn đổi được để shell thấy chữ ngay (xem `Session.handle(earlyCommit:)`).
     static let terminalApps: Set<String> = knownTerminals.union(defaultMarkedApps)
