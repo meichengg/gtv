@@ -2,11 +2,11 @@ import AppKit
 
 /// Nhận biết bộ công cụ giao diện của ứng dụng để chọn cách gõ hợp (một lần cho mỗi ứng dụng, ở luồng nền):
 /// - Qt (Telegram Desktop, OBS…): cách thay riêng khi chuỗi thay vào trùng phím vừa bấm (xem `Session.replace`).
-/// - Qt 5 (VLC 3, KeePassXC, Wireshark, VirtualBox 6…): ô luôn báo con trỏ ở 0 và bỏ qua vùng cần thay
-///   (qnsview_complextext.mm) — chỉ gõ được bằng marked text.
+/// - Qt trước 6.2 (VLC 3, KeePassXC, VirtualBox 6, ứng dụng PyQt5…): ô luôn báo con trỏ ở 0 và bỏ qua vùng cần thay
+///   (qnsview_complextext.mm: `Q_UNUSED(replacementRange)` tới hết 6.1) — chỉ gõ được bằng marked text.
 /// - LibreOffice (VCL): con trỏ luôn báo ở 0 — marked text.
 /// - Emacs (bản NS) và MacVim: bỏ qua vùng cần thay — marked text.
-/// - GTK 3 / 4 (CherryTree, GIMP, Inkscape 1.x…, gdk/quartz): con trỏ giả, chỉ dùng độ dài vùng thay, mỗi phím chỉ giữ lần chèn
+/// - GTK 2 / 3 / 4 (GIMP, CherryTree, Inkscape 1.x…, gdk/quartz): con trỏ giả, chỉ dùng độ dài vùng thay, mỗi phím chỉ giữ lần chèn
 ///   chữ cuối cùng — marked text, chữ chốt từ gửi cùng phím kết thúc từ (`combinedCommit`).
 /// - winit (egui/eframe, iced, Alacritty…): bỏ chữ chèn khi không có marked text, nuốt phím ngay sau lần chốt — marked text,
 ///   `combinedCommit`, gỡ marked text sau mỗi lần chốt. View báo vùng chọn là {NSNotFound, 0}, và InputMethodKit trả lời
@@ -25,6 +25,8 @@ import AppKit
 ///
 /// Dấu hiệu: framework / thư viện trong gói, hoặc chuỗi trong file chạy (Qt liên kết tĩnh như Telegram: tên lớp "QNSView";
 /// Qt 5: "qt_version_tag_5"; GTK: đường dẫn thư viện; winit: lớp "WinitView"; SwiftTerm: "_TtC9SwiftTerm12TerminalView").
+/// Chương trình không có gói (GTK / Qt cài bằng Homebrew) và chương trình Python (mọi giao diện chung một mã "Python"): xem
+/// thư viện nào đã được nạp vào chính tiến trình (`scanProcess`).
 /// Trong lúc chưa có kết quả thì coi như ứng dụng thường.
 enum AppToolkit {
     struct Profile: Equatable, Sendable, CustomStringConvertible {
@@ -51,9 +53,14 @@ enum AppToolkit {
         /// Firefox, Zen, LibreWolf, Thunderbird (Gecko, XUL): ô web khai báo đúng 4 thuộc tính như Chromium và cũng trả lời bộ gõ
         /// từ một bộ đệm phía trình duyệt — đi đường `Session.handleWeb` với các khác biệt của Gecko (`Session.webGuessFree`).
         var gecko = false
+        /// Ứng dụng tự khai là trình duyệt web: gói của nó nhận mở liên kết http / https (Info.plist, `CFBundleURLTypes`).
+        /// Chrome, Brave, Edge, Arc, Vivaldi, Cốc Cốc, Helium, Firefox, Zen, LibreWolf… đều khai; ứng dụng Electron (VS Code,
+        /// Claude, Zalo, Discord…) và Thunderbird thì không. Chỉ ở trình duyệt ô web mới được theo dõi xem có NUỐT phím không
+        /// (terminal vẽ trong trang — `SwallowedKeysWatch`, `GeckoSwallowWatch`).
+        var browser = false
 
         var description: String {
-            "qt=\(qt) gtk=\(gtk) winit=\(winit) gecko=\(gecko) markedOnly=\(markedOnly) combined=\(combinedCommit) flutter=\(flutter)/\(flutterTerminal) swiftTerm=\(swiftTerm)"
+            "qt=\(qt) gtk=\(gtk) winit=\(winit) gecko=\(gecko) browser=\(browser) markedOnly=\(markedOnly) combined=\(combinedCommit) flutter=\(flutter)/\(flutterTerminal) swiftTerm=\(swiftTerm)"
         }
     }
 
@@ -72,21 +79,26 @@ enum AppToolkit {
     /// dụng đã đo: egui bản mới (Serein, 0.37) tính chữ có dấu là chữ, ⌥⌫ ở đó đúng sẵn.
     static let asciiWordApps: Set<String> = ["dev.RustCord.RustCord"]
 
-    /// Trình duyệt Chromium mà ô web được theo dõi xem có NUỐT phím không (terminal vẽ trong trang — fx.sh; xem
-    /// `SwallowedKeysWatch`): ô nào có bằng chứng thì gõ kiểu terminal, mọi ô khác đi đúng đường ô web như cũ. Chỉ trình duyệt
-    /// người dùng báo và đã chạy trên IME Lab bằng chính bản đó (Helium 0.23, Chromium 159).
-    static let swallowTerminalBrowsers: Set<String> = ["net.imput.helium"]
+    /// Gói ứng dụng khai nhận liên kết http / https (xem `Profile.browser`).
+    private static func opensWebLinks(_ app: URL) -> Bool {
+        let plist = app.appendingPathComponent("Contents/Info.plist")
+        guard let info = NSDictionary(contentsOf: plist), let types = info["CFBundleURLTypes"] as? [[String: Any]] else {
+            return false
+        }
+        return types.contains { type in
+            (type["CFBundleURLSchemes"] as? [String] ?? []).contains { ["http", "https"].contains($0.lowercased()) }
+        }
+    }
 
-    /// Trình duyệt Gecko được theo dõi bằng dấu mốc (`GeckoSwallowWatch`): Gecko không trả lời được câu hỏi đồng bộ nào và
-    /// bộ đệm của nó không có chữ tự đoán, nên bằng chứng ô nuốt phím phải lấy bằng một ký tự không bề rộng soạn rồi huỷ.
-    /// Chỉ trình duyệt người dùng báo và đã chạy trên IME Lab (Zen). Firefox cùng mã nhập liệu, IME Lab chạy nó bằng
-    /// SWALLOW=all, nhưng chưa ai báo nên chưa bật.
-    static let swallowTerminalGeckoBrowsers: Set<String> = ["app.zen-browser.zen"]
+    /// Mã của trình thông dịch Python (Homebrew, python.org, Xcode): ứng dụng nào chạy bằng nó cũng mang mã này.
+    private static let interpreters: Set<String> = ["org.python.python", "com.apple.python3"]
+    private static var processes: [ProcessImages.Key: Profile] = [:]
 
     /// Hồ sơ của ứng dụng; lần đầu thì bắt đầu kiểm tra ở luồng nền và tạm coi như ứng dụng thường.
     static func profile(_ bundleID: String) -> Profile {
+        if bundleID.isEmpty || interpreters.contains(bundleID) { return processProfile(bundleID) }
         if let known = cache[bundleID] { return known }
-        guard !bundleID.isEmpty, !pending.contains(bundleID) else { return Profile() }
+        guard !pending.contains(bundleID) else { return Profile() }
         let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.bundleURL
             ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
         guard let app else {
@@ -110,70 +122,100 @@ enum AppToolkit {
         return quick
     }
 
-    /// Phần nhận biết chỉ cần xem file có trong gói không.
-    private static func detectFiles(_ app: URL, bundleID: String) -> Profile {
-        var p = Profile(markedOnly: markedBundleIDs.contains(bundleID))
-        let fm = FileManager.default
-        let contents = app.path + "/Contents/"
-        let frameworks = contents + "Frameworks/"
-        if fm.fileExists(atPath: contents + "MacOS/XUL") { p.gecko = true }
-        if fm.fileExists(atPath: frameworks + "libvcllo.dylib") { p.markedOnly = true }
-        for name in ["QtCore.framework", "QtGui.framework"] where fm.fileExists(atPath: frameworks + name) {
-            p.qt = true
-            if fm.fileExists(atPath: frameworks + name + "/Versions/5") { p.markedOnly = true }
-        }
-        if fm.fileExists(atPath: frameworks + "FlutterMacOS.framework") { p.flutter = true }
-        if fm.fileExists(atPath: frameworks + "SwiftTerm.framework") { p.swiftTerm = true }
-        for dir in [frameworks, contents + "Resources/lib/"] {
-            let names = (try? fm.contentsOfDirectory(atPath: dir)) ?? []
-            if names.contains(where: { $0.hasPrefix("libgtk-3") || $0.hasPrefix("libgdk-3") || $0.hasPrefix("libgtk-4") }) {
-                p.gtk = true
+    /// Hồ sơ của một chương trình không nhận ra được theo gói: theo tiến trình đang nhận phím.
+    private static func processProfile(_ bundleID: String) -> Profile {
+        guard let process = ProcessImages.front(bundleID) else { return Profile() }
+        if let known = processes[process] { return known }
+        processes[process] = Profile()          // tạm coi như ứng dụng thường, quét một lần
+        queue.async {
+            let result = scanProcess(process.pid)
+            DispatchQueue.main.async {
+                processes[process] = result
+                if processes.count > 64 { processes = [process: result] }
+                if result != Profile() { DebugLog.write("tiến trình \(process.pid) (\(bundleID.isEmpty ? "không có gói" : bundleID)): \(result)") }
             }
         }
-        if p.gtk {
-            p.markedOnly = true
-            p.combinedCommit = true
-            p.trustMarked = true
+        return Profile()
+    }
+
+    /// Bộ công cụ theo các thư viện đã nạp vào tiến trình.
+    private static func scanProcess(_ pid: pid_t) -> Profile {
+        var p = Profile()
+        let hit = ProcessImages.first(pid) { path in
+            let name = path[(path.lastIndex(of: "/").map(path.index(after:)) ?? path.startIndex)...]
+            return isGTK(name) || isQtGui(name)
         }
+        guard let hit else { return p }
+        if isGTK(hit[(hit.lastIndex(of: "/").map(hit.index(after:)) ?? hit.startIndex)...]) {
+            p.gtk = true
+        } else {
+            p.qt = true
+            p.markedOnly = ignoresRange(qt: URL(fileURLWithPath: hit))
+        }
+        finish(&p)
         return p
     }
 
-    private static func detect(_ app: URL, bundleID: String) -> Profile {
-        var p = Profile(markedOnly: markedBundleIDs.contains(bundleID))
-        guard let bundle = Bundle(url: app) else { return p }
+    private static func isGTK<S: StringProtocol>(_ name: S) -> Bool {
+        ["libgtk-3", "libgdk-3", "libgtk-4", "libgtk-quartz-2", "libgdk-quartz-2"].contains { name.hasPrefix($0) }
+    }
+
+    /// Thư viện QtGui: file trong framework ("QtGui") hay thư viện rời (libQt5Gui.5.dylib, libQt6Gui.6.4.3.dylib).
+    private static func isQtGui<S: StringProtocol>(_ name: S) -> Bool {
+        name == "QtGui" || name.hasPrefix("libQt5Gui.") || name.hasPrefix("libQt6Gui.") || name.hasPrefix("libQt5Core.")
+            || name.hasPrefix("libQt6Core.")
+    }
+
+    /// Bản Qt này bỏ qua vùng cần thay (trước 6.2). Không đọc được số hiệu bản: coi như bản mới.
+    private static func ignoresRange(qt library: URL) -> Bool {
+        guard let version = dylibVersion(library) else { return library.path.contains("/Versions/5") || library.lastPathComponent.hasPrefix("libQt5") }
+        return version < (6, 2)
+    }
+
+    /// Số hiệu bản ghi trong thư viện (LC_ID_DYLIB, "current version"), của kiến trúc đầu tiên trong file.
+    private static func dylibVersion(_ url: URL) -> (Int, Int)? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        func read(_ offset: UInt64, _ count: Int) -> Data? {
+            guard (try? handle.seek(toOffset: offset)) != nil, let d = try? handle.read(upToCount: count), d.count == count else { return nil }
+            return d
+        }
+        func word(_ d: Data, _ at: Int, big: Bool = false) -> UInt32? {
+            guard at >= 0, at + 4 <= d.count else { return nil }
+            let b = [UInt8](d[(d.startIndex + at)..<(d.startIndex + at + 4)])
+            let v = b.enumerated().reduce(UInt32(0)) { $0 | UInt32($1.element) << (8 * UInt32($1.offset)) }
+            return big ? v.byteSwapped : v
+        }
+        guard let magic = read(0, 4) else { return nil }
+        var base: UInt64 = 0
+        if word(magic, 0, big: true) == 0xcafebabe, let fat = read(8, 20), let offset = word(fat, 8, big: true) {
+            base = UInt64(offset)                       // file nhiều kiến trúc: lấy kiến trúc đầu
+        }
+        guard let header = read(base, 32), word(header, 0) == 0xfeedfacf, let count = word(header, 16),
+              let size = word(header, 20), size < 1 << 20, let commands = read(base + 32, Int(size)) else { return nil }
+        var at = 0
+        for _ in 0..<min(count, 4096) {
+            guard let command = word(commands, at), let length = word(commands, at + 4), length >= 8 else { return nil }
+            if command == 0xd, let version = word(commands, at + 16) {      // LC_ID_DYLIB: tên, giờ dựng, current version
+                return (Int(version >> 16), Int(version >> 8 & 0xff))
+            }
+            at += Int(length)
+        }
+        return nil
+    }
+
+    /// Qt trong thư mục thư viện của gói: framework (bản chính thức) hay thư viện rời (010 Editor, ứng dụng dựng bằng CMake / vcpkg).
+    private static func bundledQt(_ frameworks: String) -> URL? {
         let fm = FileManager.default
-        let contents = bundle.bundlePath + "/Contents/"
-        let frameworks = contents + "Frameworks/"
-        if fm.fileExists(atPath: contents + "MacOS/XUL") { p.gecko = true }
-        if fm.fileExists(atPath: frameworks + "libvcllo.dylib") { p.markedOnly = true }      // LibreOffice
-        for name in ["QtCore.framework", "QtGui.framework"] where fm.fileExists(atPath: frameworks + name) {
-            p.qt = true
-            if fm.fileExists(atPath: frameworks + name + "/Versions/5") { p.markedOnly = true }
+        for name in ["QtGui", "QtCore"] where fm.fileExists(atPath: frameworks + name + ".framework") {
+            return URL(fileURLWithPath: frameworks + name + ".framework/" + name)
         }
-        if fm.fileExists(atPath: frameworks + "FlutterMacOS.framework") {
-            p.flutter = true
-            // Snapshot Dart (AOT) giữ tên gói; bản build --obfuscate thì không thấy (coi như không có terminal).
-            p.flutterTerminal = !search(URL(fileURLWithPath: frameworks + "App.framework/App"), for: ["package:xterm/"]).isEmpty
-        }
-        // GTK đóng gói bằng gtk-mac-bundler để thư viện ở Contents/Resources/lib.
-        for dir in [frameworks, contents + "Resources/lib/"] {
-            let names = (try? fm.contentsOfDirectory(atPath: dir)) ?? []
-            if names.contains(where: { $0.hasPrefix("libgtk-3") || $0.hasPrefix("libgdk-3") || $0.hasPrefix("libgtk-4") }) {
-                p.gtk = true
-            }
-        }
-        if fm.fileExists(atPath: frameworks + "SwiftTerm.framework") { p.swiftTerm = true }
-        if let exe = bundle.executableURL {
-            let found = search(exe, for: ["QNSView", "qt_version_tag_5", "libgtk-3.0", "libgdk-3.0", "libgtk-4.", "WinitView",
-                                          "_TtC9SwiftTerm12TerminalView"])
-            if !p.qt, found.contains("QNSView") {
-                p.qt = true
-                if found.contains("qt_version_tag_5") { p.markedOnly = true }
-            }
-            if !found.isDisjoint(with: ["libgtk-3.0", "libgdk-3.0", "libgtk-4."]) { p.gtk = true }
-            if found.contains("WinitView") { p.winit = true }
-            if found.contains("_TtC9SwiftTerm12TerminalView") { p.swiftTerm = true }
-        }
+        let names = (try? fm.contentsOfDirectory(atPath: frameworks)) ?? []
+        return names.first(where: isQtGui).map { URL(fileURLWithPath: frameworks + $0) }
+    }
+
+    /// Các cờ suy ra từ bộ công cụ đã nhận biết.
+    private static func finish(_ p: inout Profile) {
         if p.gtk || p.winit {
             p.markedOnly = true
             p.combinedCommit = true
@@ -186,6 +228,67 @@ enum AppToolkit {
         // xterm.dart: mỗi lần insertText là một lần cập nhật gửi lên Dart, ô chỉ đặt lại về rỗng sau đó (bất đồng bộ) — chốt từ
         // rồi để AppKit chèn dấu cách là hai lần cập nhật cùng gốc rỗng: shell nhận cả từ hai lần ("việtviệt").
         if p.flutterTerminal { p.combinedCommit = true }
+    }
+
+    /// Phần nhận biết chỉ cần xem file có trong gói không.
+    private static func detectFiles(_ app: URL, bundleID: String) -> Profile {
+        var p = Profile(markedOnly: markedBundleIDs.contains(bundleID))
+        let fm = FileManager.default
+        let contents = app.path + "/Contents/"
+        let frameworks = contents + "Frameworks/"
+        if fm.fileExists(atPath: contents + "MacOS/XUL") { p.gecko = true }
+        p.browser = opensWebLinks(app)
+        if fm.fileExists(atPath: frameworks + "libvcllo.dylib") { p.markedOnly = true }
+        if let qt = bundledQt(frameworks) {
+            p.qt = true
+            if ignoresRange(qt: qt) { p.markedOnly = true }
+        }
+        if fm.fileExists(atPath: frameworks + "FlutterMacOS.framework") { p.flutter = true }
+        if fm.fileExists(atPath: frameworks + "SwiftTerm.framework") { p.swiftTerm = true }
+        for dir in [frameworks, contents + "Resources/lib/"] {
+            let names = (try? fm.contentsOfDirectory(atPath: dir)) ?? []
+            if names.contains(where: isGTK) { p.gtk = true }
+        }
+        finish(&p)
+        return p
+    }
+
+    private static func detect(_ app: URL, bundleID: String) -> Profile {
+        var p = Profile(markedOnly: markedBundleIDs.contains(bundleID))
+        guard let bundle = Bundle(url: app) else { return p }
+        let fm = FileManager.default
+        let contents = bundle.bundlePath + "/Contents/"
+        let frameworks = contents + "Frameworks/"
+        if fm.fileExists(atPath: contents + "MacOS/XUL") { p.gecko = true }
+        p.browser = opensWebLinks(app)
+        if fm.fileExists(atPath: frameworks + "libvcllo.dylib") { p.markedOnly = true }      // LibreOffice
+        if let qt = bundledQt(frameworks) {
+            p.qt = true
+            if ignoresRange(qt: qt) { p.markedOnly = true }
+        }
+        if fm.fileExists(atPath: frameworks + "FlutterMacOS.framework") {
+            p.flutter = true
+            // Snapshot Dart (AOT) giữ tên gói; bản build --obfuscate thì không thấy (coi như không có terminal).
+            p.flutterTerminal = !search(URL(fileURLWithPath: frameworks + "App.framework/App"), for: ["package:xterm/"]).isEmpty
+        }
+        // GTK đóng gói bằng gtk-mac-bundler để thư viện ở Contents/Resources/lib.
+        for dir in [frameworks, contents + "Resources/lib/"] {
+            let names = (try? fm.contentsOfDirectory(atPath: dir)) ?? []
+            if names.contains(where: isGTK) { p.gtk = true }
+        }
+        if fm.fileExists(atPath: frameworks + "SwiftTerm.framework") { p.swiftTerm = true }
+        if let exe = bundle.executableURL {
+            let found = search(exe, for: ["QNSView", "qt_version_tag_5", "libgtk-3.0", "libgdk-3.0", "libgtk-4.", "WinitView",
+                                          "libgtk-quartz-2.", "_TtC9SwiftTerm12TerminalView"])
+            if !p.qt, found.contains("QNSView") {
+                p.qt = true
+                if found.contains("qt_version_tag_5") { p.markedOnly = true }
+            }
+            if !found.isDisjoint(with: ["libgtk-3.0", "libgdk-3.0", "libgtk-4.", "libgtk-quartz-2."]) { p.gtk = true }
+            if found.contains("WinitView") { p.winit = true }
+            if found.contains("_TtC9SwiftTerm12TerminalView") { p.swiftTerm = true }
+        }
+        finish(&p)
         return p
     }
 
