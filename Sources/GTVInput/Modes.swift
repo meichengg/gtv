@@ -1,6 +1,7 @@
 import AppKit
 import Carbon
 import InputMethodKit
+import VietEngine
 
 /// Chế độ Tiếng Việt / Tiếng Anh của GTV.
 ///
@@ -25,7 +26,11 @@ final class Modes {
     /// Từ lúc tạm dừng (khoá / ngủ) đã thấy màn hình khoá hiện chưa (xem `pollUnlock`).
     private var lockSeen = false
     /// GTV có đang được chọn không, bỏ qua lần đổi sang ABC do màn hình khoá (để khôi phục khi mở khoá).
-    private var gtvInUse = InputSources.isGTVSelected
+    /// Nhớ qua các lần chạy: bộ gõ được thay (cập nhật) đúng lúc máy đang khoá, màn hình khoá giữ ABC — tiến trình mới mà coi là
+    /// "người dùng không dùng GTV" thì mở khoá xong máy ở lại ABC.
+    private var gtvInUse = InputSources.isGTVSelected || (lockScreenShowing && UserDefaults.standard.bool(forKey: "gtvInUse")) {
+        didSet { if gtvInUse != oldValue { UserDefaults.standard.set(gtvInUse, forKey: "gtvInUse") } }
+    }
     /// Máy đang khoá màn hình hoặc đang ngủ: không coi các lần đổi bộ gõ lúc này là do người dùng.
     private var suspended = false
     /// Đổi sang bộ gõ khác chỉ được ghi nhận sau một lúc: khi gập máy, macOS có thể chuyển sang ABC
@@ -60,6 +65,34 @@ final class Modes {
     private var awaitingFirstReport = false
     /// Quá bấy nhiêu giây sau lần gắn mà chưa có lời báo nào thì thôi chờ.
     private static let firstReportWindow: TimeInterval = 5
+    /// Phím tắt vừa đổi Việt → Anh mà chưa gõ phím nào từ đó (`UnusedToggle`): chuyển ứng dụng ngay sau đó thì đấy là ⌘Tab
+    /// bấm hụt thành ⌘⇧, quay về tiếng Việt.
+    private var unused = UnusedToggle()
+    /// Quy tắc trên có đang dùng không: tắt hẳn khi người dùng đã một lần bấm lại phím tắt rồi gõ tiếp ở tiếng Anh ngay sau khi
+    /// GTV quay về tiếng Việt (họ muốn tiếng Anh thật).
+    private static var slipGuard: Bool {
+        get { UserDefaults.standard.object(forKey: "hotkeySlipGuard") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "hotkeySlipGuard") }
+    }
+    /// Lần nhấn phím tắt chưa chắc là nhấn trơn (macOS 27, phím tới từ điều khiển từ xa: chưa biết có phím chữ nào xen vào không), chờ đối chiếu bộ đếm hệ
+    /// thống. `applied`: chế độ đã được đổi (nhấn rất nhanh, hay người dùng đã gõ tiếp) — `change`: số lần đổi chế độ lúc đó.
+    private struct PendingTap {
+        let proof: ChordProof
+        let serial: Int
+        var applied = false
+        var change = 0
+        var clean: Bool?
+    }
+    private var pendingTap: PendingTap?
+    /// Lúc bộ gõ nhận tổ hợp đủ phím của lần nhấn phím tắt gần nhất.
+    private var chordArmedAt: TimeInterval = 0
+    private var tapSerial = 0
+    private var modeChanges = 0
+    /// Công cụ khác đang giành chế độ với GTV (`ModeContest`).
+    private var contest = ModeContest()
+    /// Lần rời GTV gần nhất là lúc secure input đang bật (ô mật khẩu), và số lần đã chờ thêm vì nó chưa tắt.
+    private var leftForSecureInput = false
+    private var secureWaits = 0
 
     private init() {
         // Giữ chế độ người dùng chọn lần trước (bộ gõ có thể khởi động lại khi cập nhật, hay khi đang ở ABC).
@@ -86,9 +119,13 @@ final class Modes {
             self?.resume("mở khoá")
         }
         let wnc = NSWorkspace.shared.notificationCenter
-        wnc.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
+        wnc.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] n in
             self?.appActivatedAt = Self.now
             LiveInput.shared.keep(for: Self.activationWindow + 0.5)   // xem `userInput(since:)`
+            self?.contest.reset()
+            if let app = (n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier {
+                self?.undoSlip(arrivedIn: app)
+            }
         }
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
                      NSWorkspace.sessionDidResignActiveNotification] {
@@ -102,13 +139,15 @@ final class Modes {
                 self?.resume(n.name.rawValue)
             }
         }
+        UserDefaults.standard.set(gtvInUse, forKey: "gtvInUse")
+        if Self.lockScreenShowing { suspend("khởi động lúc màn hình đang khoá") }
     }
 
     /// Hạn tự dò màn hình khoá sau mỗi lần tạm dừng.
     private static let lockWatch: TimeInterval = 12 * 3600
 
     private func suspend(_ reason: String) {
-        DebugLog.event("tạm dừng theo dõi (\(reason)), gtvInUse=\(gtvInUse), hiện tại=\(InputSources.currentID ?? "-")")
+        DebugLog.mode("tạm dừng theo dõi (\(reason)), gtvInUse=\(gtvInUse), hiện tại=\(InputSources.currentID ?? "-")")
         suspended = true
         pendingLeaveGTV?.cancel()
         pendingLeaveGTV = nil
@@ -122,7 +161,7 @@ final class Modes {
     /// khoá hiện lâu hơn rồi mới nhập mật khẩu thì GTV kẹt ở trạng thái tạm dừng, mở khoá xong vẫn ở ABC).
     private func resume(_ reason: String) {
         let locked = Self.lockScreenShowing
-        DebugLog.event("tiếp tục (\(reason)), màn hình khoá=\(locked), gtvInUse=\(gtvInUse), hiện tại=\(InputSources.currentID ?? "-")")
+        DebugLog.mode("tiếp tục (\(reason)), màn hình khoá=\(locked), gtvInUse=\(gtvInUse), hiện tại=\(InputSources.currentID ?? "-")")
         if locked {
             watchLock(seen: true)
             return
@@ -147,7 +186,7 @@ final class Modes {
         if lockSeen, !showing {
             unlockDeadline = nil
             lockSeen = false
-            DebugLog.event("màn hình đã hết khoá")
+            DebugLog.mode("màn hình đã hết khoá")
             unlocked()
         } else if suspended, Date() < deadline {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.pollUnlock() }
@@ -166,7 +205,7 @@ final class Modes {
 
     private func restoreGTV() {
         guard gtvInUse, !suspended, !Self.lockScreenShowing, !InputSources.isGTVSelected else { return }
-        DebugLog.event("khôi phục GTV (\(vietnamese ? "vi" : "en")), đang ở \(InputSources.currentID ?? "-")")
+        DebugLog.mode("khôi phục GTV (\(vietnamese ? "vi" : "en")), đang ở \(InputSources.currentID ?? "-")")
         select(vietnamese ? InputSources.vietnameseID : InputSources.englishID)
     }
 
@@ -207,7 +246,7 @@ final class Modes {
         let own = InputSources.currentID.map(ownSelection) ?? false
         if !own { KeyWatch.shared.rebase() }
         let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? clientBundleID
-        DebugLog.event("bộ gõ đổi -> \(InputSources.currentID ?? "-"), front=\(front), tạm dừng=\(suspended)")
+        DebugLog.mode("bộ gõ đổi -> \(InputSources.currentID ?? "-"), front=\(front), tạm dừng=\(suspended)")
         let wasGTV = lastSourceIsGTV
         lastSourceIsGTV = InputSources.isGTVSelected
         sourceNotified = true
@@ -218,9 +257,11 @@ final class Modes {
             watchLock(seen: true)
         }
         if wasGTV && !lastSourceIsGTV {
+            leftForSecureInput = IsSecureEventInputEnabled()
+            secureWaits = 0
             leftGTVBySystem = suspended || front == "com.apple.loginwindow" || Self.isScreenLocked
-                || IsSecureEventInputEnabled() || appSwitchedBySystem
-            DebugLog.event("rời GTV: \(leftGTVBySystem ? "do hệ thống" : "người dùng chọn bộ gõ khác")")
+                || leftForSecureInput || appSwitchedBySystem
+            DebugLog.mode("rời GTV: \(leftGTVBySystem ? "do hệ thống" : "người dùng chọn bộ gõ khác")")
         }
         if !suspended && front != "com.apple.loginwindow" && !Self.isScreenLocked {
             pendingLeaveGTV?.cancel()
@@ -228,21 +269,7 @@ final class Modes {
             if InputSources.isGTVSelected {
                 gtvInUse = true
             } else if gtvInUse {
-                // Người dùng tự chọn bộ gõ khác? Chỉ tin sau 3 giây không có khoá/ngủ.
-                let work = DispatchWorkItem { [weak self] in
-                    guard let self, !self.suspended, !InputSources.isGTVSelected else { return }
-                    if Self.lockScreenShowing {
-                        // Lần đổi sang ABC tới trước khi màn hình kịp báo khoá, và thông báo khoá không tới: không phải người
-                        // dùng rời GTV.
-                        self.suspend("màn hình khoá sau khi rời GTV, chưa có thông báo")
-                        self.watchLock(seen: true)
-                        return
-                    }
-                    self.gtvInUse = false
-                    DebugLog.event("ghi nhận: người dùng đã rời GTV")
-                }
-                pendingLeaveGTV = work
-                DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: work)
+                confirmLeaveGTV()
             }
         }
         guard InputSources.isGTVSelected, let id = InputSources.currentID else { return }
@@ -261,6 +288,32 @@ final class Modes {
             return
         }
         adopt(id == InputSources.vietnameseID, from: "thông báo đổi bộ gõ", returning: !wasGTV)
+    }
+
+    /// Người dùng tự chọn bộ gõ khác? Chỉ tin sau 3 giây không có khoá / ngủ.
+    private func confirmLeaveGTV() {
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.suspended, !InputSources.isGTVSelected else { return }
+            if Self.lockScreenShowing {
+                // Lần đổi sang ABC tới trước khi màn hình kịp báo khoá, và thông báo khoá không tới: không phải người dùng rời
+                // GTV.
+                self.suspend("màn hình khoá sau khi rời GTV, chưa có thông báo")
+                self.watchLock(seen: true)
+                return
+            }
+            // Còn trong ô mật khẩu đã làm hệ thống chuyển sang ABC (gõ mật khẩu lâu hơn 3 giây): không phải người dùng rời GTV
+            // — ghi nhận vậy thì khoá máy lúc đó, mở khoá xong máy ở lại ABC. Chờ thêm, tối đa một phút: "Secure Keyboard Entry"
+            // của terminal thì bật suốt.
+            if self.leftForSecureInput, IsSecureEventInputEnabled(), self.secureWaits < 20 {
+                self.secureWaits += 1
+                self.confirmLeaveGTV()
+                return
+            }
+            self.gtvInUse = false
+            DebugLog.mode("ghi nhận: người dùng đã rời GTV")
+        }
+        pendingLeaveGTV = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: work)
     }
 
     private static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
@@ -297,6 +350,10 @@ final class Modes {
         !clientBundleID.isEmpty && activatedAt >= appActivatedAt ? clientBundleID : front
     }
 
+    private var currentApp: String {
+        currentApp(front: NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? clientBundleID)
+    }
+
     /// Chọn chế độ của GTV (ghi lại để thông báo đổi bộ gõ do chính lần chọn này gây ra không bị coi là người dùng đổi).
     private func select(_ id: String) {
         let now = Self.now
@@ -320,8 +377,11 @@ final class Modes {
     /// — GTV chọn lại chế độ cũ — rồi mới báo chế độ người dùng chọn; lời báo cho lần GTV chọn tới sau cùng, lab
     /// 42055281996): giữ lựa chọn của người dùng, chọn lại cho khớp.
     private func ownSelectionArrived(_ id: String, from source: String) {
-        guard (id == InputSources.vietnameseID) != vietnamese else { return }
-        DebugLog.event("giữ chế độ \(vietnamese ? "vi" : "en"): \(id == InputSources.vietnameseID ? "vi" : "en") là lần GTV tự chọn (\(source))")
+        guard (id == InputSources.vietnameseID) != vietnamese else {
+            contest.regained()
+            return
+        }
+        DebugLog.mode("giữ chế độ \(vietnamese ? "vi" : "en"): \(id == InputSources.vietnameseID ? "vi" : "en") là lần GTV tự chọn (\(source))")
         syncSystemMode()
     }
 
@@ -373,18 +433,141 @@ final class Modes {
         } else if firstReport, !Self.userInput(since: activatedAt, clicks: false) {
             reason = "lời báo đầu tiên của ô vừa gắn (\(clientBundleID), muộn \(String(format: "%.2f", Self.now - activatedAt)) s)"
         }
+        if let given = reason, contest.rejects(on, at: Self.now) {
+            // Một công cụ khác giữ chế độ này: lần thứ ba GTV chọn lại chế độ của mình thì nó lại chọn chế độ của nó.
+            DebugLog.mode("thôi giành chế độ: \(on ? "vi" : "en") cứ được chọn lại (\(source), \(given))")
+            reason = nil
+        }
         if let reason {
-            DebugLog.event("giữ chế độ \(vietnamese ? "vi" : "en"): bỏ qua \(on ? "vi" : "en") do hệ thống chọn (\(source), \(reason))")
+            DebugLog.mode("giữ chế độ \(vietnamese ? "vi" : "en"): bỏ qua \(on ? "vi" : "en") do hệ thống chọn (\(source), \(reason))")
             rejected = (on, Self.now)
             LiveInput.shared.keep(for: 2.5)                       // xem `userInput(since:)`
             syncSystemMode()
             return
         }
-        DebugLog.event("chế độ -> \(on ? "vi" : "en") (\(source)\(returning ? ", người dùng chọn lại GTV" : ""))")
+        DebugLog.mode("chế độ -> \(on ? "vi" : "en") (\(source)\(returning ? ", người dùng chọn lại GTV" : ""))")
         rejected = nil
+        contest.reset()
+        pendingTap = nil
         let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? clientBundleID
         if !isExcluded(currentApp(front: front)) { restoreVietnamese = false }   // người dùng đã chọn: không khôi phục đè lên
         set(on, updateSystem: false)
+    }
+
+    /// Bộ gõ nhận một keyDown (`plain`: không kèm ⌘ / ⌃ / ⌥), trước khi xử lý nó: chế độ vừa đổi bằng phím tắt (nếu có) đã được
+    /// dùng — phím tắt còn đang chờ đối chiếu thì có tác dụng ngay từ phím này.
+    func keyTyped(plain: Bool) {
+        if plain, let p = pendingTap, !p.applied {
+            if Self.now >= p.proof.readAt { checkTap(p.serial) } else { applyPendingTap() }
+        }
+        guard unused.keyTyped() else { return }
+        DebugLog.mode("người dùng bấm lại phím tắt rồi gõ ở en: thôi coi phím tắt trước lúc chuyển ứng dụng là bấm hụt")
+        Self.slipGuard = false
+    }
+
+    /// Phím bổ trợ chính của phím tắt (⌘ của ⌘⇧) được nhấn một mình lúc `t` (`Hotkey.time(of:)`: giờ của sự kiện — tính lúc nhận thì
+    /// ⌘ mà ứng dụng đang bận giao muộn 1,3 giây trông như một lần nhấn khác, quá hạn: IME Lab 50974261200). Sự kiện tới sau lúc
+    /// phím tắt có tác dụng thì là lần nhấn sau nó.
+    func hotkeyModifierPressed(at t: TimeInterval) { unused.modifierPressed(at: max(t, unused.awaitingRetry ?? t)) }
+
+    /// Phím tắt vừa đổi sang tiếng Anh ở `app`: từ đây xem nó có phải một cú chuyển ứng dụng bấm hụt không (`undoSlip`).
+    private func watchForSlip(in app: String) {
+        unused.toggledToEnglish(at: Self.now, in: app)
+        LiveInput.shared.keep(for: UnusedToggle.retryWindow + 0.3)
+    }
+
+    /// Ứng dụng nhận phím vừa thành `app`: nếu phím tắt vừa đổi sang tiếng Anh chỉ là một cú chuyển ứng dụng bấm hụt
+    /// (`UnusedToggle`) thì quay về tiếng Việt.
+    private func undoSlip(arrivedIn app: String) {
+        // Lần nhấn lại ⌘ thường tới bộ gõ qua ứng dụng đang rời (`hotkeyModifierPressed`). Ứng dụng đang bận thì nó không kịp
+        // giao (IME Lab 50970837671: nhấn ⌘ rồi chuyển ứng dụng sau 0,3 giây, bộ gõ không nhận được gì), hay giao trước lúc lần
+        // đổi chế độ kịp ghi nhận: xem cả trạng thái phím bổ trợ đọc thẳng từ hệ thống. Lần nhấn của chính tổ hợp thì đã
+        // được đọc lúc đủ tổ hợp.
+        if let since = unused.awaitingRetry, let main = Settings.shared.hotkey.flags?.subtracting(.shift),
+           let press = LiveInput.shared.withLog({ $0.modifierPress(after: chordArmedAt + 0.02, flags: UInt64(main.rawValue)) }) {
+            unused.modifierPressed(at: max(press, since))
+        }
+        guard unused.arrived(in: app, at: Self.now) else { return }
+        let waiting = pendingTap.map { !$0.applied } ?? false
+        pendingTap = nil
+        guard waiting || !vietnamese else { return }
+        DebugLog.mode("phím tắt đổi sang en ngay trước lúc chuyển ứng dụng (tới \(app)), chưa gõ phím nào: coi là bấm hụt, giữ vi")
+        if !waiting { set(true) }
+    }
+
+    /// Phím tắt vừa được nhấn rồi nhả trơn, chắc chắn. `received`: lúc bộ gõ nhận tổ hợp đủ phím.
+    func tappedClean(receivedAt received: TimeInterval) {
+        pendingTap = nil
+        chordArmedAt = received
+        toggle(byHotkey: true)
+    }
+
+    /// Phím tắt vừa được nhấn rồi nhả mà chưa biết có phím chữ nào xen vào không (`Hotkey.tap` trả lời "không biết"). `quick`: nhấn rồi
+    /// nhả rất nhanh — đổi ngay. Không thì chờ: phím kế tiếp được gõ là đổi (người dùng đã gõ tiếp), không thì đợi mốc công bố
+    /// bộ đếm. Có phím xen vào (⌘⇧C, ⌘⇧4…) thì không phải phím tắt: không đổi gì, hay đổi lại.
+    func tapped(_ proof: ChordProof, receivedAt received: TimeInterval, quick: Bool) {
+        tapSerial += 1
+        chordArmedAt = received
+        let serial = tapSerial
+        pendingTap = PendingTap(proof: proof, serial: serial)
+        LiveInput.shared.keep(for: proof.readAt - Self.now + 0.3)       // đọc bộ đếm ở mốc đó
+        if vietnamese, Self.slipGuard { watchForSlip(in: currentApp) }
+        if quick {
+            // Chọn chế độ ngoài lúc đang xử lý sự kiện phím.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.pendingTap?.serial == serial else { return }
+                self.applyPendingTap()
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0.01, proof.readAt - Self.now)) { [weak self] in
+            self?.checkTap(serial)
+        }
+    }
+
+    private func applyPendingTap() {
+        guard var p = pendingTap, !p.applied else { return }
+        let before = modeChanges
+        toggle(byHotkey: true, sound: false)
+        guard modeChanges != before else {              // ứng dụng loại trừ: phím tắt không đổi gì
+            pendingTap = nil
+            return
+        }
+        p.applied = true
+        p.change = modeChanges
+        pendingTap = p
+    }
+
+    /// Bộ đếm hệ thống đã công bố: lần nhấn phím tắt `serial` có trơn không.
+    private func checkTap(_ serial: Int) {
+        guard var p = pendingTap, p.serial == serial else { return }
+        if p.clean == nil {
+            let after = Hotkey.commandPressed(after: p.proof.releasedAt, before: p.proof.due)
+            let received = KeyWatch.shared.receivedKeys
+            let last = Self.now - CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown)
+            // (Không biết — bộ gõ bị khựng, hay ứng dụng giao muộn mà quanh đó có gõ chữ: coi là phím tắt thật.)
+            p.clean = LiveInput.shared.withLog {
+                p.proof.clean(published: $0.published, received: received, modifierAfter: after, lastKeyDown: last)
+            } ?? true
+            pendingTap = p
+        }
+        let clean = p.clean ?? true
+        if clean, !p.applied, unused.retrying(at: Self.now) {
+            // ⌘ đã được nhấn lại: có thể đang mở bảng chuyển ứng dụng (`undoSlip`) — chờ xem.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.checkTap(serial) }
+            return
+        }
+        defer { pendingTap = nil }              // (còn đó trong lúc `toggle`: giữ lúc nhả phím đã ghi ở `unused`)
+        if clean {
+            if !p.applied {
+                toggle(byHotkey: true)
+            } else if Settings.shared.playSwitchSound {
+                NSSound.beep()
+            }
+            return
+        }
+        DebugLog.mode("có phím khác được bấm trong lúc giữ phím tắt: không phải lần đổi Anh/Việt\(p.applied ? " — đổi lại" : "")")
+        unused.modeChanged()
+        if p.applied, modeChanges == p.change { set(!vietnamese) }
     }
 
     private func isExcluded(_ bundleID: String) -> Bool {
@@ -396,6 +579,8 @@ final class Modes {
         clientBundleID = bundleID
         activatedAt = Self.now
         awaitingFirstReport = true
+        contest.reset()
+        undoSlip(arrivedIn: bundleID)
         LiveInput.shared.keep(for: Self.activationWindow + 0.5)   // xem `userInput(since:)`
         clientExcluded = isExcluded(bundleID)
         if clientExcluded {
@@ -453,24 +638,28 @@ final class Modes {
         adopt(on, from: "setValue", returning: !lastSourceIsGTV, firstReport: firstReport)
     }
 
-    /// Người dùng chuyển Anh/Việt (phím tắt, menu).
-    func toggle() {
+    /// Người dùng chuyển Anh/Việt (phím tắt — `byHotkey` —, menu). `sound`: phát âm báo nếu người dùng bật.
+    func toggle(byHotkey: Bool = false, sound: Bool = true) {
+        if !byHotkey { pendingTap = nil }               // chọn trong menu: phím tắt còn chờ đối chiếu không còn nghĩa gì
         if !InputSources.isGTVSelected {
             // Menu biểu tượng V/E khi đang ở bộ gõ khác: mục "Gõ tiếng Việt" đang không tích, bấm vào là muốn gõ
             // tiếng Việt — chọn GTV ở chế độ tiếng Việt, không đổi ngầm chế độ đã nhớ.
-            DebugLog.event("toggle khi đang ở \(InputSources.currentID ?? "-"): chọn GTV tiếng Việt")
+            DebugLog.mode("toggle khi đang ở \(InputSources.currentID ?? "-"): chọn GTV tiếng Việt")
             restoreVietnamese = false
             set(true, updateSystem: false)
             InputSources.selectMode(InputSources.vietnameseID)
             return
         }
-        let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? clientBundleID
-        let app = currentApp(front: front)
+        let app = currentApp
         if !vietnamese && isExcluded(app) { return }
         if !isExcluded(app) { restoreVietnamese = false }
-        if Settings.shared.playSwitchSound { NSSound.beep() }
-        DebugLog.event("toggle -> \(vietnamese ? "en" : "vi")")
-        set(!vietnamese)
+        if sound, Settings.shared.playSwitchSound { NSSound.beep() }
+        DebugLog.mode("toggle -> \(vietnamese ? "en" : "vi")")
+        contest.reset()
+        let guarded = byHotkey && vietnamese && Self.slipGuard
+        // (Phím tắt chờ đối chiếu: đã ghi từ lúc nhả phím — `tapped`.)
+        if guarded, pendingTap == nil { watchForSlip(in: app) }
+        set(!vietnamese, keepsUnused: guarded)
     }
 
     /// Kiểm tra lại sau một lúc: nếu hệ thống vẫn chưa ở đúng chế độ thì chọn lại.
@@ -478,10 +667,10 @@ final class Modes {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [self] in
             let mode = vietnamese ? InputSources.vietnameseID : InputSources.englishID
             guard InputSources.isGTVSelected, InputSources.currentID != mode else {
-                DebugLog.event("kiểm tra sau \(delay)s: khớp (\(InputSources.currentID ?? "-"))")
+                DebugLog.mode("kiểm tra sau \(delay)s: khớp (\(InputSources.currentID ?? "-"))")
                 return
             }
-            DebugLog.event("kiểm tra sau \(delay)s: CHƯA khớp (\(InputSources.currentID ?? "-")), chọn lại \(mode)")
+            DebugLog.mode("kiểm tra sau \(delay)s: CHƯA khớp (\(InputSources.currentID ?? "-")), chọn lại \(mode)")
             select(mode)
             if retries > 0 { verifySystemMode(retries: retries - 1, delay: 0.3) }
         }
@@ -505,9 +694,11 @@ final class Modes {
         }
     }
 
-    private func set(_ on: Bool, updateSystem: Bool = true) {
+    private func set(_ on: Bool, updateSystem: Bool = true, keepsUnused: Bool = false) {
         guard on != vietnamese else { return }
         vietnamese = on
+        modeChanges &+= 1
+        if !keepsUnused { unused.modeChanged() }
         // Lưu chế độ người dùng muốn: chế độ tiếng Anh tạm thời ở ứng dụng loại trừ không tính.
         UserDefaults.standard.set(on || restoreVietnamese, forKey: "vietnameseMode")
         if updateSystem {
