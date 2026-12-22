@@ -4,6 +4,12 @@
 /// `Action` cho biết văn bản trước con trỏ cần thay đổi thế nào.
 public final class Engine {
     public var options: EngineOptions
+    /// Caps Lock đang bật: phím `[ ]` của Telex không tự mang chữ hoa như phím chữ, nên phải báo riêng ("NG][IF" → "NGƯỜI", trước
+    /// 1.15.7: "NGườI"). `{ }` (có ⇧) luôn ra chữ hoa, như ⇧ + phím chữ lúc Caps Lock bật trên macOS.
+    public var capsLock = false
+    /// Những phím làm đổi chữ ngay ở ĐẦU từ (Telex: w → ư, [ ] { } → ơ ư Ơ Ư). Mọi phím khác ở đầu từ đều đi nguyên văn, ở cả hai
+    /// kiểu gõ.
+    public static let wordStartEdits: Set<Character> = ["w", "W", "[", "]", "{", "}"]
     /// Văn bản của từ hiện tại mà engine tin là đang nằm ngay trước con trỏ.
     public private(set) var displayed = ""
 
@@ -21,6 +27,9 @@ public final class Engine {
     private var lateUndo = false    // mũ/móc bị huỷ bởi phím lặp KHÔNG liền sau phím đã đặt nó ("keeper", "downward")
     private var strokeAt = 0        // số phím trong raw tới phím vừa gạch chữ d cuối của từ viết tắt (xem `strokeLast`)
     private var strokeUndone = false // đã trả chữ đ của từ viết tắt về d bằng phím lặp: thôi không gạch nữa
+    private var toneSetAt = 0       // số phím trong raw tới phím vừa đặt thanh (0: chưa có)
+    private var trial = false       // engine gõ thử trong `escapeNeeded`: phím thanh lặp không liền nhau vẫn chỉ là huỷ dấu
+    private var hornedU = false     // từ nạp lại đang hiện "ươ" sau h / th / kh ("thương" đã xoá "ng"): chữ u vẫn có móc (xem `plainU`)
 
     public init(options: EngineOptions = EngineOptions()) {
         self.options = options
@@ -33,7 +42,14 @@ public final class Engine {
     /// chữ cái gõ tiếp chỉ được nối thêm nguyên văn, kết thúc từ cũng không khôi phục gì.
     public var isFinal: Bool {
         literalOnly && tone == .none && !escapeRestore(decided: false) && !(hatUndo && ooTone(pending: true))
-            && !strokePending()
+            && !strokePending() && !strokeInWord()
+            && !(raw.utf8.count == 2 && options.method == .telex && options.autoRestore && raw.lowercased() == "ww")   // "www"
+    }
+
+    /// Telex: chữ đ thường nằm giữa các phụ âm ("stđ"): nguyên âm gõ sau nó cho biết đó không phải từ viết tắt ("stddef").
+    private func strokeInWord() -> Bool {
+        options.method != .vni && options.autoRestore && rawValid && strokeAt > 0
+            && chars.contains(where: { $0.mark == .stroke && !$0.upper })
     }
 
     /// Từ viết tắt toàn phụ âm vừa gõ chữ d ở cuối (phím gạch kế tiếp còn biến nó thành đ: "HD" + 9), hoặc vừa gạch (phím lặp
@@ -58,6 +74,8 @@ public final class Engine {
         toneLost = false
         rewinding = false
         markSetAt = 0
+        toneSetAt = 0
+        hornedU = false
         lateUndo = false
         strokeAt = 0
         strokeUndone = false
@@ -96,6 +114,12 @@ public final class Engine {
                 }
             }
             appendTyped(key, upper)
+            // Telex: "stđ" + e — chữ đ thường giữa các phụ âm mà theo sau là nguyên âm thì không phải từ viết tắt ("stddef").
+            if Ch.isVowel(key), strokeInWord() {
+                restoreRaw()
+                strokeAt = 0
+                strokeUndone = true
+            }
             return finish(old, ch)
         }
 
@@ -119,6 +143,8 @@ public final class Engine {
             }
             appendTyped(key, upper)
             normalizeHorn()
+            // Từ đang sửa ("hỏi" ⌫ rồi c): thanh cũ không đi được với phụ âm cuối mới, phím thanh kế tiếp sửa nó ("học").
+            if !rawValid, toneBlocksCoda() { return finish(old, ch) }
             if !isValid(strict: false) {
                 // Từ viết tắt bắt đầu bằng đ (đc, đt, đk, ĐH, ĐHQG): giữ chữ đ, không trả về "d9c" / "ddc".
                 if options.autoRestore && rawValid && !strokeAbbreviation() {
@@ -129,6 +155,15 @@ public final class Engine {
             }
         }
         return finish(old, ch)
+    }
+
+    /// Từ chỉ sai vì thanh huyền / hỏi / ngã đứng trước c, ch, p, t.
+    private func toneBlocksCoda() -> Bool {
+        guard tone == .grave || tone == .hook || tone == .tilde, !isValid(strict: false) else { return false }
+        let t = tone
+        tone = .none
+        defer { tone = t }
+        return isValid(strict: false)
     }
 
     /// Từ chưa có nguyên âm mà chữ đầu là đ: viết tắt (đc, đt, ĐH…), không phải từ tiếng Anh gõ dở.
@@ -221,8 +256,14 @@ public final class Engine {
             let fixed = render()
             return (fixed, .replace(old: text, new: fixed))
         }
+        if options.autoRestore, rawValid, options.method == .telex, raw.lowercased() == "www" {
+            return (raw, .replace(old: text, new: raw))     // địa chỉ web: không ai gõ ba chữ w để lấy "ww"
+        }
+        // Không còn nguyên âm nào thì là chữ viết tắt, giữ như đang hiện — trừ khi ư do phím w tạo ra đã bị một phím w sau đó (không
+        // liền kề) huỷ mất cùng thanh của nó: "rwxrwxrwx", "WSW" là chuỗi phím, không phải thoát dấu.
+        let lost = (toneLost || lateUndo) && !chars.contains(where: { $0.isVowel })
         guard options.autoRestore, rawValid, !literalOnly || escapeRestore(decided: true), !chars.isEmpty,
-              !isValid(strict: true), raw != text else { return (text, .passThrough) }
+              lost || !isValid(strict: true), raw != text else { return (text, .passThrough) }
         return (raw, .replace(old: text, new: raw))
     }
 
@@ -248,6 +289,11 @@ public final class Engine {
                 reset()
                 return false
             }
+        }
+        // "thươ", "hươ", "khươ": phần đầu của "thương", "hương", "khương" vừa bị xoá chữ cuối — từ đứng một mình thì hiện "thuơ".
+        if toneAt < 0, plainU(parse()) >= 0 {
+            hornedU = true
+            if render() != word { hornedU = false }
         }
         if render() != word {
             // Dấu thanh đặt theo kiểu kia (hoà / hòa, thuý / thúy) hay đặt lệch trong cùng vần (qúa, tóan): vẫn là từ đó —
@@ -309,8 +355,8 @@ public final class Engine {
             case Ch.a, Ch.e, Ch.o: return setHat(key, match: key, upper)
             case Ch.w: return setHorn(key, .telexW, standalone: options.method == .telex, upper)
             case Ch.d: return setStroke(key, upper)
-            case UInt8(ascii: "["): return appendHorned(Ch.o, upper: false, key: key)
-            case UInt8(ascii: "]"): return appendHorned(Ch.u, upper: false, key: key)
+            case UInt8(ascii: "["): return appendHorned(Ch.o, upper: capsLock, key: key)
+            case UInt8(ascii: "]"): return appendHorned(Ch.u, upper: capsLock, key: key)
             case UInt8(ascii: "{"): return appendHorned(Ch.o, upper: true, key: key)
             case UInt8(ascii: "}"): return appendHorned(Ch.u, upper: true, key: key)
             default: return .none
@@ -348,8 +394,10 @@ public final class Engine {
     /// Thử thay đổi; nếu từ trở nên không hợp lệ thì hoàn tác.
     private func attempt(_ change: () -> Void) -> TResult {
         let savedChars = chars, savedTone = tone
+        let blocked = !rawValid && toneBlocksCoda()     // từ đang sửa, thanh cũ còn chờ phím thanh kế tiếp: mũ / móc vẫn đặt được
         change()
-        if isValid(strict: false), options.method == .vni || marksFit() { return .applied }
+        if isValid(strict: false) || (blocked && tone == savedTone && toneBlocksCoda()),
+           options.method == .vni || marksFit() { return .applied }
         chars = savedChars
         tone = savedTone
         return .none
@@ -371,9 +419,13 @@ public final class Engine {
             tone = .none
             chars.append(VChar(base: key, upper: upper))
             toneUndoAt = raw.utf8.count
+            // Lặp mà không liền sau phím đã đặt thanh (u-S-e-S, l-i-S-t-S): chữ của một từ tiếng Anh, như `noteMarkUndo`.
+            if !trial, toneSetAt != raw.utf8.count - 1 { lateUndo = true }
             return .undone
         }
-        return attempt { tone = t }
+        let r = attempt { tone = t }
+        if r == .applied { toneSetAt = raw.utf8.count }
+        return r
     }
 
     private func removeTone() -> TResult {
@@ -406,7 +458,16 @@ public final class Engine {
             if chars[idx].base == Ch.o, idx > p.initEnd, chars[idx - 1].base == Ch.u {
                 chars[idx - 1].mark = .none
             }
+            lastMarkWins(p, [idx])
         })
+    }
+
+    /// Bấm nhầm phím dấu rồi bấm luôn phím đúng (VNI: 6, 7, 8 nằm cạnh nhau — "nhieu76" + 2 → "nhiều"; Telex "chuaaw" → "chưa"):
+    /// ngoài "ươ", không vần nào có hai nguyên âm cùng mang mũ / móc, nên phím sau thay phím trước. Chữ do phím đứng riêng tạo
+    /// ra (w, [ ]) thì không đụng: "sweet" không thành "suêt".
+    private func lastMarkWins(_ p: Syllable, _ kept: [Int]) {
+        guard !marksFit(), !chars[p.initEnd..<p.vowelEnd].contains(where: { $0.fromKey != 0 }) else { return }
+        for i in p.initEnd..<p.vowelEnd where !kept.contains(i) { chars[i].mark = .none }
     }
 
     private func noteMarkSet(_ r: TResult) -> TResult {
@@ -437,7 +498,7 @@ public final class Engine {
 
         if targets.isEmpty {
             guard standalone else { return .none }
-            return attempt { chars.append(VChar(base: Ch.u, mark: .horn, upper: upper, fromKey: Ch.w)) }
+            return noteMarkSet(attempt { chars.append(VChar(base: Ch.u, mark: .horn, upper: upper, fromKey: Ch.w)) })
         }
 
         func want(_ i: Int) -> Mark { chars[i].base == Ch.a ? .breve : .horn }
@@ -446,6 +507,7 @@ public final class Engine {
             if targets.count == 1 && chars[targets[0]].fromKey == Ch.w {
                 // "ww" -> "w"
                 chars[targets[0]] = VChar(base: key, upper: chars[targets[0]].upper)
+                noteMarkUndo()
             } else {
                 for t in targets {
                     // Chữ do phím đứng riêng tạo ra (w, [, ]): trả lại đúng phím ấy, không để lại u/o không ai gõ.
@@ -462,7 +524,10 @@ public final class Engine {
             dropStaleTone(host)
             return .undone
         }
-        return noteMarkSet(attempt { for t in targets { chars[t].mark = want(t) } })
+        return noteMarkSet(attempt {
+            for t in targets { chars[t].mark = want(t) }
+            lastMarkWins(p, targets)
+        })
     }
 
     /// Telex `[` `]` `{` `}` → ơ ư Ơ Ư. Gõ lặp ngay sau đó thì trả về dấu ngoặc ([[ → [).
@@ -567,6 +632,8 @@ public final class Engine {
         keys.remove(at: toneUndoAt - 1)
         let single = String(decoding: keys, as: UTF8.self)
         let e = Engine(options: options)
+        e.trial = true
+        e.capsLock = capsLock
         for c in single { _ = e.process(c) }
         return e.finishWord().text != single
     }
@@ -703,11 +770,32 @@ public final class Engine {
         }
 
         if strict {
+            guard !foreignRime(p, ini: ini, fin: fin) else { return false }
             guard let rule = VTable.clusters[vowelString(p.initEnd..<p.vowelEnd, marked: true)] else { return false }
             return fin.isEmpty ? rule != .closed : rule != .open
         }
         let base = vowelString(p.initEnd..<p.vowelEnd, marked: false)
         return fin.isEmpty ? VTable.basePrefixes.contains(base) : VTable.baseCanClose.contains(base)
+    }
+
+    /// Vần không có trong tiếng Việt mà bảng vần (nguyên âm và phụ âm cuối xét riêng) để lọt: hết từ thì trả lại phím đã gõ.
+    private func foreignRime(_ p: Syllable, ini: String, fin: String) -> Bool {
+        let first = chars[p.initEnd], last = chars[p.vowelEnd - 1], count = p.vowelEnd - p.initEnd
+        // "qư": Qwen, qwerty.
+        if ini == "qu", chars[1].mark == .horn { return true }
+        // -ing, -ic (tiếng Việt: inh, ich): things, disc, king1. "y" một mình thì không có phụ âm cuối nào (gyms), trừ quýt, quỳnh.
+        let lone = last.base == Ch.y && count == 1 && ini != "qu"
+        if last.base == Ch.i || lone, fin == "ng" || fin == "c" { return true }
+        if lone, !fin.isEmpty { return true }
+        if last.base == Ch.u, last.mark == .horn, fin == "p" { return true }
+        // "oo" chỉ đi với ng, c (xoong, moóc): room1.
+        if count == 2, first.base == Ch.o, last.base == Ch.o, last.mark == .none, !fin.isEmpty, fin != "ng", fin != "c" { return true }
+        // Telex: w đứng ở đầu từ là ư, nhưng "Wi-Fi", "wow", "wp" không phải âm tiết nào (gõ rõ chữ u — "uwi", "uow" — thì giữ).
+        if ini.isEmpty, first.fromKey == Ch.w {
+            let rime = vowelString(p.initEnd..<p.vowelEnd, marked: true)
+            if rime == "ưi" || (rime == "ươ" && fin.isEmpty) || (rime == "ư" && fin == "p") { return true }
+        }
+        return false
     }
 
     private func isInformalInitial(_ ini: String) -> Bool {
@@ -733,7 +821,7 @@ public final class Engine {
 
     /// thuở, huơ, khuơ: "ươ" không có phụ âm cuối sau h/th/kh hiện là "uơ" — vị trí chữ u, hoặc -1.
     private func plainU(_ p: Syllable) -> Int {
-        guard p.vowelEnd == chars.count, p.vowelEnd - p.initEnd == 2,
+        guard !hornedU, p.vowelEnd == chars.count, p.vowelEnd - p.initEnd == 2,
               chars[p.initEnd].base == Ch.u, chars[p.initEnd].mark == .horn,
               chars[p.initEnd + 1].base == Ch.o, chars[p.initEnd + 1].mark == .horn else { return -1 }
         let ini = consonants(0..<p.initEnd)
