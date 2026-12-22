@@ -40,16 +40,38 @@
 /// mọi phím, giữa các từ — làm bộ đệm của ô thường mới hơn lúc phiên gõ tưởng, và đường ô web sửa nhầm chỗ ở trang chậm
 /// (bài thử `testSwallowWatchLeavesPlainWebFieldsAlone`: "tôi đang" ra "đôi dang").
 ///
-/// Lần sửa đầu của từ ĐẦU TIÊN sau khi focus rơi vào phím thứ hai ("d9…", "a1…") thì mới có một lần chèn — chưa có cặp.
-/// Lần sửa đó đi đường ô web như mọi ô thường (thay chữ có vùng thay: Chromium gửi thẳng cho trang, không chèn chữ đoán). Phím
-/// như vậy là "trong suốt" với cặp (`keyEnded(transparent:)`): ở ô nuốt phím trang không báo gì nên bộ đệm đứng yên, và ký tự
-/// thường kế tiếp ("a") rơi TRƯỚC ký tự đầu ("d") — cặp ngược "a|d". Ô giữ chữ thì trang báo chữ đã thay ("đ"), bộ đệm khác
-/// đi, mọi thứ đã ghi bị bỏ. Có cặp rồi thì phiên gõ sửa lại cả từ trên dòng lệnh (`Session.repairWebWord`): GTVInput xem
-/// lại bộ đệm ngay sau rào của ký tự đó (`recheck`), không đợi phím kế tiếp.
+/// Lần sửa đầu của từ ĐẦU TIÊN sau khi focus rơi vào phím thứ hai ("d9…", "a1…") thì mới có một lần chèn — chưa có cặp,
+/// và với một ký tự thì bộ đệm của ô nuốt phím giống hệt ô giữ chữ. Thứ phân biệt được lúc đó là CHỖ CON TRỎ TRÊN MÀN HÌNH
+/// trình duyệt báo (GTVInput đọc ở đầu mỗi phím): ô giữ chữ thì con trỏ đã dời đi sau ký tự vừa gõ (đo trên Helium, IME
+/// Lab 49489984585: ô nhập thường dời ở từng ký tự, trang kiểu wterm đứng yên suốt). Con trỏ ĐÃ DỜI: chắc chắn không phải ô
+/// nuốt phím kiểu này — lần sửa đi đường ô web như mọi ô thường. Con trỏ ĐỨNG YÊN dù trang đã xử lý xong ký tự đó từ lâu
+/// (`barrierAge` — rào xong đủ lâu để trang kịp vẽ lại): CHƯA NÓI ĐƯỢC, không phải bằng chứng (ô căn phải cũng đứng yên) —
+/// phiên gõ không sửa kiểu nào cả, phím đi nguyên văn; nó là lần chèn thứ hai, có cặp ngay ("9|d" ở ô nuốt phím, "d9|" ở
+/// ô giữ chữ). GTVInput xem lại bộ đệm ngay sau rào của phím đó (`recheck`): cặp ngược thì phiên gõ sửa cả từ trên dòng
+/// lệnh (`Session.repairWebWord`), không thì đường ô web tự sửa phần nguyên văn như vẫn làm.
+///
+/// Phím dấu tới sớm hơn thế (chưa có rào, hay rào vừa xong): lần sửa đi đường ô web (thay chữ có vùng thay: Chromium gửi
+/// thẳng cho trang, không chèn chữ đoán). Phím như vậy là "trong suốt" với cặp (`keyEnded(transparent:)`): ở ô nuốt phím
+/// trang không báo gì nên bộ đệm đứng yên, và ký tự thường kế tiếp ("a") rơi TRƯỚC ký tự đầu ("d") — cặp ngược "a|d". Ô giữ
+/// chữ thì trang báo chữ đã thay ("đ"), bộ đệm khác đi, mọi thứ đã ghi bị bỏ. Có cặp rồi thì phiên gõ cũng sửa lại cả từ.
+///
+/// Từ mà phím ĐẦU đã là lần sửa (Telex "w" → "ư": chưa ký tự nào của từ vào ô): chỉ dựa vào CHUỖI CÒN NGUYÊN — phiên gõ đặt
+/// rào sau phím kết thúc từ trước khi ô đã có bằng chứng (`proven`). Từ ĐẦU TIÊN sau khi click mà như vậy thì chưa có gì để
+/// dựa vào: đi đường ô web như trước.
 ///
 /// Không nhận ra được (ô đi đường ô web như trước, không tệ hơn): trình duyệt đang chèn chữ đoán ở đúng chỗ con trỏ (bộ đệm
-/// trông như ô giữ chữ); từ đầu tiên sau khi click vào ô mà phím ĐẦU đã là lần sửa (Telex "w" → "ư": chưa ký tự nào của
-/// từ vào ô).
+/// trông như ô giữ chữ).
+///
+/// Ô giữ chữ mà cũng làm phím biến mất: ô có giới hạn độ dài (`maxlength`) đã ĐẦY, và ô số lọc phím ở keypress. Hai ký tự gõ vào ô
+/// đầy cũng thành "cặp ngược" sau rào — bằng chứng giả, rồi ký tự xoá nằm lại trong ô thành chữ rác. Hai chốt chặn:
+/// - `keepsText`: ô đã cho thấy hai ký tự gõ liền nhau nằm ĐÚNG thứ tự trong nó — ô giữ chữ, không cặp ngược nào sau đó được tính, tới
+///   khi focus có thể đã đổi. Ô đầy nào cũng đã từng nhận chữ trước khi đầy. (Ở ô nuốt phím hai ký tự gõ liền nhau không bao giờ đúng
+///   thứ tự: chỗ chèn đứng yên.) Biết vậy rồi thì ô không được đọc thêm gì ở các phím sau.
+/// - `showsPlainText`: trang vừa báo chữ về mà không có ký tự xoá nào trong đó — không phải tiếng vọng của chuỗi bộ gõ đưa. Đang gõ
+///   kiểu terminal thì thôi ngay ở phím này (ô đầy vừa bị ⌫ bớt, hay người dùng vừa click sang một ô thường cùng trang).
+/// Lọt qua cả hai (ô số còn rỗng: hai chữ cái gõ nhầm bị bỏ, rồi chuỗi bộ gõ đưa thì ô lại nhận) thì ô giữ luôn ký tự xoá như chữ —
+/// `stained`: chuỗi như vậy còn nằm trước con trỏ trong một ô vừa cho thấy nó giữ cả ký tự GÕ. GTVInput dọn ngay ở phím ấy. (Chỉ thấy
+/// các chuỗi còn nằm đó thì chưa đủ: ô nhập ẩn của xterm.js cũng giữ mọi chuỗi bộ gõ đưa cho tới ⏎, dù không phím gõ nào vào nó.)
 public struct SwallowedKeysWatch {
     /// Con trỏ bộ đệm ở xa hơn ngần này đơn vị UTF-16 thì chắc chắn là ô giữ chữ — không đọc gì: ở ô nuốt phím con trỏ không
     /// bao giờ ra xa hơn chỗ chèn cộng độ dài một chuỗi bộ gõ đưa.
@@ -86,6 +108,26 @@ public struct SwallowedKeysWatch {
     /// chữ mới, focus sang ô khác…).
     public private(set) var pageReported = false
 
+    /// Đã có bằng chứng ô nuốt phím và từ đó tới lần xem gần nhất trang chưa báo gì về. Chưa đủ để gửi ký tự xoá — cần rào xong
+    /// sau phím trước (`swallowed`) — nhưng đủ để biết đáng đặt rào đó (`TextClient.webSwallowProven`), và để phím dấu tới trước
+    /// rào đi nguyên văn rồi được sửa ngay sau rào, thay vì sửa kiểu ô web (terminal nhận thêm chữ).
+    public var proven: Bool { intact }
+    /// Ô đã cho thấy nó GIỮ chữ (xem trên), từ lần cuối focus có thể đã đổi.
+    public private(set) var keepsText = false
+    /// Ở lần xem gần nhất: trang vừa báo chữ về, không phải tiếng vọng của chuỗi kiểu terminal (không có ký tự xoá nào).
+    public private(set) var showsPlainText = false
+    /// Ở lần xem gần nhất: ô giữ chữ (bằng chứng trước đó là giả) và chữ trước con trỏ có ký tự xoá bộ gõ đã đưa. nil: không.
+    public private(set) var stained: String?
+    /// Các chuỗi dài hơn một đơn vị bộ gõ đưa gần đây. Trang báo lại chúng có khi muộn — sau khi một hai phím nữa đã tới. `deletes`:
+    /// những ký tự mà các ký tự xoá của chuỗi nhắm tới (theo thứ tự xoá, không tính ký tự mồi).
+    private var chunks: [(text: [UInt16], deletes: [UInt16])] = []
+    /// Dòng lệnh nếu ô là terminal, dựng lại từ mọi thứ đã đưa vào ô từ lần cuối focus có thể đã đổi — để biết `deletes`.
+    private var typed: [UInt16] = []
+    private var keptAt = 0.0
+    /// Ngừng gõ lâu hơn thế thì trang có thể đã tự đưa focus sang chỗ khác mà không cần phím / click nào (nhập mã xong, trang mở
+    /// terminal): `keepsText` phải được thấy lại.
+    private static let keepsTextFor = 3.0
+
     public init() {}
 
     public mutating func reset() { self = SwallowedKeysWatch() }
@@ -93,11 +135,19 @@ public struct SwallowedKeysWatch {
     /// Rào đồng bộ vừa xong: trang đã xử lý mọi phím gửi trước đó.
     public mutating func settled(at now: Double) { barrier = (keys, now) }
 
+    /// Rào gần nhất xong SAU phím vừa xử lý: nó xong được bao lâu rồi (giây, tính tới `now`); nil: chưa có rào nào như vậy.
+    public func barrierAge(at now: Double) -> Double? {
+        guard let barrier, barrier.key == keys else { return nil }
+        return now - barrier.at
+    }
+
     /// Focus có thể đã sang ô khác mà bộ gõ không được gắn lại (phím tắt ⌘, click, chuột dời): những gì đã ghi là của ô trước.
     public mutating func focusMayHaveMoved() {
+        keepsText = false
         intact = false
         last = nil
         older = nil
+        typed = []
         plausible = false
         swallowed = false
     }
@@ -106,6 +156,66 @@ public struct SwallowedKeysWatch {
     /// phím được BẤM; `read(location, length)`: chữ của bộ đệm ở vùng đó — nil nếu vùng vượt quá chữ đang có.
     public mutating func keyBegan(caret: Int?, now: Double, read: (Int, Int) -> String?) {
         look(caret: caret, now: now, read: read)
+    }
+
+    /// Ô đã biết là giữ chữ (`keepsText`, còn hiệu lực ở phím bấm lúc `now`): phím này không cần xem gì. Gọi thay `keyBegan`.
+    public mutating func skips(now: Double) -> Bool {
+        guard keepsText else { return false }
+        if now - keptAt > Self.keepsTextFor {
+            focusMayHaveMoved()
+            return false
+        }
+        keptAt = now
+        previous = nil
+        pending = nil
+        pageReported = false
+        showsPlainText = false
+        stained = nil
+        return true
+    }
+
+    /// Chữ trước con trỏ (`stained`) sau khi dọn: mỗi chuỗi kiểu terminal còn nằm trong đó được thay bằng phần chữ mới của nó, và chữ nó
+    /// định xoá thì xoá thật — chỉ khi đúng ký tự ấy đang đứng ngay trước nó. Ô có thể chưa bao giờ nhận các ký tự ấy (ô số bỏ mọi chữ
+    /// cái); xoá theo số đếm là xoá mất chữ có sẵn của người dùng.
+    public func cleaned(_ text: String) -> String {
+        let units = Array(text.utf16)
+        var out: [UInt16] = []
+        var i = 0
+        while i < units.count {
+            if let chunk = chunks.last(where: { c in
+                c.text.contains(0x7f) && i + c.text.count <= units.count && Array(units[i..<(i + c.text.count)]) == c.text
+            }) {
+                for unit in chunk.deletes {
+                    guard out.last == unit else { break }
+                    out.removeLast()
+                }
+                out.append(contentsOf: chunk.text[(chunk.text.lastIndex(of: 0x7f)! + 1)...])
+                i += chunk.text.count
+            } else {
+                if units[i] != 0x7f { out.append(units[i]) }
+                i += 1
+            }
+        }
+        return String(decoding: out, as: UTF16.self)
+    }
+
+    /// Từ lần xem gần nhất tới giờ trang chưa báo gì: bộ đệm vẫn đúng là lần đó cộng thứ vừa chèn. Chỉ đọc, không ghi nhận gì.
+    public func silent(caret: Int?, read: (Int, Int) -> String?) -> Bool {
+        guard !keepsText, let previous, let caret, caret <= Self.window,
+              let before = caret == 0 ? [] : read(0, caret).map({ Array($0.utf16) }) else { return false }
+        if chunks.contains(where: { $0.text == before }), read(caret, 1) == nil { return true }    // tiếng vọng của chuỗi bộ gõ đưa
+        guard let expected = Self.expected(previous, pending, caret: caret), before == Array(expected.prefix(caret)) else { return false }
+        let count = min(expected.count - caret, Self.tail)
+        return count <= 0 || read(caret, count).map { Array($0.utf16) } == Array(expected[caret..<(caret + count)])
+    }
+
+    /// Bộ đệm phải là gì nếu từ lần xem `previous` tới giờ trang không báo gì: bộ đệm lúc đó, cộng chuỗi vừa chèn nằm ngay trước con
+    /// trỏ hiện giờ (không chèn gì: y nguyên). nil: con trỏ ở chỗ không thể có.
+    private static func expected(_ previous: Snapshot, _ pending: [UInt16]?, caret: Int) -> [UInt16]? {
+        guard let pending else { return previous.caret == caret ? previous.known : nil }
+        let at = caret - pending.count
+        guard at >= 0, at <= previous.known.count else { return nil }
+        return Array(previous.known[..<at]) + pending + Array(previous.known[at...])
     }
 
     /// Xem lại bộ đệm giữa hai phím, sau rào của phím vừa rồi (`now`: lúc này): có bằng chứng chưa. Dùng khi một từ đang chờ
@@ -122,6 +232,22 @@ public struct SwallowedKeysWatch {
         pending = units
         older = last
         last = units
+        note(units)
+    }
+
+    private mutating func note(_ inserted: [UInt16]) {
+        var deletes: [UInt16] = []
+        for (i, unit) in inserted.enumerated() {
+            if unit != 0x7f {
+                typed.append(unit)
+            } else if let gone = typed.popLast(), i > 1 {       // (ký tự xoá đầu tiên là của ký tự mồi)
+                deletes.append(gone)
+            }
+        }
+        if typed.count > 128 { typed.removeFirst(typed.count - 128) }
+        guard inserted.count > 1 else { return }
+        chunks.append((inserted, deletes))
+        if chunks.count > 4 { chunks.removeFirst() }
     }
 
     private mutating func look(caret: Int?, now: Double, read: (Int, Int) -> String?) {
@@ -130,6 +256,8 @@ public struct SwallowedKeysWatch {
         plausible = false
         swallowed = false
         pageReported = false
+        showsPlainText = false
+        stained = nil
         guard let caret, caret <= Self.window, let before = caret == 0 ? [] : read(0, caret).map({ Array($0.utf16) }),
               before.count == caret else {
             previous = nil
@@ -138,24 +266,11 @@ public struct SwallowedKeysWatch {
             older = nil
             intact = false
             pageReported = hadPrevious
+            // (Con trỏ ở xa đầu ô: ô giữ chữ. Đang có vùng chọn / không biết con trỏ thì chưa nói được gì.)
+            showsPlainText = caret.map { $0 > Self.window } ?? false
             return
         }
-        // Bộ đệm phải là gì nếu từ lần xem trước tới giờ trang không báo gì: bộ đệm lúc đó, cộng chuỗi vừa chèn nằm ngay
-        // trước con trỏ hiện giờ (không chèn gì: y nguyên).
-        var expected: [UInt16]?
-        if let previous {
-            if let pending {
-                let at = caret - pending.count
-                if at >= 0, at <= previous.known.count {
-                    var joined = Array(previous.known[..<at])
-                    joined.append(contentsOf: pending)
-                    joined.append(contentsOf: previous.known[at...])
-                    expected = joined
-                }
-            } else if previous.caret == caret {
-                expected = previous.known
-            }
-        }
+        let expected = previous.flatMap { Self.expected($0, pending, caret: caret) }
         var known = before
         var unbroken = false
         if let expected, Array(expected.prefix(caret)) == before {
@@ -167,19 +282,35 @@ public struct SwallowedKeysWatch {
                 known += after
             }
         }
-        // Trang vừa báo lại đúng chuỗi bộ gõ đưa cho terminal (xem trên): bộ đệm chỉ còn chuỗi đó.
-        var echoed = false
-        if !unbroken, intact, let pending, pending.count > 1, pending.contains(0x7f), caret == pending.count, before == pending,
-           read(caret, 1) == nil {
-            echoed = true
+        // Trang vừa báo lại đúng một chuỗi bộ gõ đưa (xem trên) — chuỗi vừa đưa, hay chuỗi trước đó nếu các phím sau nó tới
+        // trước lần báo: bộ đệm chỉ còn chuỗi đó. Chuỗi kiểu terminal thì bằng chứng còn nguyên. Chuỗi thường (phím bộ gõ đã giữ lại, chèn
+        // cùng phím sau) thì chưa nói được gì: không giữ bằng chứng, nhưng cũng không phải chữ của trang.
+        let echo = !unbroken && chunks.contains { $0.text == before } && read(caret, 1) == nil
+        let echoed = echo && intact && before.contains(0x7f)
+        // Hai ký tự gõ liền nhau nằm đúng thứ tự ngay trước con trỏ (trang báo, hay trình duyệt đoán đúng chỗ): ô giữ chữ, bằng chứng nào
+        // trước đó cũng là giả. (Ở terminal chỗ chèn chỉ dời khi trang báo lại một chuỗi bộ gõ đưa, mà lúc đó ký tự gõ trước đã mất
+        // khỏi bộ đệm.) Ký tự trước còn đứng cả SAU con trỏ thì không kết luận: ở terminal chỗ chèn nằm ngay sau một chuỗi cũ, và chuỗi
+        // ấy có thể tình cờ kết thúc bằng đúng ký tự đó ("…ờng" + "g" + " ": bộ đệm "…ờng |g" — IME Lab 50989204367, hàng burst-fresh).
+        var kept = false
+        if let last, let older, last.count <= 2, older.count <= 2, !last.contains(0x7f), !older.contains(0x7f),
+           before.count >= older.count + last.count, Array(before.suffix(older.count + last.count)) == older + last,
+           read(caret, older.count).map({ Array($0.utf16) }) != older {
+            kept = true
+        }
+        if kept {
+            keepsText = true
+            keptAt = now
+            if before.contains(0x7f) { stained = String(decoding: before, as: UTF16.self) }
         }
         if !unbroken {
             // Trang đã báo (bộ đệm không còn là "lần trước cộng thứ vừa chèn"): các lần chèn đã ghi không còn nằm ở chỗ bộ
             // gõ nghĩ — cặp phải là hai lần chèn SAU lần báo này.
             last = nil
             older = nil
-            pageReported = hadPrevious && !echoed
+            pageReported = hadPrevious && !echo
+            showsPlainText = pageReported && !before.contains(0x7f)
         }
+        if kept { showsPlainText = true }
         func has(_ part: [UInt16], at start: Int) -> Bool {
             start >= 0 && start + part.count <= known.count && Array(known[start..<(start + part.count)]) == part
         }
@@ -195,10 +326,10 @@ public struct SwallowedKeysWatch {
             landedBehind = pending != nil && at != previous?.caret
             alone = shown && at == 0
         }
-        let pair = confirmed && reversed
-        intact = (intact && (unbroken || echoed)) || pair
+        let pair = confirmed && reversed && !keepsText
+        intact = !keepsText && ((intact && (unbroken || echoed)) || pair)
         swallowed = pair || (confirmed && intact)
-        plausible = intact || landedBehind || alone
+        plausible = !keepsText && (intact || landedBehind || alone)
         previous = Snapshot(known: known, caret: caret)
         pending = nil
     }
@@ -208,19 +339,25 @@ public struct SwallowedKeysWatch {
     /// vùng thay của chính bộ gõ (đường ô web) — nó không ngắt cặp (xem trên). `keepsFocus`: phím không đưa gì vào ô nhưng
     /// cũng không thể đưa focus đi đâu nếu ô là terminal (⏎, ⌫ không kèm phím bổ trợ) — giữ chuỗi còn nguyên, ngắt cặp.
     /// `unseen`: trước phím này có click / phím tắt bộ gõ không thấy.
-    public mutating func keyEnded(inserted: String?, keepsFocus: Bool = false, transparent: Bool = false, unseen: Bool = false) {
+    /// (Phím bộ gõ giữ lại mà chưa đưa gì vào ô — lần sửa còn chờ trang báo — cũng là "trong suốt".) `enter`: phím là ⏎ — ở một ô giữ
+    /// chữ nó có thể đưa focus sang terminal: `keepsText` phải được thấy lại.
+    public mutating func keyEnded(inserted: String?, keepsFocus: Bool = false, transparent: Bool = false, enter: Bool = false,
+                                  unseen: Bool = false) {
         keys += 1
         plausible = false
         swallowed = false
+        if enter { keepsText = false }
         let text = inserted.flatMap { $0.isEmpty ? nil : Array($0.utf16) }
         if unseen || (text == nil && !keepsFocus && !transparent) { focusMayHaveMoved() }
         pending = text
         if let text {
             older = last
             last = text
+            note(text)
         } else if !transparent {
             older = nil
             last = nil
+            if keepsFocus { if enter { typed = [] } else { _ = typed.popLast() } }      // ⏎ / ⌫
         }
     }
 }
