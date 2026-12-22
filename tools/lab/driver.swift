@@ -2,7 +2,11 @@
 //   driver <bundleID mong đợi> <ms giữa 2 phím> <chuỗi>
 // Phím đặc biệt: {BS} {RET} {TAB} {ESC} {LEFT} {RIGHT} {UP} {DOWN} {CA} {CE} {CU} {CX} {CQ}=Ctrl+\ {CMDN} {OPTBS} {CMDBS} {CTRLBT}=Ctrl+`
 // Lệnh: {WAIT<ms>}  {IS:vi} {IS:en} {IS:abc} (chọn input source)  {MS:<ms>} (đổi khoảng cách giữa 2 phím)
-//       {TOGGLE} (nhấn-nhả ⌘⇧)  {TAPCTRL} (nhấn-nhả ⌃: người dùng đổi bộ gõ, như ⌃Space)  {TAPSHIFT} (nhấn-nhả ⇧: không phải thao tác chọn bộ gõ)
+//       {TAPCMD} (nhấn-nhả ⌘ một mình: bắt đầu một ⌘Tab)  {CMDTAB:SHIFT} (giữ ⌘, bấm Tab, chạm ⇧, rồi nhả ⌘ — chuyển ứng dụng
+//       rồi lùi một bước)  {CMDTAB} (giữ ⌘, bấm Tab, nhả ⌘)
+//       {CMDSHIFT:<phím>} (phím tắt của ứng dụng: giữ ⌘, ⇧, bấm phím, nhả hết — như bàn phím thật, đủ mọi lần đổi phím bổ trợ)
+//       {TOGGLE} (nhấn-nhả ⌘⇧)  {TOGGLE:<ms>} (như trên, giữ đủ hai phím bấy lâu)  {TAPCTRL} (nhấn-nhả ⌃: người dùng đổi bộ gõ, như ⌃Space)  {TAPSHIFT} (nhấn-nhả ⇧: không phải thao tác chọn bộ gõ)
+//       {BUSYFRONT} (ứng dụng phía trước treo 1,2 giây: phím bấm lúc đó không tới bộ gõ)
 //       {SECURE:on} {SECURE:off} (bật/tắt secure input như ô mật khẩu; tự tắt khi driver thoát)
 //       {CLICK:x,y} (click chuột trái tại điểm màn hình, gốc trên-trái)  {MODLEAD:<ms>} (⌘ / ⌃ / ⌥ nhấn trước phím bao lâu;
 //       mặc định 4 ms — người thật nhấn trước vài chục ms)  {MODTAIL:<ms>} (⌘ / ⌃ / ⌥ còn giữ bao lâu sau khi nhả phím;
@@ -105,8 +109,60 @@ func click(_ point: CGPoint) {
     }
 }
 
+/// Phím ra chữ được giữ bao lâu trước khi nhả (µs), DRIVER_HOLD=<ms> hay {HOLD:<ms>}. Mặc định 6 ms như mọi lượt cũ; tay người giữ
+/// 70–120 ms, và gõ lăn thì phím sau được nhấn lúc phím trước còn giữ. Có trang chỉ nhận chữ của bộ gõ khi không phím nào đang giữ
+/// (xterm.js: `_keyDownSeen`).
+var keyHold = useconds_t((env["DRIVER_HOLD"].flatMap { Int($0) } ?? 6) * 1000)
+/// Các phím còn đang giữ: lúc phải nhả.
+var pendingUps: [(at: UInt64, code: CGKeyCode, flags: CGEventFlags)] = []
+
+func now() -> UInt64 { DispatchTime.now().uptimeNanoseconds }
+
+/// Ngủ `us` µs, nhả các phím tới hạn đúng lúc của chúng.
+func pause(_ us: useconds_t) {
+    let end = now() + UInt64(us) * 1000
+    while let next = pendingUps.first, next.at <= end {
+        let t = now()
+        if next.at > t { usleep(useconds_t((next.at - t) / 1000)) }
+        release(next.code, next.flags)
+        pendingUps.removeFirst()
+    }
+    let t = now()
+    if end > t { usleep(useconds_t((end - t) / 1000)) }
+}
+
+func release(_ code: CGKeyCode, _ flags: CGEventFlags) {
+    guard let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false) else { return }
+    e.flags = flags
+    if let keyboardType { e.setIntegerValueField(.keyboardEventKeyboardType, value: keyboardType) }
+    e.post(tap: tapLocation)
+}
+
+/// Nhả mọi phím còn giữ (trước một phím tắt, một lần chờ dài, hay lúc xong).
+func releaseAll() {
+    for up in pendingUps { release(up.code, up.flags) }
+    pendingUps = []
+}
+
+/// Phím ra chữ với thời gian giữ như tay người: nhấn, còn nhả thì hẹn (`pause`).
+func press(_ code: CGKeyCode, _ flags: CGEventFlags, _ text: String?) {
+    guard keyHold > 6000 else { return post(code, flags, text) }
+    check()
+    if let i = pendingUps.firstIndex(where: { $0.code == code }) {         // cùng phím gõ hai lần: phải nhả rồi mới nhấn lại được
+        release(code, pendingUps[i].flags)
+        pendingUps.remove(at: i)
+        usleep(4000)
+    }
+    guard let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true) else { return }
+    e.flags = flags
+    if let keyboardType { e.setIntegerValueField(.keyboardEventKeyboardType, value: keyboardType) }
+    e.post(tap: tapLocation)
+    pendingUps.append((now() + UInt64(keyHold) * 1000, code, flags))
+}
+
 func post(_ code: CGKeyCode, _ flags: CGEventFlags, _ text: String?) {
     check()
+    releaseAll()
     // ⌃/⌥/⌘ (không tính ⇧ của chữ hoa) đi kèm flagsChanged như phím thật: GTV dựa vào đó để biết có phím tắt.
     let held = modifierKeys.filter { flags.contains($0.0) && $0.0 != .maskShift }
     var current = CGEventFlags()
@@ -153,8 +209,31 @@ func selectInputSource(_ id: String) {
     usleep(250_000)
 }
 
-/// Nhấn rồi nhả ⌘⇧ (phím tắt chuyển Anh/Việt của GTV), như người dùng thật.
-func toggleHotkey() {
+/// ⌘⇧ + một phím (⌘⇧C chép địa chỉ trang, ⌘⇧Z…): ứng dụng bắt nó ở menu, bộ gõ chỉ thấy phím bổ trợ đổi.
+func commandShift(_ character: Character) {
+    check()
+    guard let (code, _) = keys[character] else { print("không có phím cho '\(character)'"); exit(2) }
+    func flagsEvent(_ code: CGKeyCode, _ down: Bool, _ flags: CGEventFlags, _ wait: useconds_t) {
+        guard let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { return }
+        e.type = .flagsChanged
+        e.flags = flags
+        e.post(tap: tapLocation)
+        usleep(wait)
+    }
+    flagsEvent(55, true, .maskCommand, 70_000)
+    flagsEvent(56, true, [.maskCommand, .maskShift], 50_000)
+    for down in [true, false] {
+        guard let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { continue }
+        e.flags = [.maskCommand, .maskShift]
+        e.post(tap: tapLocation)
+        usleep(down ? 70_000 : 30_000)
+    }
+    flagsEvent(56, false, .maskCommand, 20_000)
+    flagsEvent(55, false, [], 20_000)
+}
+
+/// Nhấn rồi nhả ⌘⇧ (phím tắt chuyển Anh/Việt của GTV), như người dùng thật. `hold`: giữ đủ hai phím bao lâu (µs).
+func toggleHotkey(hold: useconds_t = 30_000, settle: useconds_t = 300_000) {
     check()
     let steps: [(CGKeyCode, Bool, CGEventFlags)] = [
         (55, true, .maskCommand), (56, true, [.maskCommand, .maskShift]),
@@ -165,8 +244,35 @@ func toggleHotkey() {
         e.type = .flagsChanged
         e.flags = flags
         e.post(tap: tapLocation)
-        usleep(30_000)
+        usleep(code == 56 && down ? hold : 30_000)
     }
+    usleep(settle)
+}
+
+/// Một lần giữ ⌘ có bấm Tab (⌘Tab), và chạm ⇧ sau đó nếu `shift`. Tab là keyDown thật: macOS (hay bảng chuyển ứng dụng) bắt nó,
+/// bộ gõ không thấy.
+func commandTab(shift: Bool) {
+    check()
+    func flagsEvent(_ code: CGKeyCode, _ down: Bool, _ flags: CGEventFlags) {
+        guard let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { return }
+        e.type = .flagsChanged
+        e.flags = flags
+        e.post(tap: tapLocation)
+        usleep(40_000)
+    }
+    flagsEvent(55, true, .maskCommand)
+    for down in [true, false] {
+        guard let e = CGEvent(keyboardEventSource: source, virtualKey: 48, keyDown: down) else { continue }
+        e.flags = .maskCommand
+        e.post(tap: tapLocation)
+        usleep(50_000)
+    }
+    usleep(150_000)
+    if shift {
+        flagsEvent(56, true, [.maskCommand, .maskShift])
+        flagsEvent(56, false, .maskCommand)
+    }
+    flagsEvent(55, false, [])
     usleep(300_000)
 }
 
@@ -196,12 +302,30 @@ while let c = s.first {
     if c == "{", let end = s.firstIndex(of: "}") {
         let name = String(s[s.index(after: s.startIndex)..<end])
         s = s[s.index(after: end)...]
-        if name.hasPrefix("WAIT") { usleep(useconds_t(Int(name.dropFirst(4)) ?? 0) * 1000); continue }
+        if name.hasPrefix("WAIT") { pause(useconds_t(Int(name.dropFirst(4)) ?? 0) * 1000); continue }
+        if name.hasPrefix("HOLD:") { keyHold = useconds_t((Int(name.dropFirst(5)) ?? 6) * 1000); continue }
         if name.hasPrefix("MS:") { delay = useconds_t((Int(name.dropFirst(3)) ?? 50) * 1000); continue }
         if name.hasPrefix("IS:") { selectInputSource(String(name.dropFirst(3))); continue }
         if name == "TOGGLE" { toggleHotkey(); continue }
+        if name.hasPrefix("TOGGLE:") {
+            toggleHotkey(hold: useconds_t((Int(name.dropFirst(7)) ?? 30) * 1000), settle: 40_000)
+            continue
+        }
+        if name.hasPrefix("CMDSHIFT:"), let c = name.last { commandShift(c); continue }
         if name == "TAPSHIFT" { tapShift(); continue }
         if name == "TAPCTRL" { tapControl(); continue }
+        if name == "TAPCMD" { tapModifier(55, .maskCommand); continue }
+        if name == "CMDTAB" || name == "CMDTAB:SHIFT" { commandTab(shift: name.hasSuffix("SHIFT")); continue }
+        // Ứng dụng phía trước bận 1,2 giây (không giao phím nào cho bộ gõ), như khi nó đang nạp trang / dựng giao diện.
+        if name == "BUSYFRONT" {
+            guard let app = NSWorkspace.shared.frontmostApplication else { print("BUSYFRONT: không có ứng dụng phía trước"); exit(2) }
+            kill(app.processIdentifier, SIGSTOP)
+            let wake = Process()
+            wake.executableURL = URL(fileURLWithPath: "/bin/sh")
+            wake.arguments = ["-c", "sleep 1.2; kill -CONT \(app.processIdentifier)"]
+            try? wake.run()
+            continue
+        }
         if name == "SECURE:on" { _ = EnableSecureEventInput(); usleep(100_000); continue }
         if name == "SECURE:off" { _ = DisableSecureEventInput(); usleep(100_000); continue }
         if name.hasPrefix("MODLEAD:") { modifierLead = useconds_t((Int(name.dropFirst(8)) ?? 4) * 1000); continue }
@@ -223,11 +347,12 @@ while let c = s.first {
             continue
         }
         guard let (k, f, t) = special[name] else { print("phím lạ: \(name)"); exit(2) }
-        post(k, f, t)
+        if f.isEmpty { press(k, f, t) } else { post(k, f, t) }
     } else {
         s = s.dropFirst()
         guard let (k, shift) = keys[c] else { print("không có phím cho '\(c)'"); exit(2) }
-        post(k, shift ? .maskShift : [], String(c))
+        press(k, shift ? .maskShift : [], String(c))
     }
-    usleep(delay)
+    pause(delay)
 }
+releaseAll()
