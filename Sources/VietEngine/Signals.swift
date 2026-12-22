@@ -540,6 +540,19 @@ public struct PressLog {
     /// đọc thấy phím bổ trợ đổi.
     private static let flagLag = 0.004
 
+    /// Lúc các phím đặc biệt được nhấn trên bàn phím THẬT (trạng thái HID). Phím bị một công cụ khác chặn (Tab của ⌘Tab bị
+    /// bảng chuyển ứng dụng nuốt) có thể không bao giờ hiện ra ở trạng thái phiên (`history`). Chỉ dùng cho phím tắt đổi chế
+    /// độ — không phải phím "đi vòng bộ gõ" của terminal.
+    public private(set) var physicalPresses: [Double] = []
+    /// Lúc phím bổ trợ đầu tiên được nhấn mà chưa đủ tổ hợp phím tắt (`startHold`): lần đọc lúc đó, các sự kiện HID từ đó.
+    private var holdSample: Double?
+    private var holdActive = false
+    private var holdLast: Double?
+    private var holdEvents: [Double] = []
+    /// Tổ hợp phím tắt nhấn chậm hơn chừng này (giây, từ phím bổ trợ đầu tiên) thì phải CHẮC là không có phím nào xen giữa.
+    /// Người bấm phím tắt nhấn hai phím gần như cùng lúc (0 – 200 ms).
+    public static let slowChord = 0.5
+
     public init() {}
 
     /// Phím đặc biệt `k` đang giữ chắc chắn không lặp nữa: bộ gõ đã nhận một phím có thời điểm sau lúc lần lặp kế của `k` phải
@@ -616,6 +629,7 @@ public struct PressLog {
                 notePress(k, at: t, after: last, count: keyDownCount, physical: true)
             }
         }
+        if let phys = physical, let before = lastPhysical, !phys.isSubset(of: before) { physicalPresses.append(t) }
         lastPhysical = physical
         held = keys
         let maskedClick = physicalButton == true && lastPhysicalButton == false && button && pressed
@@ -753,6 +767,7 @@ public struct PressLog {
         sourceKeyPresses.removeAll { $0 < t }
         if sourceKeyPresses.count > 64 { sourceKeyPresses.removeFirst(sourceKeyPresses.count - 64) }
         history.removeAll { $0.at < t }
+        physicalPresses.removeAll { $0 < t }
         // Click chờ không hết hạn theo đồng hồ: chỉ ra khỏi sổ khi được lấy ra (phím tạo sau nó tới — báo ngắt) hay lấy mốc mới.
         // Sổ đầy thì bỏ click cũ nhất và báo ngắt ở phím sau. Lần nhấn phím: bỏ khi đã cũ và có bằng chứng thứ tự (bộ gõ đã nhận
         // một phím tạo sau nó), sổ đầy thì bỏ cái cũ nhất.
@@ -771,9 +786,22 @@ public struct PressLog {
 
     // MARK: Phím tắt đổi chế độ (macOS 27)
 
+    /// Phím bổ trợ đầu tiên của một lần giữ vừa được nhấn, ngay sau một lần đọc: từ đây tới lúc đủ tổ hợp (`startHID`) cũng
+    /// ghi các sự kiện HID. Lần `noteHID` kế tiếp là mốc.
+    public mutating func startHold() {
+        holdSample = lastSample
+        holdActive = lastSample != nil
+        holdLast = nil
+        holdEvents = []
+    }
+
+    /// Hết lần giữ (đã nhả, hay có phím tới bộ gõ).
+    public mutating func endHold() { holdActive = false }
+
     /// Vừa nhấn tổ hợp phím tắt đổi chế độ, ngay sau một lần đọc: bắt đầu theo dõi HID lại từ đầu. Lần `noteHID` kế tiếp là
     /// mốc: mọi sự kiện tới lúc đó (kể cả chính lần nhấn phím bổ trợ) không tính.
     public mutating func startHID() {
+        holdActive = false
         hidEvents = []
         hidBaseline = nil
         lastHID = nil
@@ -784,7 +812,12 @@ public struct PressLog {
 
     /// Một lần đọc `HIDIdleTime` lúc đang theo dõi: `event` là thời điểm sự kiện HID mới nhất.
     public mutating func noteHID(_ event: Double) {
-        guard hidActive else { return }
+        guard hidActive else {
+            guard holdActive else { return }
+            if let last = holdLast, event > last + hidDeadband { holdEvents.append(event) }
+            holdLast = max(holdLast ?? event, event)
+            return
+        }
         guard let last = lastHID else {
             hidBaseline = event
             lastHID = event
@@ -809,13 +842,42 @@ public struct PressLog {
     /// - Một sự kiện lẻ không quá 0,2 s sau phím bộ gõ nhận cuối (`lastKeyAt`) có thể chỉ là lần nhả phím đó (giữ phím chữ
     ///   lâu hơn thế hiếm; rộng hơn thì chữ Z của ⌘⇧Z gõ ngay sau một từ dễ lọt).
     /// Không đọc liên tục (cả HID) suốt lúc giữ (giữ quá hạn theo dõi, khoảng hở) thì không biết: không phải nhấn trơn.
-    public func hotkeyTapClean(armedAt: Double, lastKeyAt: Double) -> Bool {
+    /// `heldSince`: lúc phím bổ trợ đầu tiên của lần giữ được nhấn (`ModifierHold`) — xem `holdClean`.
+    public func hotkeyTapClean(armedAt: Double, lastKeyAt: Double, heldSince: Double? = nil) -> Bool {
         guard hidActive, let since = hidSince, let now = lastSample, covered(since: since) else { return false }
         if pressed(from: min(armedAt, armChange?.at ?? armedAt), to: now) { return false }
+        if let heldSince, !holdClean(from: heldSince, armedAt: armedAt, lastKeyAt: lastKeyAt) { return false }
         var foreign: [Double] = []
         if let change = armChange, let baseline = hidBaseline, baseline > change.at + 0.001 { foreign.append(baseline) }
         var changes = flagChanges.filter { $0.after >= since }
         for event in hidEvents {
+            if let i = changes.firstIndex(where: { $0.keys > 0 && event > $0.after - Self.flagLag
+                                                    && event <= $0.at + 0.0005 }) {
+                changes[i].keys -= 1
+            } else {
+                foreign.append(event)
+            }
+        }
+        return foreign.isEmpty || (foreign.count == 1 && foreign[0] <= lastKeyAt + 0.2)
+    }
+
+    /// Phím đặc biệt hay nút chuột nào được nhấn từ `t` tới giờ không, kể cả phím mà công cụ khác chặn mất (HID thấy).
+    public func touched(since t: Double) -> Bool {
+        history.contains { $0.at >= t } || physicalPresses.contains { $0 >= t }
+    }
+
+    /// Phần trước lúc đủ tổ hợp của lần giữ phím bổ trợ (từ `heldSince` tới `armedAt`) có trơn không: không phím đặc biệt, nút
+    /// chuột nào được nhấn — ⌘Tab rồi mới ⇧ mà vẫn giữ ⌘ thì lần nhả ⌘⇧ sau đó là hết một cú chuyển ứng dụng, không phải phím
+    /// tắt. Tổ hợp nhấn chậm (`slowChord`) thì còn phải chắc không có phím chữ nào (⌘C rồi ⇧): đọc liên tục suốt lúc đó và
+    /// không có sự kiện HID nào ngoài các lần đổi phím bổ trợ.
+    func holdClean(from heldSince: Double, armedAt: Double, lastKeyAt: Double) -> Bool {
+        guard heldSince < armedAt else { return true }
+        if touched(since: heldSince) { return false }
+        guard armedAt - heldSince > Self.slowChord else { return true }
+        guard let since = holdSample, covered(since: since), since <= heldSince + 0.05 else { return false }
+        var changes = flagChanges.filter { $0.at >= since }
+        var foreign: [Double] = []
+        for event in holdEvents {
             if let i = changes.firstIndex(where: { $0.keys > 0 && event > $0.after - Self.flagLag
                                                     && event <= $0.at + 0.0005 }) {
                 changes[i].keys -= 1
