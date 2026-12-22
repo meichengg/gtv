@@ -48,8 +48,11 @@ hdiutil attach -nobrowse -readonly -quiet -mountpoint "$MNT" "$DMG"
 DEST=/Applications
 [ -w "$DEST" ] || DEST="$HOME/Applications"
 mkdir -p "$DEST"
+# Chép xong hẳn (đĩa đầy thì dừng ở đây) rồi mới bỏ bản đang có.
+NEW="$DEST/.GTV-$$.app"
+ditto "$MNT/GTV.app" "$NEW" || { rm -rf "$NEW"; echo "Không chép được GTV.app vào $DEST — bản đang có được giữ nguyên." >&2; exit 1; }
 rm -rf "$DEST/GTV.app"
-ditto "$MNT/GTV.app" "$DEST/GTV.app"
+mv "$NEW" "$DEST/GTV.app"
 # Tải bằng gh thì không bị gắn cờ quarantine, xoá cho chắc để Gatekeeper không hỏi.
 xattr -dr com.apple.quarantine "$DEST/GTV.app" 2>/dev/null || true
 
