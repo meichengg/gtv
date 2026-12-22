@@ -12,9 +12,12 @@ import VietEngine
 /// (`CInputMethod.selectRange`) trước khi chèn — thay chữ trực tiếp chạy được, không cần marked text. Nhận ra bằng tên hàm đó
 /// trong `libawt_lwawt.dylib` của chính bộ Java mà tiến trình đang chạy (JDK gốc không có).
 ///
-/// Dấu hiệu: tiến trình của ô nhập liệu đã nạp máy ảo Java (`libjvm.dylib`), và ô không khai báo thuộc tính marked text nào
-/// (`ClientKind.terminalView` — AWTView trả về danh sách rỗng). Ứng dụng Java dùng ô Cocoa thật (Cyberduck) hay SWT (DBeaver,
-/// Eclipse) báo thuộc tính của ô văn bản: gõ như thường.
+/// Riêng ứng dụng Compose Desktop chạy trên JetBrains Runtime (AB Download Manager…) thì không: `selectRange` chỉ chọn được trong
+/// ô Swing, ô của Compose bỏ qua nó — "d9" thành "dđ". Ở đó soạn từng từ như JDK gốc (`Runtime.composing`).
+///
+/// Dấu hiệu: tiến trình của ô nhập liệu đã nạp máy ảo Java (`libjvm.dylib`), và ô không khai báo thuộc tính nào của ô văn bản
+/// (`ClientKind.terminalView` — AWTView và ô JavaFX trả về danh sách rỗng, ô soạn thảo SWT của Eclipse / DBeaver chỉ có màu và
+/// kiểu gạch chân). Ứng dụng Java dùng ô Cocoa thật (Cyberduck, ô một dòng của SWT) báo thuộc tính của ô văn bản: gõ như thường.
 ///
 /// Đọc danh sách file đã map vào tiến trình (như `lsof`: không cần quyền gì với tiến trình cùng người dùng), ở luồng nền, một
 /// lần cho mỗi tiến trình.
@@ -32,6 +35,8 @@ enum JavaDetector {
         case stock
         /// JetBrains Runtime: AWT nhận vùng thay chữ — gõ trực tiếp như ô thường.
         case replacing
+        /// JetBrains Runtime nhưng giao diện là Compose Desktop: ô chữ bỏ qua vùng thay — soạn bằng marked text.
+        case composing
     }
 
     /// Một lần kiểm tra đang chạy. `result` được ghi ở luồng nền trước `leave()`, chỉ đọc sau khi `group` xong.
@@ -112,6 +117,7 @@ enum JavaDetector {
             // Ngay khi biết (thường là lúc ô vừa nhận focus): trợ thủ vào trước phím đầu tiên.
             JavaHelper.autoLoad(pid: p.pid, start: p.start)
         case .replacing: DebugLog.event("tiến trình \(p.pid) chạy Java (JetBrains Runtime): gõ trực tiếp")
+        case .composing: DebugLog.event("tiến trình \(p.pid) chạy Java (JetBrains Runtime, giao diện Compose): soạn bằng marked text")
         }
         return check.result
     }
@@ -121,6 +127,54 @@ enum JavaDetector {
     /// Tiến trình `java` không có gói (Ghidra chạy bằng script): launcher của OpenJDK nhúng Info.plist với bundle ID
     /// "net.java.openjdk.java", LaunchServices không có gói cho nó — so với ứng dụng đang ở trước.
     private static func process(for bundleID: String) -> Process? {
+        ProcessImages.front(bundleID).map { Process(pid: $0.pid, start: $0.start) }
+    }
+
+    /// Tìm `libjvm.dylib` trong các vùng nhớ map từ file của tiến trình. Thư viện nạp lúc chạy (dlopen) nằm ở địa chỉ thấp,
+    /// trước vùng thư viện hệ thống: gặp là dừng. Có thì xem `libawt_lwawt.dylib` cùng bộ Java có nhận vùng thay chữ không.
+    private static func scan(_ pid: pid_t) -> Runtime {
+        guard let jvm = ProcessImages.first(pid, where: { $0.hasSuffix("/libjvm.dylib") }) else { return .none }
+        guard replaces(jvmPath: jvm) else { return .stock }
+        return composeDesktop(pid, jvmPath: jvm) ? .composing : .replacing
+    }
+
+    /// Giao diện Compose Desktop. Gói do jpackage dựng (`Contents/runtime` + `Contents/app`) để thư viện vẽ của Compose ngay trong
+    /// `Contents/app`; chạy thẳng bằng lệnh `java` (Gradle) thì nó đã được nạp vào tiến trình. Không suy từ "thư viện đó có trong
+    /// tiến trình" cho mọi ứng dụng: IntelliJ cũng nạp nó cho vài cửa sổ phụ, còn ô soạn thảo của IntelliJ là ô Swing.
+    private static func composeDesktop(_ pid: pid_t, jvmPath: String) -> Bool {
+        if let runtime = jvmPath.range(of: "/Contents/runtime/") {
+            let app = String(jvmPath[..<runtime.lowerBound]) + "/Contents/app"
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: app)) ?? []
+            return names.contains { $0.hasPrefix("libskiko-macos-") }
+        }
+        guard ProcessImages.executable(pid)?.hasSuffix("/bin/java") == true else { return false }
+        return ProcessImages.first(pid, where: { $0.contains("/libskiko-macos-") }) != nil
+    }
+
+    /// `…/lib/server/libjvm.dylib` → `…/lib/libawt_lwawt.dylib`: có tên hàm JNI `selectRange` (AWTView của JetBrains Runtime gọi
+    /// nó với vùng cần thay) không. Đọc file (không map: file bị ghi đè lúc ứng dụng cập nhật thì chỉ lỗi đọc).
+    private static func replaces(jvmPath: String) -> Bool {
+        let lib = URL(fileURLWithPath: jvmPath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("libawt_lwawt.dylib")
+        guard let data = try? Data(contentsOf: lib) else { return false }
+        return data.range(of: Data([0] + Array("selectRange".utf8) + [0])) != nil
+    }
+}
+
+/// Tiến trình đang nhận phím và các file nó đã map (thư viện đã nạp). Như `lsof`: không cần quyền gì với tiến trình cùng người
+/// dùng.
+enum ProcessImages {
+    /// pid có thể được dùng lại sau khi tiến trình cũ thoát: kèm thời điểm khởi động (micro giây).
+    struct Key: Hashable {
+        let pid: pid_t
+        let start: UInt64
+    }
+
+    /// Tiến trình của ô nhập liệu: ứng dụng đang ở trước nếu khớp (gần như luôn vậy khi gõ), không thì tìm theo bundle ID.
+    /// Ứng dụng Java (install4j: Burp Suite) có khi không đăng ký bundle ID với LaunchServices: so với Info.plist trong gói.
+    /// Tiến trình `java` không có gói (Ghidra chạy bằng script): launcher của OpenJDK nhúng Info.plist với bundle ID
+    /// "net.java.openjdk.java", LaunchServices không có gói cho nó — so với ứng dụng đang ở trước.
+    static func front(_ bundleID: String) -> Key? {
         var pid: pid_t?
         if let front = NSWorkspace.shared.frontmostApplication {
             if front.bundleIdentifier == bundleID {
@@ -140,38 +194,35 @@ enum JavaDetector {
         var bsd = proc_bsdinfo()
         let size = Int32(MemoryLayout<proc_bsdinfo>.size)
         guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bsd, size) == size else { return nil }
-        return Process(pid: pid, start: bsd.pbi_start_tvsec &* 1_000_000 &+ bsd.pbi_start_tvusec)
+        return Key(pid: pid, start: bsd.pbi_start_tvsec &* 1_000_000 &+ bsd.pbi_start_tvusec)
     }
 
-    /// Tìm `libjvm.dylib` trong các vùng nhớ map từ file của tiến trình. Thư viện nạp lúc chạy (dlopen) nằm ở địa chỉ thấp,
-    /// trước vùng thư viện hệ thống: gặp là dừng. Có thì xem `libawt_lwawt.dylib` cùng bộ Java có nhận vùng thay chữ không.
-    private static func scan(_ pid: pid_t) -> Runtime {
+    /// File chạy của tiến trình.
+    static func executable(_ pid: pid_t) -> String? {
+        var path = [CChar](repeating: 0, count: Int(4 * MAXPATHLEN))
+        guard proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { return nil }
+        return String(cString: path)
+    }
+
+    /// File đầu tiên khớp trong các vùng nhớ map từ file của tiến trình. Chậm với tiến trình lớn: gọi ở luồng nền.
+    static func first(_ pid: pid_t, where matches: (String) -> Bool) -> String? {
         var info = proc_regionwithpathinfo()
         let size = Int32(MemoryLayout<proc_regionwithpathinfo>.size)
         var address: UInt64 = 0
         for _ in 0..<50_000 {
-            guard proc_pidinfo(pid, PROC_PIDREGIONPATHINFO, address, &info, size) == size else { return .none }
-            let jvm: String? = withUnsafePointer(to: &info.prp_vip.vip_path) {
+            guard proc_pidinfo(pid, PROC_PIDREGIONPATHINFO, address, &info, size) == size else { return nil }
+            let hit: String? = withUnsafePointer(to: &info.prp_vip.vip_path) {
                 $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { path in
                     guard path[0] != 0 else { return nil }
                     let s = String(cString: path)
-                    return s.hasSuffix("/libjvm.dylib") ? s : nil
+                    return matches(s) ? s : nil
                 }
             }
-            if let jvm { return replaces(jvmPath: jvm) ? .replacing : .stock }
+            if let hit { return hit }
             let next = info.prp_prinfo.pri_address &+ info.prp_prinfo.pri_size
-            guard next > address else { return .none }
+            guard next > address else { return nil }
             address = next
         }
-        return .none
-    }
-
-    /// `…/lib/server/libjvm.dylib` → `…/lib/libawt_lwawt.dylib`: có tên hàm JNI `selectRange` (AWTView của JetBrains Runtime gọi
-    /// nó với vùng cần thay) không. Đọc file (không map: file bị ghi đè lúc ứng dụng cập nhật thì chỉ lỗi đọc).
-    private static func replaces(jvmPath: String) -> Bool {
-        let lib = URL(fileURLWithPath: jvmPath).deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("libawt_lwawt.dylib")
-        guard let data = try? Data(contentsOf: lib) else { return false }
-        return data.range(of: Data([0] + Array("selectRange".utf8) + [0])) != nil
+        return nil
     }
 }
