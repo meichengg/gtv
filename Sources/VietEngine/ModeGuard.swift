@@ -1,0 +1,144 @@
+/// Giữ chế độ Việt / Anh cố định khi người dùng không định đổi nó — phần thuần (không gọi hệ thống) để test trực tiếp;
+/// GTVInput (`Modes`, `InputController`) đưa sự kiện vào.
+///
+/// Đo trên máy người dùng (macOS 27, 12/2026; sổ của LockIME — công cụ giữ bộ gõ họ phải cài thêm vì GTV "hay nhảy sang
+/// English khi chuyển ứng dụng"): mỗi lần chế độ nhảy đều bắt đầu bằng chính phím tắt ⌘⇧ của GTV, 0,4 – 0,7 giây trước một
+/// lần chuyển ứng dụng — ⌘Tab bấm hụt thành ⌘⇧ (phím ⇧ nằm ngay dưới Tab), thả ra, rồi bấm lại ⌘Tab. macOS không tự đổi lần nào
+/// (phím tắt đổi bộ gõ của hệ thống trên máy đó đều tắt).
+
+/// Phím tắt vừa đổi Việt → Anh mà từ đó chưa phím nào được gõ ở chế độ mới. Nếu ngay sau đó người dùng chuyển ứng dụng bằng
+/// chính phím bổ trợ của phím tắt (⌘ của ⌘⇧ → ⌘Tab) thì đó là một cú chuyển ứng dụng bấm hụt, không phải lần đổi chế độ:
+/// quay về tiếng Việt.
+///
+/// Chỉ chiều Việt → Anh: chiều kia bấm hụt thì chữ vẫn gõ được, còn ở đây người dùng gõ ra số / chữ không dấu ở ứng dụng kế
+/// tiếp mà không biết vì sao. Người thật sự muốn "đổi sang tiếng Anh rồi chuyển ứng dụng ngay" thì bấm lại phím tắt ở ứng dụng
+/// kia rồi gõ — một lần duy nhất: thấy vậy (`keyTyped` trả về true) là GTV thôi dùng quy tắc này cho người đó. Chỉ bấm lại
+/// thôi thì chưa đủ: cũng có thể là một cú bấm hụt nữa (máy người dùng: hai cú cách nhau 16 giây).
+public struct UnusedToggle {
+    /// Phím bổ trợ được nhấn lại trong bấy nhiêu giây kể từ lúc phím tắt có tác dụng (đo được: 0,4 – 0,7).
+    public static let retryWindow = 1.2
+    /// Lần chuyển ứng dụng phải tới trong bấy nhiêu giây kể từ lần nhấn đó: bảng chuyển ứng dụng có thể được giữ mở một lúc.
+    public static let switchWindow = 8.0
+    /// Bấm lại phím tắt trong bấy nhiêu giây kể từ lúc GTV quay về tiếng Việt…
+    public static let regretWindow = 15.0
+    /// … rồi gõ bấy nhiêu phím mà không đổi về tiếng Việt: người dùng muốn tiếng Anh thật. (Người gõ nhầm ở tiếng Anh nhận ra
+    /// sau một hai từ.)
+    public static let regretKeys = 15
+
+    private var toggled: (at: Double, app: String)?
+    private var retriedAt: Double?
+    private var undoneAt: Double?
+    private var keysAfterRegret: Int?
+
+    public init() {}
+
+    /// Phím tắt vừa đổi sang tiếng Anh, ở ứng dụng `app`.
+    public mutating func toggledToEnglish(at t: Double, in app: String) {
+        toggled = (t, app)
+        retriedAt = nil
+        if let undoneAt, t - undoneAt <= Self.regretWindow { keysAfterRegret = 0 }
+        undoneAt = nil
+    }
+
+    /// Phím bổ trợ của phím tắt (không tính ⇧) vừa được nhấn lại, một mình.
+    public mutating func modifierPressed(at t: Double) {
+        guard let toggled, retriedAt == nil else { return }
+        if t - toggled.at <= Self.retryWindow, t >= toggled.at { retriedAt = t } else { self.toggled = nil }
+    }
+
+    /// Có phím được gõ: lần đổi chế độ vừa rồi đã được dùng. Trả về true nếu người dùng đã cho thấy họ muốn tiếng Anh thật
+    /// sau khi GTV tưởng là bấm hụt: thôi dùng quy tắc này.
+    public mutating func keyTyped() -> Bool {
+        toggled = nil
+        retriedAt = nil
+        guard let n = keysAfterRegret else { return false }
+        keysAfterRegret = n + 1 < Self.regretKeys ? n + 1 : nil
+        return n + 1 >= Self.regretKeys
+    }
+
+    /// Chế độ vừa đổi vì bất kỳ lý do gì (gọi trước `toggledToEnglish`).
+    public mutating func modeChanged() {
+        toggled = nil
+        retriedAt = nil
+        keysAfterRegret = nil
+    }
+
+    /// Ứng dụng nhận phím vừa thành `app`. Trả về true nếu lần đổi chế độ kia là một cú chuyển ứng dụng bấm hụt: GTV quay về
+    /// tiếng Việt.
+    public mutating func arrived(in app: String, at t: Double) -> Bool {
+        guard let toggled, app != toggled.app else { return false }
+        let slipped = retriedAt.map { t - $0 <= Self.switchWindow && t >= $0 } ?? false
+        self.toggled = nil
+        retriedAt = nil
+        if slipped { undoneAt = t }
+        return slipped
+    }
+}
+
+/// GTV bỏ qua một chế độ không do người dùng chọn thì chọn lại chế độ của mình. Một công cụ giữ bộ gõ (LockIME, Input Source
+/// Pro, script của người dùng…) thấy vậy lại chọn chế độ của nó: hai bên giành nhau vài lần mỗi giây — biểu tượng nhấp nháy,
+/// rồi công cụ kia bỏ cuộc và chế độ kẹt ở bên GTV (máy người dùng: LockIME báo "conflictPaused", máy kẹt ở English). Bên kia
+/// giành lại lần thứ `limit` thì đó là ý của người dùng đã cài nó: GTV theo.
+///
+/// Một lần hệ thống tự chọn lại chế độ nó nhớ cho ứng dụng thì không giành lại: GTV chọn xong là yên. Cùng một lần đổi được
+/// báo hai lần (setValue và thông báo) chỉ tính một: phải thấy chế độ của GTV đã có hiệu lực ở giữa (`regained`).
+public struct ModeContest {
+    public static let window = 1.5
+    public static let limit = 3
+
+    private var mode: Bool?
+    private var count = 0
+    private var lastAt = -Double.infinity
+    private var effective = false
+
+    public init() {}
+
+    /// Vừa đổi ứng dụng / ô nhập liệu, hay người dùng vừa tự chọn chế độ: đếm lại từ đầu.
+    public mutating func reset() { self = ModeContest() }
+
+    /// Hệ thống báo chế độ GTV vừa chọn lại đã có hiệu lực.
+    public mutating func regained() { effective = true }
+
+    /// GTV sắp bỏ qua chế độ `on` (true: tiếng Việt). Trả về true nếu phải thôi giành và theo nó.
+    public mutating func rejects(_ on: Bool, at t: Double) -> Bool {
+        if mode == on, t - lastAt < Self.window {
+            if effective { count += 1 }
+        } else {
+            count = 1
+        }
+        mode = on
+        lastAt = t
+        effective = false
+        return count >= Self.limit
+    }
+}
+
+/// Một lần GIỮ phím bổ trợ, từ lúc phím bổ trợ đầu tiên được nhấn tới lúc nhả hết. Phím tắt đổi chế độ là nhấn rồi nhả ⌘⇧
+/// "trơn": cả lần giữ phải trơn, không chỉ từ lúc đủ tổ hợp — ⌘Tab rồi ⇧ (lùi một ứng dụng), ⌘C rồi ⇧, mà không nhả ⌘ ở giữa,
+/// thì lần nhả sau cùng không phải là phím tắt.
+///
+/// Một bản cho cả bộ gõ: giữ ⌘ ở ứng dụng này, bảng chuyển ứng dụng hiện ra thành ô nhập liệu khác, ⇧ được bấm ở đó.
+public struct ModifierHold {
+    /// Lúc phím bổ trợ đầu tiên của lần giữ được nhấn (theo sự kiện bộ gõ nhận); nil: không biết.
+    public private(set) var since: Double?
+    /// Có phím nào tới bộ gõ trong lần giữ này không.
+    public private(set) var used = false
+
+    public init() {}
+
+    /// Phím bổ trợ vừa đổi. `held`: số phím bổ trợ đang giữ; `pressed`: phím vừa đổi là phím vừa được NHẤN.
+    /// Chỉ còn đúng một phím và nó vừa được nhấn: lần giữ mới (kể cả khi lần nhả trước đó đi tới ứng dụng khác, bộ gõ không
+    /// thấy).
+    public mutating func changed(held: Int, pressed: Bool, at t: Double) {
+        if held == 0 {
+            since = nil
+            used = false
+        } else if held == 1, pressed {
+            since = t
+            used = false
+        }
+    }
+
+    /// Bộ gõ nhận một keyDown.
+    public mutating func keyDown() { used = true }
+}

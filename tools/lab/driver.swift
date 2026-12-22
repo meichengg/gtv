@@ -2,6 +2,8 @@
 //   driver <bundleID mong đợi> <ms giữa 2 phím> <chuỗi>
 // Phím đặc biệt: {BS} {RET} {TAB} {ESC} {LEFT} {RIGHT} {UP} {DOWN} {CA} {CE} {CU} {CX} {CQ}=Ctrl+\ {CMDN} {OPTBS} {CMDBS} {CTRLBT}=Ctrl+`
 // Lệnh: {WAIT<ms>}  {IS:vi} {IS:en} {IS:abc} (chọn input source)  {MS:<ms>} (đổi khoảng cách giữa 2 phím)
+//       {TAPCMD} (nhấn-nhả ⌘ một mình: bắt đầu một ⌘Tab)  {CMDTAB:SHIFT} (giữ ⌘, bấm Tab, chạm ⇧, rồi nhả ⌘ — chuyển ứng dụng
+//       rồi lùi một bước)  {CMDTAB} (giữ ⌘, bấm Tab, nhả ⌘)
 //       {TOGGLE} (nhấn-nhả ⌘⇧)  {TAPCTRL} (nhấn-nhả ⌃: người dùng đổi bộ gõ, như ⌃Space)  {TAPSHIFT} (nhấn-nhả ⇧: không phải thao tác chọn bộ gõ)
 //       {SECURE:on} {SECURE:off} (bật/tắt secure input như ô mật khẩu; tự tắt khi driver thoát)
 //       {CLICK:x,y} (click chuột trái tại điểm màn hình, gốc trên-trái)  {MODLEAD:<ms>} (⌘ / ⌃ / ⌥ nhấn trước phím bao lâu;
@@ -170,6 +172,33 @@ func toggleHotkey() {
     usleep(300_000)
 }
 
+/// Một lần giữ ⌘ có bấm Tab (⌘Tab), và chạm ⇧ sau đó nếu `shift`. Tab là keyDown thật: macOS (hay bảng chuyển ứng dụng) bắt nó,
+/// bộ gõ không thấy.
+func commandTab(shift: Bool) {
+    check()
+    func flagsEvent(_ code: CGKeyCode, _ down: Bool, _ flags: CGEventFlags) {
+        guard let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { return }
+        e.type = .flagsChanged
+        e.flags = flags
+        e.post(tap: tapLocation)
+        usleep(40_000)
+    }
+    flagsEvent(55, true, .maskCommand)
+    for down in [true, false] {
+        guard let e = CGEvent(keyboardEventSource: source, virtualKey: 48, keyDown: down) else { continue }
+        e.flags = .maskCommand
+        e.post(tap: tapLocation)
+        usleep(50_000)
+    }
+    usleep(150_000)
+    if shift {
+        flagsEvent(56, true, [.maskCommand, .maskShift])
+        flagsEvent(56, false, .maskCommand)
+    }
+    flagsEvent(55, false, [])
+    usleep(300_000)
+}
+
 /// Nhấn rồi nhả Shift (phím bổ trợ, không gõ ra chữ): như người dùng vừa thao tác.
 func tapShift() { tapModifier(56, .maskShift) }
 
@@ -202,6 +231,8 @@ while let c = s.first {
         if name == "TOGGLE" { toggleHotkey(); continue }
         if name == "TAPSHIFT" { tapShift(); continue }
         if name == "TAPCTRL" { tapControl(); continue }
+        if name == "TAPCMD" { tapModifier(55, .maskCommand); continue }
+        if name == "CMDTAB" || name == "CMDTAB:SHIFT" { commandTab(shift: name.hasSuffix("SHIFT")); continue }
         if name == "SECURE:on" { _ = EnableSecureEventInput(); usleep(100_000); continue }
         if name == "SECURE:off" { _ = DisableSecureEventInput(); usleep(100_000); continue }
         if name.hasPrefix("MODLEAD:") { modifierLead = useconds_t((Int(name.dropFirst(8)) ?? 4) * 1000); continue }
