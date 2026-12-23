@@ -30,6 +30,8 @@ public final class Engine {
     private var toneSetAt = 0       // số phím trong raw tới phím vừa đặt thanh (0: chưa có)
     private var trial = false       // engine gõ thử trong `escapeNeeded`: phím thanh lặp không liền nhau vẫn chỉ là huỷ dấu
     private var hornedU = false     // từ nạp lại đang hiện "ươ" sau h / th / kh ("thương" đã xoá "ng"): chữ u vẫn có móc (xem `plainU`)
+    private var showsKeys = false   // trên màn hình là đúng các phím đã gõ, chưa phải chữ có dấu của chúng (xem `resume(keys:)`)
+    private var retouched = false   // đã ⌫ trong từ này: đang sửa nó, không phải gõ một từ tiếng Anh
 
     public init(options: EngineOptions = EngineOptions()) {
         self.options = options
@@ -37,6 +39,9 @@ public final class Engine {
     }
 
     public var isEmpty: Bool { chars.isEmpty }
+
+    /// Từ hiện tại là một âm tiết tiếng Việt, hay phần đầu của một âm tiết.
+    public var isSyllable: Bool { !chars.isEmpty && !literalOnly && isValid(strict: false) }
 
     /// Từ hiện tại không còn bị biến đổi nữa (vừa huỷ dấu, hoặc không phải tiếng Việt và đã khôi phục):
     /// chữ cái gõ tiếp chỉ được nối thêm nguyên văn, kết thúc từ cũng không khôi phục gì.
@@ -79,12 +84,63 @@ public final class Engine {
         lateUndo = false
         strokeAt = 0
         strokeUndone = false
+        showsKeys = false
+        retouched = false
         displayed = ""
+    }
+
+    /// Các phím đã gõ ra từ hiện tại; nil: không còn biết (từ đọc lại từ màn hình, hay đã xoá vào giữa chữ có dấu).
+    public var typedKeys: String? { rawValid && !raw.isEmpty ? raw : nil }
+
+    /// Gõ tiếp một từ đã kết thúc như chưa hề có ký tự ngăn cách sau nó: `keys` là các phím đã gõ ra nó, `shown` chữ của nó đang có trên màn
+    /// hình. Trên màn hình là đúng các PHÍM (từ gõ dở bị trả về phím thô vì chưa phải tiếng Việt: "vie6 ", "d9uo7 "; từ tiếng Anh) thì chữ vẫn
+    /// để nguyên như vậy khi xoá hay thêm chữ, cho tới khi các phím thành một âm tiết tiếng Việt trọn vẹn: "vie6 ", ⌫, "t5" ra "việt", còn
+    /// "user ", ⌫, "s" ra "users" mà không nháy gì. false: không dựng lại được từ đó.
+    @discardableResult
+    public func resume(keys: String, shown: String) -> Bool {
+        reset()
+        guard !keys.isEmpty, keys.utf8.count <= 40 else { return false }
+        for c in keys where step(c) == nil {
+            reset()
+            return false
+        }
+        if shown == keys, displayed != keys || literalOnly {
+            displayed = keys
+            showsKeys = true
+            return true
+        }
+        if displayed == shown { return true }
+        // Lần sửa lúc hết từ ("thửo" → "thuở").
+        let e = Engine(options: options)
+        e.capsLock = capsLock
+        for c in keys { _ = e.step(c) }
+        guard e.finishWord().text == shown else {
+            reset()
+            return false
+        }
+        displayed = shown
+        return true
     }
 
     /// Xử lý một ký tự. Trả về nil nếu ký tự không thuộc về từ (dấu cách, dấu câu...) —
     /// khi đó nơi gọi cần `finishWord()` rồi cho phím đi qua.
     public func process(_ ch: Character) -> Action? {
+        guard showsKeys else { return step(ch) }
+        let old = displayed
+        guard step(ch) != nil else {
+            displayed = old
+            return nil
+        }
+        // (Từ đi nguyên văn mà chữ vừa đổi: chữ d của từ viết tắt được gạch — "HD ", ⌫, 9 ra "HĐ".)
+        if literalOnly ? displayed != raw : isValid(strict: true) {
+            showsKeys = false
+            return displayed == old + String(ch) ? .passThrough : .replace(old: old, new: displayed)
+        }
+        displayed = raw
+        return .passThrough
+    }
+
+    private func step(_ ch: Character) -> Action? {
         guard let a = ch.asciiValue, a > 32, a < 127 else { return nil }
         let lowered = a | 0x20
         let isLetter = lowered >= 97 && lowered <= 122
@@ -143,8 +199,8 @@ public final class Engine {
             }
             appendTyped(key, upper)
             normalizeHorn()
-            // Từ đang sửa ("hỏi" ⌫ rồi c): thanh cũ không đi được với phụ âm cuối mới, phím thanh kế tiếp sửa nó ("học").
-            if !rawValid, toneBlocksCoda() { return finish(old, ch) }
+            // Từ đang sửa ("hỏi" ⌫ rồi c, "bàn" ⌫ rồi c): thanh cũ không đi được với phụ âm cuối mới, phím thanh kế tiếp sửa nó ("học", "bác").
+            if !rawValid || retouched, toneBlocksCoda() { return finish(old, ch) }
             if !isValid(strict: false) {
                 // Từ viết tắt bắt đầu bằng đ (đc, đt, đk, ĐH, ĐHQG): giữ chữ đ, không trả về "d9c" / "ddc".
                 if options.autoRestore && rawValid && !strokeAbbreviation() {
@@ -210,6 +266,11 @@ public final class Engine {
     /// Xoá lùi một ký tự của từ hiện tại.
     public func backspace() -> Action {
         guard !chars.isEmpty else { return .passThrough }
+        if showsKeys {
+            let keys = String(raw.dropLast())
+            if keys.isEmpty { reset() } else { resume(keys: keys, shown: keys) }
+            return .passThrough
+        }
         let old = displayed
         let n = raw.utf8.count
         if rewinding || (options.autoRestore && rawValid && literalOnly && restoredAt == n && n >= 2) {
@@ -242,6 +303,7 @@ public final class Engine {
         }
         strokeAt = 0
         if restoredAt > raw.utf8.count { restoredAt = 0 }
+        retouched = true
         displayed = render()
         return displayed == String(old.dropLast()) ? .passThrough : .replace(old: old, new: displayed)
     }
@@ -252,6 +314,13 @@ public final class Engine {
     public func finishWord() -> (text: String, action: Action) {
         defer { reset() }
         let text = displayed
+        if showsKeys {
+            // Xoá bớt phím gõ nhầm rồi hết từ ("cha2ox ", ⌫⌫, dấu cách): các phím còn lại ra gì thì từ là vậy, như gõ từ đầu.
+            guard !literalOnly, isValid(strict: true) else { return (text, .passThrough) }
+            _ = hornOpenUo()
+            let fixed = render()
+            return fixed == text ? (text, .passThrough) : (fixed, .replace(old: text, new: fixed))
+        }
         if !literalOnly, hornOpenUo() {
             let fixed = render()
             return (fixed, .replace(old: text, new: fixed))
@@ -338,7 +407,7 @@ public final class Engine {
         let keys = raw.dropLast()
         reset()
         for c in keys { _ = process(c) }
-        if chars.isEmpty { reset() } else { rewinding = true }
+        if chars.isEmpty { reset() } else { (rewinding, retouched) = (true, true) }
         return displayed == String(old.dropLast()) ? .passThrough : .replace(old: old, new: displayed)
     }
 
@@ -394,7 +463,7 @@ public final class Engine {
     /// Thử thay đổi; nếu từ trở nên không hợp lệ thì hoàn tác.
     private func attempt(_ change: () -> Void) -> TResult {
         let savedChars = chars, savedTone = tone
-        let blocked = !rawValid && toneBlocksCoda()     // từ đang sửa, thanh cũ còn chờ phím thanh kế tiếp: mũ / móc vẫn đặt được
+        let blocked = (!rawValid || retouched) && toneBlocksCoda()     // từ đang sửa, thanh cũ còn chờ phím thanh kế tiếp: mũ / móc vẫn đặt được
         change()
         if isValid(strict: false) || (blocked && tone == savedTone && toneBlocksCoda()),
            options.method == .vni || marksFit() { return .applied }
