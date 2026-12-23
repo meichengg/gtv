@@ -58,6 +58,12 @@ let special: [String: (CGKeyCode, CGEventFlags, String?)] = [
     "CMDOPTA": (0, [.maskCommand, .maskAlternate], nil),
     // ⌘⇧M: ghi chú Markdown mới trong bảng nổi của Orca.
     "CMDSHIFTM": (46, [.maskCommand, .maskShift], "M"),
+    // Dời con trỏ theo từ / về hai đầu dòng.
+    "HOME": (115, [], nil), "END": (119, [], nil),
+    "CMDLEFT": (123, .maskCommand, nil), "CMDRIGHT": (124, .maskCommand, nil),
+    "OPTLEFT": (123, .maskAlternate, nil), "OPTRIGHT": (124, .maskAlternate, nil),
+    // ⌘P: bảng mở nhanh của VS Code.
+    "CMDP": (35, .maskCommand, "p"),
     "CMDS": (1, .maskCommand, "s"),
     "CMDC": (8, .maskCommand, "c"),
     // ⌘K: bảng chuyển nhanh của RustCord (mở một kênh mà không cần chuột).
@@ -118,6 +124,17 @@ var pendingUps: [(at: UInt64, code: CGKeyCode, flags: CGEventFlags)] = []
 
 func now() -> UInt64 { DispatchTime.now().uptimeNanoseconds }
 
+/// DRIVER_KEYLOG=<file>: ghi lúc bấm từng phím (giây từ 1970, mã phím) — để đo từ lúc bấm tới lúc chữ hiện (`run.py`: `timeline`).
+let keyLog: FileHandle? = env["DRIVER_KEYLOG"].flatMap { path in
+    if !FileManager.default.fileExists(atPath: path) { FileManager.default.createFile(atPath: path, contents: nil) }
+    let handle = FileHandle(forWritingAtPath: path)
+    handle?.seekToEndOfFile()
+    return handle
+}
+func logPress(_ code: CGKeyCode) {
+    keyLog?.write("\(Date().timeIntervalSince1970) \(code)\n".data(using: .utf8)!)
+}
+
 /// Ngủ `us` µs, nhả các phím tới hạn đúng lúc của chúng.
 func pause(_ us: useconds_t) {
     let end = now() + UInt64(us) * 1000
@@ -156,6 +173,7 @@ func press(_ code: CGKeyCode, _ flags: CGEventFlags, _ text: String?) {
     guard let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true) else { return }
     e.flags = flags
     if let keyboardType { e.setIntegerValueField(.keyboardEventKeyboardType, value: keyboardType) }
+    logPress(code)
     e.post(tap: tapLocation)
     pendingUps.append((now() + UInt64(keyHold) * 1000, code, flags))
 }
@@ -175,6 +193,7 @@ func post(_ code: CGKeyCode, _ flags: CGEventFlags, _ text: String?) {
             let u = Array(text.utf16)
             e.keyboardSetUnicodeString(stringLength: u.count, unicodeString: u)
         }
+        if down { logPress(code) }
         e.post(tap: tapLocation)
         if down { usleep(6000) }
     }
