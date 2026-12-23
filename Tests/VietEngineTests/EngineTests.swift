@@ -32,6 +32,26 @@ private func type(_ keys: String, _ options: EngineOptions = EngineOptions()) ->
     return text
 }
 
+/// Sửa phụ âm cuối của từ đang gõ rồi mới đặt thanh khác ("bàn", ⌫, c, sắc): thanh cũ không đi được với phụ âm mới, nhưng phím thanh sắp tới. Trước 1.15.8 từ bị
+/// trả về phím thô ngay ở chữ c, và phím thanh gõ sau đó thành chữ thừa ("ba2c1").
+final class ChangedFinalConsonantTests: XCTestCase {
+    func testToneKeyAfterTheNewConsonant() {
+        let vni = EngineOptions(method: .vni)
+        for (keys, want) in [("ba2n<c1", "bác"), ("tru7o72ng<<c1", "trước"), ("ho2ng<<c5", "học"), ("la2m<p5", "lạp"), ("ba2nh<<ch5", "bạch"), ("ho3n<c5", "học"), ("ba4n<t1", "bát"),
+                             // Không gõ thanh khác thì vẫn như trước: hết từ là các phím đã gõ.
+                             ("ba2n<c", "ba2c"), ("ba2n<co", "ba2co"),
+                             // Gõ một mạch, không ⌫: như trước.
+                             ("ba2c1", "ba2c1"), ("mp3", "mp3")] {
+            XCTAssertEqual(type(keys, vni), want, keys)
+        }
+        for (keys, want) in [("bafn<cs", "bác"), ("truwowfng<<cs", "trước"), ("hofng<<cj", "học"), ("bafn<c", "bafc"),
+                             // Từ tiếng Anh sửa giữa chừng.
+                             ("porn<t", "port"), ("parn<ts", "pát"), ("focus", "focus"), ("parts", "parts")] {
+            XCTAssertEqual(type(keys), want, keys)
+        }
+    }
+}
+
 final class TelexTests: XCTestCase {
     func testBasicWords() {
         let cases: [(String, String)] = [
