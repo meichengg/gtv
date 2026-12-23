@@ -64,6 +64,14 @@ GUARDS = [
      [("gtv", "never-died")], 10),
     ("Terminal của Orca: gõ kiểu terminal, ô ghi chú gõ như ô thường",
      [("orca*", "*")], 40),
+    ("Con trỏ lùi về một từ cũ rồi gõ dấu: \"lớn\", dấu cách, ←, 2 ra \"lớn2\" (2026-12-23)",
+     [("*", "caret-*"), ("*forms*", "forms-caret-*"), ("*", "fish-left-*")], 120),
+    ("Từ kết thúc bằng phím dấu nằm lại nguyên văn: \"cu5\" trong VS Code (2026-12-23)",
+     [("*", "last-*"), ("*", "vni-last-*"), ("*forms*", "forms-last-*")], 120),
+    ("⌫ lùi về từ trước rồi đổi dấu, kể cả trong terminal (2026-12-23)",
+     [("*", "vni-bs-words*"), ("*", "telex-bs-words*")], 24),
+    ("Tern: dấu, ⌫, khung soạn tệp, lệnh vim gõ ở chế độ V (2026-12-23)",
+     [("tern*", "*")], 40),
 ]
 
 
@@ -86,9 +94,10 @@ KNOWN_LIMITS = [
     ("zenxterm*", "wterm-back-*", "xterm.js ở Gecko: quay lại terminal thì từ đầu được sửa lại một lần (chữ cuối cùng đúng)"),
     ("librewolfxterm*", "wterm-back-*", "xterm.js ở Gecko: quay lại terminal thì từ đầu được sửa lại một lần (chữ cuối cùng đúng)"),
     # Lượt đối chứng 1.15.6 (y1o-forms) cũng vậy.
-    ("firefoxforms", "forms-full-retype", "ô đã đầy (maxlength), gõ tiếp rồi ⌫: từ gõ lại còn chữ thô — có từ trước"),
-    ("zenforms", "forms-full-retype", "ô đã đầy (maxlength), gõ tiếp rồi ⌫: từ gõ lại còn chữ thô — có từ trước"),
-    ("safariforms", "forms-full-retype", "ô đã đầy (maxlength), gõ tiếp rồi ⌫: từ gõ lại còn chữ thô — có từ trước"),
+    ("firefoxforms*", "forms-full-retype", "ô đã đầy (maxlength), gõ tiếp rồi ⌫: từ gõ lại còn chữ thô — có từ trước"),
+    ("zenforms*", "forms-full-retype", "ô đã đầy (maxlength), gõ tiếp rồi ⌫: từ gõ lại còn chữ thô — có từ trước"),
+    ("safariforms*", "forms-full-retype", "ô đã đầy (maxlength), gõ tiếp rồi ⌫: từ gõ lại còn chữ thô — có từ trước"),
+    ("librewolfforms*", "forms-full-retype", "ô đã đầy (maxlength), gõ tiếp rồi ⌫: từ gõ lại còn chữ thô — có từ trước"),
     # Lượt đối chứng 1.15.6 (c-safari, y1o-forms): trượt cả `vni-burst` lẫn `telex-burst`, bản này không trượt thêm hàng nào.
     ("safariforms", "forms-burst-*", "Safari khựng hơn một giây rồi nhận phím dồn cục: có khi còn chữ thô — có từ trước"),
     ("safari", "*-burst", "Safari khựng hơn một giây rồi nhận phím dồn cục: có khi còn chữ thô — có từ trước"),
@@ -115,6 +124,21 @@ KNOWN_LIMITS = [
     # Chromium không gắn lại bộ gõ khi trang tự nhảy focus sang ô kế tiếp: hai chữ giống nhau gõ liền (Telex "aa", "dd")
     # rơi vào hai ô một ký tự nhưng bộ gõ vẫn coi là một từ. Lượt đối chứng tắt mọi phần theo dõi cho đúng kết quả này
     # (`h-reg-off`, `g-reg-off`), các lượt từ `fin-helium` trở về trước cũng vậy — không phải thứ bản này làm hỏng.
+    # Tern chỉ cho sửa trong lần chèn gần nhất. Khung terminal của nó tự xử lý ⌫ rồi quên lần chèn ấy: phím dấu gõ ngay sau ⌫ cho chữ gõ từ trước thì nằm nguyên văn. Lùi
+    # bằng mũi tên về một từ mà phần phải sửa dài hơn lần chèn gần nhất ("lớn x", lùi về "lớn") cũng vậy. Chữ không bao giờ sai chỗ. (Terminal khác thì được.)
+    ("tern*", "fish-left-tone", "Tern: phần phải sửa dài hơn lần chèn gần nhất, phím dấu nằm nguyên văn"),
+    ("tern*", "fish-left-telex", "Tern: phần phải sửa dài hơn lần chèn gần nhất, phím dấu nằm nguyên văn"),
+    ("tern*", "fish-left-right", "Tern: phần phải sửa dài hơn lần chèn gần nhất, phím dấu nằm nguyên văn"),
+    ("tern*", "fish-left-many", "Tern: lùi mấy từ liền tay về một từ dài hơn lần chèn gần nhất, phím dấu nằm nguyên văn"),
+    ("tern*", "fish-left-plain", "Tern: lùi mấy từ liền tay về một từ dài hơn lần chèn gần nhất, phím dấu nằm nguyên văn"),
+    ("tern*", "fish-left-bs", "Tern: sau ⌫ không sửa được chữ gõ từ trước, phím dấu nằm nguyên văn"),
+    ("tern*", "*-bs-words*", "Tern: sau ⌫ không sửa được chữ gõ từ trước, phím dấu nằm nguyên văn"),
+    ("tern*", "vni-typo", "Tern: sau ⌫ không sửa được chữ gõ từ trước (đổi dấu \"hỏ\" thành \"học\")"),
+    ("swingattach*", "caret-left-fast", "Java: ô chưa kịp dời con trỏ theo ← lúc phím dấu tới, phím dấu nằm nguyên văn (không đoán chỗ)"),
+    ("swingattach*", "caret-left-many", "Java: ô chưa kịp dời con trỏ theo ← lúc phím dấu tới, phím dấu nằm nguyên văn (không đoán chỗ)"),
+    ("swingattach*", "last-cmdbs-again", "Ô chữ của Java Swing không có ⌘⌫: chữ cũ còn nguyên, từ mới vẫn đúng dấu"),
+    ("orca*", "vni-last-stall", "Orca: ứng dụng khựng đúng lúc gõ từ cuối — từ ấy nằm nguyên văn tới phím kế tiếp"),
+    ("tern*", "telex-typo", "Tern: sau ⌫ không sửa được chữ gõ từ trước (dấu của \"hoàn\" ở lại chữ a: \"hoà\")"),
     ("helium*adv*", "adv-telex",
      "Telex gõ hai chữ giống nhau liền nhau vào ô một ký tự tự nhảy ô ở Chromium — có từ trước 1.15.4, chưa sửa"),
 ]
