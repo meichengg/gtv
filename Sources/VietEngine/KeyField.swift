@@ -30,7 +30,9 @@ public final class KeyField: TextClient {
         case backspace
         /// Xoá bấy nhiêu ký tự trước con trỏ (phím xoá cả từ mà bộ gõ tự làm, xem `wordDelete`).
         case delete(Int)
-        /// Không biết (⏎, ⇥, mũi tên, phím tắt…): chữ trước con trỏ không còn là chữ đang theo dõi.
+        /// ← / →: con trỏ dời qua một ký tự.
+        case left, right
+        /// Không biết (⏎, ⇥, ↑ ↓, phím tắt…): chữ trước con trỏ không còn là chữ đang theo dõi.
         case unknown
     }
 
@@ -45,6 +47,8 @@ public final class KeyField: TextClient {
     public private(set) var ideal: [Unicode.Scalar] = []
     public private(set) var actual: [Unicode.Scalar] = []
     private var flights: [Flight] = []
+    /// Chữ con trỏ đã lùi qua, đang đứng sau nó (ký tự sát con trỏ ở cuối mảng).
+    private var ahead: [Unicode.Scalar] = []
     /// Đã có lý do bỏ theo dõi (`forget`) lúc còn phím đã gửi trên đường: bỏ khi chúng tới hết và ô đã đúng đích.
     public private(set) var forgetPending = false
 
@@ -74,6 +78,7 @@ public final class KeyField: TextClient {
     public func reset() {
         ideal.removeAll()
         actual.removeAll()
+        ahead.removeAll()
         flights.removeAll()
         forgetPending = false
     }
@@ -112,9 +117,28 @@ public final class KeyField: TextClient {
     /// (qua `insertText`); không thì phím đi nguyên văn cũng là đích.
     public func userKey(_ effect: RawEffect, handled: Bool) {
         if !flights.isEmpty { surprises += 1 }
-        if case .unknown = effect {
+        switch effect {
+        case .unknown:
             reset()
             return
+        case .left, .right:
+            // Chỉ khi ô đang đúng đích và không còn phím nào trên đường: chúng xoá / chèn ở chỗ con trỏ đứng lúc tới.
+            let left = effect == .left
+            guard flights.isEmpty, !forgetPending, actual == ideal, let next = left ? ideal.last : ahead.last, TypedLine.isPlain(next) else {
+                reset()
+                return
+            }
+            if left {
+                ideal.removeLast()
+                actual.removeLast()
+                ahead.append(next)
+            } else {
+                ahead.removeLast()
+                ideal.append(next)
+                actual.append(next)
+            }
+            return
+        default: break
         }
         Self.apply(effect, to: &actual)
         if !handled { Self.apply(effect, to: &ideal) }
@@ -123,7 +147,7 @@ public final class KeyField: TextClient {
 
     /// Chỉ riêng phím này đi nguyên văn đã cho đúng chữ (không phải sửa gì): chữ thường của một từ, dấu cách…
     public func rawSuffices(_ effect: RawEffect, handled: Bool) -> Bool {
-        if case .unknown = effect { return true }
+        if effect == .unknown || effect == .left || effect == .right { return true }
         var after = predicted
         // (Phím đi nguyên văn được ứng dụng xử lý NGAY, trước các phím đã gửi còn trên đường.)
         if !flights.isEmpty {
@@ -276,6 +300,7 @@ public final class KeyField: TextClient {
         case let .text(t): s += Array(t.unicodeScalars)
         case .backspace: if !s.isEmpty { s.removeLast() }
         case let .delete(n): s.removeLast(min(max(n, 0), s.count))
+        case .left, .right: break           // (`userKey`)
         case .unknown: s.removeAll()
         }
     }

@@ -449,6 +449,8 @@ public struct PressLog {
         public var count: UInt32 = 0
         /// Bàn phím / chuột thật (HID) thấy giữ lúc đó; nil: không đọc HID.
         public var physical: Bool?
+        /// Lúc đó không giữ phím bổ trợ nào (⇧ ⌃ ⌥ ⌘): ⇧⏎ có thể là phím riêng của ứng dụng dù ⏎ thì tới bộ gõ.
+        public var plain = true
 
         public init(key: UInt16?, at: Double, after: Double = -.infinity, count: UInt32 = 0, physical: Bool? = nil) {
             self.key = key
@@ -494,6 +496,16 @@ public struct PressLog {
     public private(set) var lastSample: Double?
     /// Hai lần đọc cách nhau quá bấy nhiêu giây thì coi là có khoảng hở (không biết gì xảy ra giữa chúng).
     public var maxGap = 0.05
+    /// Một khoảng hở giữa hai lần đọc: tiến trình bộ gõ bị hệ thống làm khựng (CPU bận), hay đã thôi đọc.
+    public struct Hole: Equatable, Sendable {
+        public var from: Double
+        public var to: Double
+        /// Phím đặc biệt đang giữ ở cuối khoảng mà ở đầu khoảng thì chưa: được nhấn trong đó.
+        public var keys: Set<UInt16> = []
+        /// Như vậy, nút chuột.
+        public var button = false
+    }
+    private var holes: [Hole] = []
     /// Giữ lại bấy nhiêu giây.
     public var keep = 8.0
 
@@ -586,6 +598,21 @@ public struct PressLog {
         return latestStamp > since + min(repeatDelay, 2) + Self.repeatSlack
     }
 
+    /// Các lần giữ phím đặc biệt gần đây đã xong: đọc thấy nhấn lúc `from`, thấy đã nhả lúc `to`.
+    private var holds: [(key: UInt16, from: Double, to: Double)] = []
+    /// Phím `key` nhấn lúc `stamp` (thời điểm sự kiện) có bị giữ lâu tới mức lặp không (`delay`: thời gian giữ trước khi lặp). false: chắc chắn không —
+    /// đã thấy nó được nhả sớm hơn thế; nil: không biết (còn đang giữ, hay lúc đó không đọc).
+    public func repeated(_ key: UInt16, pressedAt stamp: Double, delay: Double) -> Bool? {
+        guard let hold = holds.last(where: { $0.key == key }), hold.to > stamp, hold.from < stamp + 0.15 else { return nil }
+        return hold.to - stamp >= delay * 0.9
+    }
+    /// Mỗi lần nhấn trong `presses` chắc chắn chỉ là một lần (nhả trước lúc bắt đầu lặp).
+    public func single(_ presses: [Press]) -> Bool {
+        presses.allSatisfy { press in
+            holds.contains { $0.key == press.key && $0.from == press.at && $0.to - max(press.after, press.at - maxGap) < repeatDelay * 0.9 }
+        }
+    }
+
     /// Đang giữ phím đặc biệt hay nút chuột nào (lúc `now`) — cho phím tắt đổi chế độ. `physical` / `physicalButton`: phím, nút
     /// chuột đang giữ trên bàn phím / chuột thật (trạng thái HID). Phím chỉ "đang giữ" ở trạng thái của phiên (phím do chương
     /// trình gửi, hay kẹt) thì chỉ tính khi chưa chắc là không lặp và mới thấy giữ / mới lặp trong `stuckAfter` giây — phím kẹt
@@ -614,7 +641,11 @@ public struct PressLog {
         noteCount(keyDownCount, at: t)
         guard let last = lastSample, t - last <= maxGap else {
             // Sau khoảng hở: không biết phím / nút đang giữ được nhấn lúc nào (vd. chính cú click làm đổi ứng dụng) — không
-            // tính là lần nhấn mới; ai cần biết khoảng hở thì hỏi `covered(since:)`.
+            // tính là lần nhấn mới; ai cần biết khoảng hở thì hỏi `covered(since:)`, `hole(since:)`.
+            if let last = lastSample {
+                holes.append(Hole(from: last, to: t, keys: keys.subtracting(held), button: pressed && !button))
+                if holes.count > 32 { holes.removeFirst(holes.count - 32) }
+            }
             coveredSince = t
             lastSample = t
             heldSince = Dictionary(uniqueKeysWithValues: keys.map { ($0, heldSince[$0] ?? t) })
@@ -633,10 +664,12 @@ public struct PressLog {
         }
         guard t >= last else { return }         // lần đọc cũ hơn lần đọc cuối: không có gì mới
         lastSample = t
+        nextFlags = f
         for k in held.subtracting(keys) {
-            heldSince.removeValue(forKey: k)
+            if let from = heldSince.removeValue(forKey: k) { holds.append((k, from, t)) }
             physicalPress.remove(k)
         }
+        if holds.count > 48 { holds.removeFirst(holds.count - 48) }
         for k in keys.subtracting(held).sorted() {
             notePress(k, at: t, after: last, count: keyDownCount, physical: physical.map { $0.contains(k) })
         }
@@ -672,11 +705,16 @@ public struct PressLog {
         prune(before: t - keep)
     }
 
+    /// ⇧ ⌃ ⌥ ⌘ trong cờ của WindowServer; và cờ của lần đọc đang xử lý.
+    private static let modifierFlags: UInt64 = commandFlags | (1 << 17)
+    private var nextFlags: UInt64 = 0
+
     /// Lần nhấn phím đặc biệt `k` đọc thấy lúc `t` (lần đọc trước: `after`).
     private mutating func notePress(_ k: UInt16, at t: Double, after: Double, count: UInt32, physical: Bool?) {
         heldSince[k] = t
         if physical == true { physicalPress.insert(k) } else if physical == false { physicalPress.remove(k) }
-        let press = Press(key: k, at: t, after: after, count: count, physical: physical)
+        var press = Press(key: k, at: t, after: after, count: count, physical: physical)
+        press.plain = (flags ?? 0) & Self.modifierFlags == 0 && nextFlags & Self.modifierFlags == 0
         history.append(press)
         if let i = received.firstIndex(where: { $0.key == k && $0.at > after - 0.03 }) {
             received.remove(at: i)          // bộ gõ đã nhận phím này rồi
@@ -745,15 +783,27 @@ public struct PressLog {
     /// bấm từ trước đó). `uncertain`: còn lần nhấn có thể trước phím. Lần nhấn mà một lần đọc từ `stamp` trở đi vẫn thấy chưa
     /// giữ thì chắc là sau phím (dù `stamp` là lúc bấm hay lúc ứng dụng nhận phím): để lại cho phím sau, không báo.
     /// `clicksOnly`: mọi phím đặc biệt đều qua bộ gõ (ô web Chromium) — lần nhấn phím chưa tới chỉ là phím sắp tới, không phải
-    /// phím đi vòng; chỉ xét click.
+    /// phím đi vòng; chỉ xét click. `arriving`: như vậy, riêng cho các phím ấy khi không kèm phím bổ trợ — ứng dụng khựng rồi giao phím dồn cục
+    /// thì `stamp` là lúc nó giao chứ không phải lúc bấm, và ⌫ bấm sau phím này đã được đọc thấy từ lâu.
     public mutating func order(keyAt stamp: Double, maxDelivery: Double, burst: Bool,
-                               clicksOnly: Bool = false) -> (taken: [Press], uncertain: Bool) {
+                               clicksOnly: Bool = false, arriving: Set<UInt16> = []) -> (taken: [Press], uncertain: Bool) {
+        func onItsWay(_ press: Press) -> Bool { press.key.map { clicksOnly || (press.plain && arriving.contains($0)) } ?? false }
         // Click đọc thấy sớm hơn lúc tạo phím quá sai số thứ tự: chắc chắn trước phím (đọc trễ chỉ làm `at` muộn hơn) — như
         // `KeyWatch.exactGap`. Phím đặc biệt giữ ngưỡng độ trễ giao phím.
         let taken = burst ? [] : take { press in
-            press.key == nil ? press.at + Self.orderSlack < stamp : !clicksOnly && press.at <= stamp - maxDelivery
+            press.key == nil ? press.at + Self.orderSlack < stamp : !onItsWay(press) && press.at <= stamp - maxDelivery
         }
-        return (taken, pending.contains { (!clicksOnly || $0.key == nil) && $0.after < stamp })
+        return (taken, pending.contains { !onItsWay($0) && $0.after < stamp })
+    }
+
+    /// Khoảng hở dài nhất giữa hai lần đọc từ `t` tới lần đọc cuối (0: đọc liên tục), và có khoảng nào mà cuối nó thấy một phím đặc biệt (ngoài
+    /// `arriving`: phím tới bộ gõ thì bộ gõ tự biết) hay nút chuột vừa được nhấn không.
+    public func hole(since t: Double, arriving: Set<UInt16> = []) -> (length: Double, pressed: Bool) {
+        guard let coveredSince, let lastSample else { return (.infinity, false) }
+        guard coveredSince > t else { return (0, false) }
+        let found = holes.filter { $0.to > t }
+        guard let longest = found.map({ $0.to - max($0.from, t) }).max() else { return (max(0, lastSample - t), false) }     // chưa đọc gì trước `t`
+        return (longest, found.contains { $0.button || !$0.keys.subtracting(arriving).isEmpty })
     }
 
     /// Bỏ mọi lần nhấn đang chờ và phím đã nhận chưa đối chiếu (đổi ô nhập liệu, click bộ gõ thấy…).
@@ -926,6 +976,11 @@ public struct PressLog {
         return foreign.isEmpty || (foreign.count == 1 && foreign[0] <= lastKeyAt + 0.2)
     }
 
+    /// Số lần một phím đặc biệt (Tab, ⏎, mũi tên…) được nhấn trong (`t`, `end`].
+    public func specialPresses(after t: Double, before end: Double) -> Int {
+        max(history.filter { $0.key != nil && $0.at > t && $0.at <= end }.count, physicalPresses.filter { $0 > t && $0 <= end }.count)
+    }
+
     /// Phím đặc biệt hay nút chuột nào được nhấn từ `t` tới giờ không, kể cả phím mà công cụ khác chặn mất (HID thấy).
     public func touched(since t: Double) -> Bool {
         history.contains { $0.at >= t } || physicalPresses.contains { $0 >= t }
@@ -962,18 +1017,22 @@ public enum CoverageRule {
     /// Hai phím liền nhau cách nhau dưới chừng này (giây) là đang gõ liền tay (giữa một từ: thường 80 – 300 ms).
     public static let typingGap = 0.35
 
-    /// `uncovered`: việc đọc trạng thái có khoảng hở kể từ phím trước. Ở ô mà phím đặc biệt đi vòng bộ gõ (terminal) khoảng
-    /// hở nào cũng tính: một phím ← bấm nhanh trong đó là mất dấu. Ở ô mà MỌI phím đều tới bộ gõ (đường phím của ứng dụng
-    /// winit) chỉ còn click là đi vòng, và khoảng hở giữa hai phím gõ liền tay (`sinceLastKey` dưới `typingGap`) không tính:
-    /// đó là lúc tiến trình bộ gõ bị hệ thống làm khựng vài chục mili giây (đo trên máy người dùng: timer 8 ms có lần tới
-    /// muộn 30 – 100 ms), không phải lúc ngừng đọc vì lâu không gõ. Tay đang gõ dở một từ không kịp click vào chỗ khác rồi
-    /// gõ tiếp trong một phần ba giây; cú click nhanh hơn cả một lần đọc (chạm trackpad) thì việc đọc liên tục cũng không
-    /// thấy — bộ đếm click của hệ thống báo nó, như trước. Bỏ từ ở mỗi lần khựng là dấu của từ đang gõ đi nguyên văn
-    /// (Serein, 2026-12-09: "cần" ra "ca62n").
-    public static func counts(uncovered: Bool, everyKeyArrives: Bool, sinceLastKey: Double) -> Bool {
-        guard uncovered else { return false }
-        if everyKeyArrives, sinceLastKey >= 0, sinceLastKey < typingGap { return false }
-        return true
+    /// Lần nhấn nhanh nhất của một phím hay nút chuột còn dài hơn thế: khoảng hở ngắn hơn không giấu được nó.
+    public static let quickestTap = 0.1
+    /// Khoảng hở dài hơn thế không phải là bộ gõ bị khựng mà là đã thôi đọc (lâu không gõ).
+    public static let longestStall = 1.0
+
+    /// `hole`: khoảng hở dài nhất kể từ phím trước (0: không có); `pressed`: cuối một khoảng thấy phím đặc biệt không tới bộ gõ hay nút chuột vừa
+    /// được nhấn. Bộ gõ bị hệ thống làm khựng vài chục tới vài trăm mili giây lúc CPU bận là chuyện thường (đo trên máy người dùng: timer 8 ms có
+    /// lần tới muộn 30 – 100 ms), và bỏ từ ở mỗi lần như vậy là dấu của từ đang gõ đi nguyên văn (Serein, 2026-12-09: "cần" ra "ca62n"; mọi
+    /// terminal không cho đọc màn hình cũng vậy tới 1.15.7). Khoảng hở chỉ đáng kể khi nó có thể giấu một phím hay cú click:
+    /// - tay đang gõ liền (`sinceLastKey` dưới `typingGap`) không kịp với sang chuột hay phím mũi tên rồi quay lại;
+    /// - mọi lần nhấn đều dài hơn `quickestTap`;
+    /// - `everyKeyArrives`: ứng dụng đưa cả phím đặc biệt cho bộ gõ, chỉ còn click là đi vòng — bộ đếm click của hệ thống báo nó.
+    public static func counts(hole: Double, pressed: Bool = false, everyKeyArrives: Bool, sinceLastKey: Double) -> Bool {
+        guard hole > 0 else { return false }
+        guard !pressed, sinceLastKey >= 0 else { return true }
+        return !(sinceLastKey < typingGap || hole < quickestTap || (everyKeyArrives && hole < longestStall))
     }
 }
 
