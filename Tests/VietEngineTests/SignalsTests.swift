@@ -172,6 +172,32 @@ private struct Checks {
 }
 
 final class SignalsTests: XCTestCase {
+    /// Rex, Muxy tự lặp ⌫ mà không báo bộ gõ: chỉ khi ⌫ chắc chắn đã được nhả trước lúc bắt đầu lặp thì mới biết nó xoá đúng một ký tự.
+    func testBackspaceHeldLongEnoughToRepeat() {
+        func log(press: Double, release: Double, until: Double) -> PressLog {
+            var p = PressLog()
+            var t = 9.9
+            while t < until {
+                p.sample(at: t, held: t >= press && t < release ? [51] : [], button: false, flags: 0)
+                t += 0.008
+            }
+            return p
+        }
+        let tap = log(press: 10, release: 10.09, until: 11)
+        XCTAssertEqual(tap.repeated(51, pressedAt: 9.998, delay: 0.25), false)
+        let held = log(press: 10, release: 10.4, until: 11)
+        XCTAssertEqual(held.repeated(51, pressedAt: 9.998, delay: 0.25), true)
+        // Còn đang giữ, phím khác, hay lần nhấn không thấy: không biết.
+        XCTAssertNil(log(press: 10, release: 12, until: 10.5).repeated(51, pressedAt: 9.998, delay: 0.25))
+        XCTAssertNil(tap.repeated(117, pressedAt: 9.998, delay: 0.25))
+        XCTAssertNil(tap.repeated(51, pressedAt: 10.6, delay: 0.25))
+        // Hai lần nhấn liền nhau: chỉ nói về lần sau.
+        var twice = log(press: 10, release: 10.09, until: 10.3)
+        for i in 0..<20 { twice.sample(at: 10.3 + Double(i) * 0.008, held: i < 8 ? [51] : [], button: false, flags: 0) }
+        XCTAssertEqual(twice.repeated(51, pressedAt: 10.299, delay: 0.25), false)
+        XCTAssertNil(twice.repeated(51, pressedAt: 9.998, delay: 0.25))
+    }
+
     /// Chỉ ⌃, fn / 🌐 và Caps Lock là phím đổi bộ gõ; ⌘ ⌥ ⇧ thì không (⌘Tab, ⌥⌫, chữ hoa…).
     func testSourceKeyPressesOnlyCountInputSwitchingKeys() {
         var p = PressLog()
