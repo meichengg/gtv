@@ -2,7 +2,7 @@ import XCTest
 @testable import VietEngine
 
 /// Ô nhập liệu giả, mô phỏng hành vi của ứng dụng thật.
-private final class Field: TextClient {
+final class Field: TextClient {
     var units: [UInt16] = []          // văn bản (UTF-16)
     var sel = (location: 0, length: 0)
     var readable = true               // ứng dụng có cho đọc văn bản không
@@ -1147,7 +1147,7 @@ private final class Terminal: TextClient {
 
 /// Shell giả sau một terminal (chế độ terminal): phím đi thẳng và chuỗi `insertText` được ghi xuống shell
 /// ngay; DEL (0x7F) xoá một ký tự như phím Backspace. Không được dùng marked text.
-private final class Shell: TextClient {
+final class Shell: TextClient {
     var line: [Character] = []       // dòng lệnh của shell (mỗi phần tử một code point)
     var writes: [String] = []        // từng lần terminal ghi xuống shell
     let session = Session()
@@ -1242,7 +1242,7 @@ private final class Shell: TextClient {
 /// - Marked text chỉ có ký tự rộng 0 (U+200B) thì không vẽ gì.
 /// Đồng hồ giả: Ghostty còn trong keyDown `keyDownTail` giây sau khi bộ gõ trả lời; việc hẹn giờ của bộ gõ tới hạn
 /// trong khoảng đó thì chạy trong keyDown — chỗ đua đã thấy ở IME Lab.
-private final class GhosttySim: TextClient {
+final class GhosttySim: TextClient {
     enum Press { case char(Character), backspace, ctrlE, enter, up, left }
 
     var line: [Character] = []
@@ -1373,7 +1373,7 @@ private final class GhosttySim: TextClient {
 /// Terminal giả có màn hình + con trỏ như iTerm2 / Terminal.app: báo vị trí con trỏ và cho đọc chữ trên màn
 /// hình; chữ ghi xuống shell chỉ hiện sau khi shell in lại (`echo()`); một số phím terminal tự xử lý mà không
 /// qua bộ gõ (`bypass…`).
-private final class ScreenTerminal: TextClient {
+final class ScreenTerminal: TextClient {
     var cells: [Character] = []
     var cursor = 0
     let base = 100                     // vị trí tuyệt đối của ô đầu dòng
@@ -1442,6 +1442,17 @@ private final class ScreenTerminal: TextClient {
         }
     }
 
+    /// Một phím ("⌫": phím xoá đi qua bộ gõ, như ở iTerm2).
+    func press(_ k: Character, ms: Double = 120, echoes: Bool = true) {
+        if k == "⌫" {
+            if !session.handle(.backspace, self, options: options, forceMarked: false, terminal: .inline) { insertText("\u{7f}") }
+            if echoes { echo() }
+            tick(ms)
+        } else {
+            type(String(k), ms: ms, echoes: echoes)
+        }
+    }
+
     func bypassLeft() { cursor -= 1; tick(120) }
     func bypassLineStart() { cursor = 0; tick(120) }
     func bypassBackspace() { cells.remove(at: cursor - 1); cursor -= 1; tick(120) }
@@ -1479,7 +1490,7 @@ private final class SharedGPUIView: TextClient {
 ///   thành chữ của chính phím đó (kể cả lần chèn của hệ thống cho phím đi thẳng: dấu cách đè mất chữ bộ gõ vừa đưa). Phím
 ///   luôn được phát cho Java: ⌫ xoá vùng đang chọn (hay ký tự trước con trỏ), ⏎ thay vùng chọn bằng dòng mới, rồi mới tới chữ.
 /// - AWT gốc + trợ thủ: mỗi lần sửa của bộ gõ được áp dụng ngay; sau đó phím không ra chữ của chính lần bấm đó bị AWT bỏ.
-private final class JavaDirectField: TextClient {
+final class JavaDirectField: TextClient {
     var units: [UInt16] = []
     var sel = (location: 0, length: 0)
     let jbr: Bool

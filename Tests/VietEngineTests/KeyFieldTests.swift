@@ -4,7 +4,7 @@ import XCTest
 /// Ứng dụng winit giả cho đường phím: một hàng đợi sự kiện như của ứng dụng thật. Phím của người dùng vào cuối hàng đợi lúc
 /// bấm; ứng dụng lấy từng phím ra, hỏi bộ gõ (bộ gõ thấy phím đúng lúc đó, và các phím nó gửi vào cuối hàng đợi lúc đó), rồi
 /// tự xử lý phím: chữ thì chèn, ⌫ thì xoá. Bộ gõ không nuốt được phím nào và không thay được chữ đã có.
-private final class KeyApp {
+final class KeyApp {
     enum Event {
         case user(Key, KeyField.RawEffect)
         /// ⌥⌫ của người dùng (xoá cả từ).
