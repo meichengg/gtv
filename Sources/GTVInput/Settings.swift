@@ -232,6 +232,8 @@ final class Settings {
         // Kaku: bản fork của WezTerm (cùng lớp cửa sổ macOS, đọc mã nguồn tw93/Kaku). Iruka: SwiftTerm — insertText ghi nguyên
         // chuỗi xuống shell (bản cũ báo con trỏ NSNotFound, bản mới là chỉ số ô màn hình: xem `InputController.refineKind`).
         "fun.tw93.kaku", "dorienherremans.com.Iruka",
+        // Tern: đang đo trong IME Lab.
+        "so.stencil.tern",
     ]
 
     /// Tiến trình của macOS chỉ có ô mật khẩu: màn hình khoá, hộp thoại xin quyền quản trị, hộp thoại Touch ID / mật khẩu. macOS 27
