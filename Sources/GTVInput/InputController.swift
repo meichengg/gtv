@@ -59,6 +59,9 @@ private final class ClientAdapter: TextClient {
     /// Ở phím đang xử lý: bộ đệm trông như ô nuốt phím, chưa có bằng chứng, và con trỏ trên màn hình vẫn ở đúng chỗ của
     /// đầu phím trước dù trang đã xử lý xong phím đó từ lâu (xem `SwallowedKeysWatch`): chưa nói được ô là gì.
     var swallowUnmoved = false
+    /// Chỗ con trỏ ở đầu phím trước, bất kể trang đã kịp vẽ lại chưa; và ở phím đang xử lý nó vẫn đứng đúng chỗ ấy dù trang đã xử lý xong phím trước từ lâu.
+    var swallowPlaceAtLastKey: NSRect?
+    var swallowStill = false
     /// Ở phím đang xử lý: trình duyệt không có chỗ con trỏ nào trên màn hình cho ô này — nó trả lời một ô 1×12 ở góc trang (ô nhập ẩn của
     /// xterm.js; vài ô thường có ô nhận chữ ẩn cũng vậy).
     var swallowCaretHidden = false
@@ -68,6 +71,8 @@ private final class ClientAdapter: TextClient {
     /// Trang phải xử lý xong phím trước ít nhất ngần này giây thì "con trỏ đứng yên" mới có nghĩa: trình duyệt báo chỗ con
     /// trỏ mới sau khi trang vẽ lại, tức muộn hơn câu trả lời của rào tới một hai khung hình.
     static let swallowCaretSettleTime = 0.03
+    /// Trình duyệt không có chỗ con trỏ nào cho ô này: nó trả lời một ô 1×12 ở góc trang (`swallowCaretHidden`).
+    static func noCaret(_ rect: NSRect) -> Bool { rect.size.width <= 1 && rect.size.height == 12 }
     /// Ô web của trình duyệt Gecko mà người dùng gõ ở terminal vẽ trong trang: bằng chứng ô nuốt phím lấy bằng cách soạn rồi
     /// chốt chính chữ cái người dùng vừa gõ (`GeckoSwallowWatch`).
     var geckoWatching = false
@@ -195,9 +200,28 @@ private final class ClientAdapter: TextClient {
     /// nói gì.
     private func swallowAnswer(atWordStart: Bool, typedBefore: Bool) -> Bool? {
         if atWordStart { return swallow.plausible || swallowCaretHidden ? nil : false }     // (`plausible`: kể cả `hasOwnMarks`)
-        let answer = swallow.verdict(typedBefore: typedBefore, caretUnmoved: swallowUnmoved || swallowCaretHidden)
+        var answer = swallow.verdict(typedBefore: typedBefore, caretUnmoved: swallowUnmoved || swallowCaretHidden)
+        if answer != true, typedBefore, given.isEmpty, swallow.landable(caretUnmoved: swallowStill && !swallowCaretHidden), let landed = landingSwallowed() { answer = landed }
         DebugLog.write("ô web (nuốt phím): lần sửa đầu của từ → \(answer.map { $0 ? "terminal" : "ô thường" } ?? "chưa nói được (\(swallow.proven ? "rào chưa kịp" : swallow.rangesPrint ? "chữ thay không nằm lại" : swallow.hasOwnMarks ? "trong ô có ký tự xoá đã đưa" : "con trỏ đứng yên")), phím đi nguyên văn")")
         return answer
+    }
+
+    /// Chromium, trong lúc xử lý một phím: chữ vừa gõ có vào ô không (`SwallowedKeysWatch`: chỗ chèn). true: không, ô nuốt phím.
+    func landingSwallowed() -> Bool? {
+        guard let client else { return nil }
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "labNoLanding") { return nil }            // lượt đối chứng của IME Lab
+        #endif
+        let caret = client.selectedRange()
+        guard caret.location != NSNotFound, caret.length == 0 else { return nil }
+        // (InputMethodKit tự trả lời `markedRange` chứ không hỏi trình duyệt; bỏ phần soạn đi thì con trỏ trình duyệt báo chính là chỗ ấy. Lần thay có
+        // vùng của phím này cũng cần nó đã được bỏ: còn phần soạn thì vùng thay bị bỏ qua — IME Lab 51254352399.)
+        client.setMarkedText("\u{200B}", selectionRange: NSRange(location: 0, length: 0), replacementRange: notFound)
+        client.setMarkedText("", selectionRange: NSRange(location: 0, length: 0), replacementRange: notFound)
+        let next = client.selectedRange()
+        let landed = next.location == NSNotFound || next.length > 0 ? nil : swallow.landed(caret: caret.location, next: next.location)
+        DebugLog.write("ô web (nuốt phím): con trỏ \(caret.location), chỗ chèn \(next.location) — \(landed.map { $0 ? "trang không nhận chữ vừa gõ" : "trang đã nhận chữ vừa gõ" } ?? "chưa nói được")")
+        return landed
     }
 
     /// Trang báo có chữ nằm SAU con trỏ: ô đang giữ nội dung — không phải textarea ẩn của terminal (ô đó bị xoá trắng sau
@@ -229,11 +253,18 @@ private final class ClientAdapter: TextClient {
         // phiên gõ được đọc (y như khi không có lần dò): terminal vẽ trong trang không bao giờ báo lại, và ô thường mà trang
         // xoá trắng sau ⏎ trong lúc báo chậm thì chuỗi kế tiếp bắt đầu ở đầu ô chứ không phải ở chỗ tự tính ấy.
         // Ô đã có chữ: chữ của lần dò đứng ngay trước con trỏ được trả lời thì con số ấy đúng; đứng sau vài đơn vị thì bù phần thiếu.
-        if geckoWatching, geckoCaretEmulated, let r = result, r.location > 0, r.length == 0, let client {
+        // (Cả khi không biết nó đang tự tính: ô trống theo lần xem ở đầu phím thì con trỏ phải ở đầu ô. Tin nhầm một chỗ cũ là chuỗi bắt đầu ở đó, và
+        // từ đó không lần sửa nào gửi đi được nữa — fx.sh thật trên Firefox, IME Lab 51258270716.)
+        if geckoWatching, geckoCaretEmulated || gecko.looksEmpty, let r = result, r.location > 0, r.length == 0, let client {
             func unit(_ at: Int) -> String? { client.attributedSubstring(from: NSRange(location: at, length: 1))?.string }
             if (unit(0) ?? "").isEmpty {
                 let marked = client.markedRange()
                 if marked.location == NSNotFound || marked.length == 0 { result = (0, 0) }
+            } else if (unit(r.location - 1) ?? "").isEmpty {
+                // Ô ngắn hơn chỗ Gecko tự tính (xterm.js không giữ các chữ thường đã gõ): con trỏ thật ở cuối ô.
+                var end = r.location - 1
+                while end > max(1, r.location - 24), (unit(end - 1) ?? "").isEmpty { end -= 1 }
+                result = (end, 0)
             } else if geckoCaretShift > 0, r.location == geckoCaretAnswer {
                 result = (r.location + geckoCaretShift, 0)
             } else if let own = geckoCommitted, unit(r.location - 1) != own,
@@ -261,6 +292,7 @@ private final class ClientAdapter: TextClient {
 
     /// Chromium: ô đã có bằng chứng là ô nuốt phím, trang chưa báo gì từ đó (`TextClient.webSwallowProven`).
     var webSwallowProven: Bool { swallowWatching && swallow.proven }
+    var webSwallowsNow: Bool { swallowWatching ? swallow.provenNow : geckoWatching && gecko.swallowed && !geckoCollision }
     /// Chromium: ô có thể là ô nuốt phím (`TextClient.webMayEatKeys`).
     func webMayEatKeys(typedBefore: Bool) -> Bool {
         swallowWatching && !swallow.keepsText && (swallow.plausible || swallowCaretHidden || !typedBefore)
@@ -283,8 +315,81 @@ private final class ClientAdapter: TextClient {
         previousKey = currentKey
         currentKey = event.keyCode
         keyRepeats = event.isARepeat
+        keyMoves = Self.moves.contains(event.keyCode) && event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift])
     }
     var webKeepsText: Bool { geckoWatching && gecko.keepsSome }
+    /// Gecko: lần sửa của phím đang xử lý phải đúng cho cả terminal lẫn ô thường (`TextClient.webFitsBoth`): ô còn trống theo bộ đệm mà chữ gần nhất đã
+    /// vào ô hơn một nhịp vẽ trước (ô thường đang chạy bình thường thì đã báo), hay ô nhiều phần là terminal vừa có bằng chứng.
+    var webFitsBoth: Bool {
+        if swallowWatching {
+            // Chromium: ô không có con trỏ nào trên màn hình (ô nhập ẩn của xterm.js trong VS Code) mà trong ô chỉ có thứ xterm.js giữ lại — chữ
+            // hoa đầu từ thì ô thường cũng cho thấy đúng như vậy. (⌫ thì không: nó còn xoá thêm một ký tự SAU chuỗi ấy.)
+            return inSwallowKey && given.isEmpty && currentKey != 51 && currentKey != 117 && swallowCaretHidden && swallow.maybeXterm
+        }
+        guard geckoWatching, inSwallowKey, !geckoCollision, given.isEmpty, gecko.echoOwn == nil, !gecko.lettersSeen,
+              gecko.looksEmpty || gecko.maybeXterm else { return false }
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "labNoBothWays") { return false }          // lượt đối chứng của IME Lab
+        #endif
+        return true
+    }
+    var webLikelyTerminal: Bool { geckoWatching && gecko.likely }
+    func webLookAgain() { lookAgain?() }
+    var webAnswersLate: Bool {
+        guard swallowWatching, !swallow.keepsText else { return false }
+        return inSwallowKey ? swallowLate : swallow.barrierAge(at: ProcessInfo.processInfo.systemUptime) == nil
+    }
+    /// Ở phím đang xử lý: bộ đệm trông như ô nuốt phím, phím trước đã gõ hơn `swallowLateAfter` giây mà trang chưa xử lý xong nó. (Trang bình
+    /// thường trả lời trong 17–21 ms.)
+    var swallowLate = false
+    static let swallowLateAfter = 0.035
+    var lookAgain: (() -> Void)?
+    /// Xem `TextClient.webNeverShown`. (Ở đầu phím đã đọc ô; giữa hai phím thì theo lần đọc ấy.)
+    var webNeverShown: Bool { geckoWatching && !gecko.lettersSeen && (gecko.looksEmpty || gecko.maybeXterm) && gecko.echoOwn == nil }
+    var webWiped: Bool { geckoWatching && gecko.wiped }
+    var webReportsAll: Bool { !canSettle }
+    func webFieldIsSame() {
+        guard swallowWatching, inSwallowKey, !swallow.keepsText else { return }
+        swallow.sameField(now: ProcessInfo.processInfo.systemUptime)
+        if swallow.keepsText { swallowCaretHidden = false }
+    }
+    var webCaretPlace: (x: Double, y: Double)? {
+        guard canSettle, let client else { return nil }
+        let sel = client.selectedRange()
+        guard sel.location != NSNotFound else { return nil }
+        var rect = NSRect.zero
+        _ = client.attributes(forCharacterIndex: sel.location, lineHeightRectangle: &rect)
+        guard rect.size.height > 0, !Self.noCaret(rect) else { return nil }
+        return (Double(rect.origin.x), Double(rect.origin.y))
+    }
+    var insertCaret: (x: Double, y: Double, height: Double)? {
+        guard let client else { return nil }
+        var rect = NSRect.zero
+        _ = client.attributes(forCharacterIndex: 0, lineHeightRectangle: &rect)
+        guard rect.size.height > 0 else { return nil }
+        return (Double(rect.origin.x), Double(rect.origin.y), Double(rect.size.height))
+    }
+    var webHoldsText: Bool {
+        if swallowWatching {
+            return swallow.keepsText || !(swallow.plausible || swallow.keepsSome || swallow.hasOwnMarks || swallow.proven || swallow.drawsItself)
+        }
+        if xtermForwards { return forwarding.plainSeen }
+        return !geckoWatching || gecko.lettersSeen || !(gecko.looksEmpty || gecko.maybeXterm || gecko.keepsSome || gecko.latched)
+    }
+    var webKeyDoesNothing: Bool { geckoWatching && inSwallowKey && keyMoves && gecko.untouched }
+    /// Mũi tên, Home, End, Page Up / Down, không kèm phím bổ trợ.
+    private var keyMoves = false
+    static let moves: Set<UInt16> = [123, 124, 125, 126, 115, 119, 116, 121]
+    /// Trình duyệt này đã gặp terminal kiểu fx.sh có cùng chiều cao dòng với ô đang gõ (`GeckoTerminalPlaces.met`): không đợi gì cả, lần sửa đầu tiên
+    /// đã phải đúng.
+    var geckoMet = false
+    /// Lúc phím gần nhất đưa chữ vào ô (Gecko) được xử lý xong.
+    var geckoTyped: Double?
+    /// Từ lúc ô còn trống, bộ gõ đã đưa chữ vào nó (không chỉ phím đi thẳng), và chỗ con trỏ lúc chữ đầu tiên được gửi.
+    var geckoGave = false
+    var geckoHome = NSRect.zero
+    /// Ô thường của Gecko báo chữ vừa gõ trong một nhịp vẽ (16,7 ms) cộng vài mili giây.
+    static let geckoReports = 0.025
     var webTakesTextBeforeReturn: Bool { !(swallowWatching && swallowNeedsKey) }
     /// Chromium: từ đầu phím gần nhất tới giờ trang chưa báo gì (`TextClient.webPageSilent`).
     func webPageSilent() -> Bool {
@@ -336,7 +441,69 @@ private final class ClientAdapter: TextClient {
             client?.insertText(JavaWire.encode(location: location, length: length, text: text), replacementRange: notFound)
             return
         }
+        if text.isEmpty, geckoWatching { return erase(location, length) }       // (InputMethodKit không chuyển chuỗi rỗng đi)
         send { $0.insertText(text, replacementRange: NSRange(location: location, length: length)) }
+    }
+
+    func replaceBothWays(location: Int, length: Int, marks: String, with text: String) {
+        if swallowWatching {
+            insertText(marks + text)
+            tidy = (location, length + (marks + text).utf16.count, text, (0..<128).filter(Self.isDown) + [currentKey].compactMap { $0 })
+            // xterm.js đọc ô của nó một nhịp (setTimeout 0) sau phím: dọn sớm hơn thế thì nó gửi đi thứ đã dọn (IME Lab 51254352399). Rào đồng bộ
+            // là trang đã xử lý xong phím, thêm vài mili giây cho nhịp ấy — vẫn sớm hơn lúc tay nhả phím.
+            let serial = keySerial
+            schedule(after: 0.002) { [weak self] in
+                guard let self, self.keySerial == serial, self.tidy != nil else { return }
+                _ = self.settle()
+                self.schedule(after: 0.004) { [weak self] in
+                    guard let self, self.keySerial == serial else { return }
+                    self.runTidy(inKey: false)
+                }
+            }
+            return
+        }
+        remembered = nil
+        given += text
+        replacedInKey = true
+        gecko.replacedBothWays(at: location, length: length, marks: marks, with: text)
+        send { [notFound] in $0.insertText(marks + text, replacementRange: notFound) }
+        erase(location, length + marks.utf16.count)
+        erase(location + text.utf16.count, 0)
+        // Con trỏ Gecko trả lời từ giờ là chỗ nó tự tính, tới khi trang báo (như sau lần chốt của một lần dò).
+        geckoCommitted = nil
+        geckoCaretShift = 0
+        geckoCaretEmulated = true
+    }
+
+    /// Bỏ `count` đơn vị từ `at` và để con trỏ lại đó: soạn một ký tự không bề rộng đè lên rồi bỏ ngay. (Chèn chuỗi rỗng có vùng thay thì
+    /// InputMethodKit không chuyển đi. Đo trên Firefox — ô thường, wterm, xterm.js: IME Lab 51254346416.)
+    func erase(_ at: Int, _ count: Int) {
+        send { $0.setMarkedText("\u{200B}", selectionRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: at, length: count)) }
+        send { [notFound] in $0.setMarkedText("", selectionRange: NSRange(location: 0, length: 0), replacementRange: notFound) }
+    }
+
+    /// Chromium: phần còn lại của một lần sửa đúng cả hai khả năng, làm ngay sau phím (hay ở đầu phím kế tiếp, nếu nó tới trước). `held`: các phím
+    /// đang bị giữ lúc gửi lần sửa.
+    private var tidy: (location: Int, length: Int, text: String, held: [UInt16])?
+    func runTidy(inKey: Bool = true) {
+        guard let t = tidy else { return }
+        tidy = nil
+        guard let client else { return }
+        if swallowWatching { swallow.replaced(at: t.location, length: t.length, with: t.text) }
+        #if DEBUG
+        let composes = UserDefaults.standard.bool(forKey: "labTidyComposes")            // lượt đo của IME Lab: luôn đi đường soạn rồi bỏ
+        #else
+        let composes = false
+        #endif
+        // xterm.js: phím NÀO nhả ra cũng làm nó quên keydown vừa thấy (`_keyDownSeen`), từ đó chữ chèn vào ô là nó gửi đi — "ĐĐúng" khi gõ chồng phím.
+        // Phần soạn rồi bỏ thì không bao giờ được gửi. (Trong phím thì Chromium giữ phần soạn tới hết phím: chỉ còn cách chèn.)
+        if !inKey, composes || t.held.contains(where: { !Self.isDown($0) }) {
+            let kept = t.text.utf16.count
+            erase(t.location, t.length - kept)
+            erase(t.location + kept, 0)
+        } else {
+            client.insertText(t.text, replacementRange: NSRange(location: t.location, length: t.length))
+        }
     }
 
     /// Phần chữ đang soạn (marked text) gửi cho ô nhập liệu. Bộ gõ đưa chuỗi thường thì InputMethodKit tự gắn gạch chân mặc
@@ -636,6 +803,10 @@ enum SelfDrawnEditors {
 enum GeckoTerminalPlaces {
     /// Ba ngày: người gõ ở terminal trong trang hằng ngày, nghỉ cuối tuần, vẫn được nhận ra ngay ở chữ đầu tiên.
     static let lifetime: TimeInterval = 3 * 24 * 3600
+    /// Còn việc "trình duyệt này có gặp terminal kiểu fx.sh" thì nhớ hai tháng (`met`): biết sai cũng không hại gì ở ô thường.
+    private static let metFor: TimeInterval = 60 * 24 * 3600
+    private static let metKey = "geckoTerminalHeights"
+    private static var heights: [String: [String: Double]] = (UserDefaults.standard.dictionary(forKey: metKey) as? [String: [String: Double]]) ?? [:]
     /// Số chỗ nhớ cho mỗi trình duyệt (dòng lệnh đầu trang, dòng cuối khi terminal đã cuộn, vài dòng giữa).
     static let limit = 32
     private static let key = "geckoTerminalPlaces"
@@ -696,12 +867,31 @@ enum GeckoTerminalPlaces {
 
     static func known(_ bundleID: String, _ rect: NSRect) -> Bool { match(bundleID, rect).known }
 
+    /// Trình duyệt này đã gặp terminal kiểu fx.sh (tự xoá trắng ô nhập) có cùng chiều cao dòng.
+    static func met(_ bundleID: String, _ rect: NSRect) -> Bool {
+        #if DEBUG
+        switch UserDefaults.standard.string(forKey: "labGeckoProof") {
+        case "recent": return true
+        case "none": return false
+        default: break
+        }
+        #endif
+        let now = Date().timeIntervalSince1970, height = "\(Int(rect.size.height.rounded()))"
+        if let at = heights[bundleID]?[height], now - at < metFor { return true }
+        return seen[bundleID]?.contains { $0.key.hasSuffix("," + height) && now - $0.value < lifetime } ?? false
+    }
+
     static func note(_ bundleID: String, _ rect: NSRect) {
         guard let place = name(rect) else { return }
         let now = Date().timeIntervalSince1970
         var places = seen[bundleID] ?? [:]
         let fresh = places[place] == nil
         places[place] = now
+        let height = "\(Int(rect.size.height.rounded()))"
+        if now - (heights[bundleID]?[height] ?? 0) > 24 * 3600 {
+            heights[bundleID, default: [:]][height] = now
+            UserDefaults.standard.set(heights, forKey: metKey)
+        }
         places = places.filter { now - $0.value < lifetime }
         if places.count > limit {
             for old in places.sorted(by: { $0.value < $1.value }).prefix(places.count - limit) { places[old.key] = nil }
@@ -766,6 +956,8 @@ final class GTVInputController: IMKInputController {
     }()
     private let adapter = ClientAdapter()
     private var bundleID = ""
+    /// Phím ngay trước là ⌫: lúc nó được bấm (thời điểm sự kiện).
+    private var lastBackspaceStamp: Double?
     private var hotkeyArmedAt: TimeInterval?
     /// Lúc bộ gõ nhận lần nhấn đó (các lần đọc trạng thái phím bổ trợ của `LiveInput` theo đồng hồ này).
     private var hotkeyReceivedAt: TimeInterval = 0
@@ -892,11 +1084,20 @@ final class GTVInputController: IMKInputController {
         adapter.swallowCaretAtLastKey = nil
         adapter.swallowLastKeyAt = nil
         adapter.swallowUnmoved = false
+        adapter.swallowStill = false
+        adapter.swallowPlaceAtLastKey = nil
         adapter.swallowCaretHidden = false
         adapter.afterSettle = { [weak self] in self?.swallowBarrierAnswered() }
+        adapter.lookAgain = { [weak self] in
+            guard let self else { return }
+            if self.adapter.geckoWatching { self.lookAtGeckoAgain() } else { self.lookAtSwallowField() }
+        }
         // Chữ cái của lần dò còn đang soạn mà bộ gõ được gắn lại (không qua lời yêu cầu chốt nào): chốt đúng chữ ấy trước.
         if adapter.gecko.probing, let client = sender as? Client { adapter.commitGeckoOwn(client) }
         adapter.gecko.reattached()
+        adapter.geckoTyped = nil
+        adapter.geckoGave = false
+        adapter.geckoMet = false
         adapter.geckoPlacePending = false
         adapter.geckoCaretEmulated = false
         adapter.geckoOwn = nil
@@ -965,6 +1166,39 @@ final class GTVInputController: IMKInputController {
             return chars                                         // Ctrl+chữ: ký tự điều khiển
         }
     }
+
+    #if DEBUG
+    /// IME Lab, ứng dụng chưa biết nó nhận chữ kiểu gì: mỗi phím số là một câu lệnh IMK, mọi phím khác đi thẳng; ghi lại những gì nó trả lời.
+    private func labProbe(_ event: NSEvent, _ flags: NSEvent.ModifierFlags, _ client: Client) -> Bool {
+        let none = NSRange(location: NSNotFound, length: NSNotFound)
+        func state() -> String {
+            var line = NSRect.zero
+            _ = client.attributes(forCharacterIndex: 0, lineHeightRectangle: &line)
+            let sel = client.selectedRange(), marked = client.markedRange()
+            return "sel=\(sel.location == NSNotFound ? "-" : "\(sel.location)"),\(sel.length) marked=\(marked.location == NSNotFound ? "-" : "\(marked.location)"),\(marked.length) len=\(client.length()) ô=(\(line.origin.x),\(line.origin.y),\(line.width),\(line.height))"
+        }
+        let chars = event.characters ?? ""
+        let op = flags.isEmpty ? chars.first?.wholeNumberValue : nil
+        DebugLog.write("LAB phím \(event.keyCode) \(chars.debugDescription) trước: \(state())")
+        switch op {
+        case 1: client.insertText("\u{7f}X", replacementRange: none)
+        case 2: client.insertText("y\u{7f}\u{7f}X", replacementRange: none)
+        case 3: client.insertText("X", replacementRange: NSRange(location: 0, length: 1))
+        case 4: client.insertText("pqrs", replacementRange: none)
+        case 5: client.insertText("XY", replacementRange: NSRange(location: 2, length: 2))
+        case 6: client.insertText("", replacementRange: NSRange(location: 0, length: 1))
+        case 7:
+            client.setMarkedText("mn", selectionRange: NSRange(location: 2, length: 0), replacementRange: none)
+            DebugLog.write("LAB đang soạn: \(state())")
+            client.insertText("X", replacementRange: none)
+        case 8: client.insertText("\u{8}X", replacementRange: none)
+        case 9: client.insertText("ảẳ", replacementRange: none)
+        default: return false
+        }
+        DebugLog.write("LAB lệnh \(op!) sau: \(state())")
+        return true
+    }
+    #endif
 
     /// Loại ô (và ô web Chromium), từ một lần đọc thuộc tính marked text.
     private func classify(_ client: Client) {
@@ -1120,6 +1354,9 @@ final class GTVInputController: IMKInputController {
         }
         let settings = Settings.shared
         let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        #if DEBUG
+        if event.type == .keyDown, UserDefaults.standard.bool(forKey: "labProbe") { return labProbe(event, flags, client) }
+        #endif
 
         switch event.type {
         case .flagsChanged:
@@ -1145,6 +1382,7 @@ final class GTVInputController: IMKInputController {
                     if hotkeyArmedAt == nil, Hotkey.changedKeyBelongs(to: hotkey, keyCode: event.keyCode) {
                         hotkeyArmedAt = stamp
                         hotkeyReceivedAt = ProcessInfo.processInfo.systemUptime
+                        Modes.shared.chordPressed()
                         Hotkey.heldAtArm = LiveInput.shared.anyHeld()
                         LiveInput.shared.trackHID(for: 3)        // phím / click lúc đang giữ: xem `Hotkey.tap`
                     }
@@ -1296,11 +1534,11 @@ final class GTVInputController: IMKInputController {
 
         // Sổ phím: mọi keyDown bộ gõ nhận đều phải vào sổ, kể cả khi phím đi thẳng ngay dưới đây. Đường phím đọc trạng thái
         // nút chuột liên tục như terminal: click ở ứng dụng winit không tới bộ gõ.
-        let gap = KeyWatch.shared.observe(event, terminal: Settings.knownTerminals.contains(bundleID) || keyRoute,
+        var gap = KeyWatch.shared.observe(event, terminal: Settings.knownTerminals.contains(bundleID) || keyRoute,
                                           throughIME: webRoute || winitRoute || keyRoute,
                                           // Terminal trong trang: mũi tên, ⌫, ⏎ cũng đi qua bộ gõ — phím đã đếm mà chưa thấy là phím còn trên
                                           // đường (trình duyệt khựng rồi giao dồn cục), không phải phím đi vòng.
-                                          everyKeyArrives: keyRoute || (webRoute && session.webTerminal))
+                                          everyKeyArrives: keyRoute || (webRoute && session.webTerminal), app: bundleID)
 
         // Chế độ tiếng Anh, hoặc ứng dụng loại trừ: phím đi thẳng.
         guard Modes.shared.vietnamese, !settings.excludedApps.contains(bundleID) else {
@@ -1337,6 +1575,7 @@ final class GTVInputController: IMKInputController {
         }
 
         session.engine.capsLock = event.modifierFlags.contains(.capsLock)
+        session.keyUnshifted = !flags.contains(.shift)
         if keys { return handleKeyRoute(event, client, key: key, flags: flags, gap: gap) }
         leaveKeyRoute()
 
@@ -1400,7 +1639,12 @@ final class GTVInputController: IMKInputController {
         let keyText = flags.isDisjoint(with: [.command, .control]) ? event.characters.flatMap { s in
             s.unicodeScalars.allSatisfy { $0.value >= 0x20 && $0.value != 0x7f && !(0xF700...0xF8FF).contains($0.value) } ? s : nil
         } : nil
-        let repeatDelay = Settings.repeatBypassTerminals.contains(bundleID) ? settings.keyRepeatDelay : nil
+        // Rex, Muxy tự lặp ⌫ mà không báo bộ gõ: ⌫ vừa rồi có thể đã xoá nhiều hơn một ký tự nếu nó bị giữ — trừ khi đã thấy nó được nhả sớm hơn
+        // lúc bắt đầu lặp (`PressLog.repeated`): khi đó ngừng tay bao lâu sau ⌫ cũng vẫn gõ tiếp được từ ấy.
+        var repeatDelay = Settings.repeatBypassTerminals.contains(bundleID) ? settings.keyRepeatDelay : nil
+        if let delay = repeatDelay, let stamp = lastBackspaceStamp,
+           LiveInput.shared.withLog({ $0.repeated(51, pressedAt: stamp, delay: delay) }) == false { repeatDelay = nil }
+        lastBackspaceStamp = event.keyCode == 51 ? event.timestamp : nil
         // Ô web của Chromium (Chrome, Electron) và của Gecko (Firefox, Zen — cùng khai báo 4 thuộc tính đó): trình duyệt trả lời
         // bộ gõ từ một bộ đệm chỉ cập nhật khi trang báo về, nên bộ gõ tự giữ vị trí chuỗi đang gõ (`Session.handleWeb`).
         var web = chromiumWeb && !forceMarked && terminal == nil
@@ -1493,6 +1737,7 @@ final class GTVInputController: IMKInputController {
             }
         }
         if swallowWatching {
+            adapter.runTidy()
             swallowRecheck &+= 1            // lần xem lại đang hẹn (nếu có) là của phím trước
             adapter.inSwallowKey = true
             beginSwallowKey(event, unseen: gap == .interrupted || gap == .bypassed)
@@ -1501,8 +1746,11 @@ final class GTVInputController: IMKInputController {
             // phím — chuỗi sửa và chữ của phím này tới trang cùng một lần, đúng thứ tự. ⏎ (dòng lệnh được gửi đi) và ⌫ thì không đợi
             // được nữa: bằng chứng còn nguyên từ phím trước, chỉ thiếu rào của đúng phím vừa rồi, cũng sửa ngay.
             let lastChance = [36, 76, 51].contains(event.keyCode) && flags.isEmpty
-            if adapter.swallow.swallowed || (lastChance && adapter.swallow.proven), session.webRepairPending,
-               !adapter.swallowNeedsKey || Self.typedCharacter(event, flags) != nil,
+            // (Chữ của phím vừa rồi không vào ô cũng là bằng chứng ngay ở phím này: `ClientAdapter.landingSwallowed`.)
+            let typing = Self.typedCharacter(event, flags) != nil
+            let proof = session.webRepairPending && (adapter.swallow.swallowed || (lastChance && adapter.swallow.proven)
+                || (typing && adapter.swallow.landable(caretUnmoved: adapter.swallowStill && !adapter.swallowCaretHidden) && session.webNeedsRepair(adapter) && adapter.landingSwallowed() == true))
+            if proof, !adapter.swallowNeedsKey || typing,
                session.repairWebWord(adapter) != nil {
                 DebugLog.event("ô web: có bằng chứng ô nuốt phím — sửa lại từ đang gõ trên dòng lệnh (trong phím)")
             }
@@ -1619,6 +1867,12 @@ final class GTVInputController: IMKInputController {
         // Lúc phím được bấm — chỉ khi con số dùng được (phím do ứng dụng khác gửi có thể không mang giờ).
         let delay = ProcessInfo.processInfo.systemUptime - event.timestamp
         session.keyPressedAt = (0...5).contains(delay) ? event.timestamp : nil
+        if gap == .bypassed, terminal != nil, !forceMarked, !KeyWatch.shared.unseenKeys.isEmpty,
+           session.pressedUnseen(KeyWatch.shared.unseenKeys, adapter, options: settings.options, quiet: event.timestamp - KeyWatch.shared.unseenAt,
+                                 sure: KeyWatch.shared.unseenSure) {
+            DebugLog.event("terminal tự xử lý \(KeyWatch.shared.unseenKeys.count) lần ⌫ / ← / →: dòng lệnh theo đúng bấy nhiêu ký tự")
+            gap = .unverified                       // màn hình (nếu đọc được) vẫn có tiếng nói cuối
+        }
         let handled = session.handle(key, adapter, options: settings.options, forceMarked: forceMarked,
                                      qtApp: toolkit.qt, terminal: terminal, repeatDelay: repeatDelay,
                                      earlyCommit: earlyCommit, gap: gap, legacy: Self.legacyBytes(event, flags),
@@ -1699,7 +1953,11 @@ final class GTVInputController: IMKInputController {
     /// Ô có chữ (ô thường đang gõ dở) chỉ tốn một câu hỏi mỗi phím.
     private func geckoField(_ client: Client) -> (empty: Bool?, ahead: Bool?) {
         // (Ô có chữ rồi thì con trỏ Gecko tự tính vẫn có thể còn sai — `ClientAdapter.selectedRange` xét.)
-        if let first = client.attributedSubstring(from: NSRange(location: 0, length: 1))?.string, !first.isEmpty { return (false, nil) }
+        if let first = client.attributedSubstring(from: NSRange(location: 0, length: 1))?.string, !first.isEmpty {
+            // Chỉ có ký tự không bề rộng của chính bộ gõ (trang báo giữa chừng một lần sửa: `replaceBothWays`): ô rỗng.
+            if first == "\u{200B}", (client.attributedSubstring(from: NSRange(location: 1, length: 1))?.string ?? "").isEmpty { return (true, true) }
+            return (false, nil)
+        }
         let sel = client.selectedRange()
         guard sel.location != NSNotFound else { return (nil, nil) }
         guard sel.length == 0 else { return (false, nil) }
@@ -1779,9 +2037,9 @@ final class GTVInputController: IMKInputController {
 
     /// Chữ trang báo có đúng là những thứ ô nhập ẩn của xterm.js giữ lại không (`GeckoSwallowWatch.looksLikeXterm`).
     private func geckoLooksLikeXterm(_ client: Client) -> Bool {
-        let sel = client.selectedRange()
+        let sel = adapter.selectedRange()
         return adapter.onCopy(\.gecko) { watch in
-            watch.looksLikeXterm(caret: sel.location != NSNotFound && sel.length == 0 ? sel.location : nil,
+            watch.looksLikeXterm(caret: sel?.length == 0 ? sel?.location : nil,
                                  now: ProcessInfo.processInfo.systemUptime) { location, length in
                 client.attributedSubstring(from: NSRange(location: location, length: length))?.string
             }
@@ -1910,13 +2168,20 @@ final class GTVInputController: IMKInputController {
            typed.first?.isLetter == true || typed == " ", adapter.gecko.looksEmpty {
             let rect = geckoCaret(client)
             keyRect = rect
+            noteGeckoCaret(rect, empty: true)
+            #if DEBUG
+            let bothWays = !UserDefaults.standard.bool(forKey: "labNoBothWays")
+            #else
+            let bothWays = true
+            #endif
             let place = GeckoTerminalPlaces.match(bundleID, rect)
-            let eager = place.known
-            if let dwell = adapter.gecko.probeWanted(typed, eager: eager, asked: asked, now: event.timestamp) {
+            adapter.geckoMet = bothWays && GeckoTerminalPlaces.met(bundleID, rect)
+            let eager = bothWays ? adapter.geckoMet : place.known
+            if !adapter.gecko.latched, let dwell = adapter.gecko.probeWanted(typed, eager: eager, asked: asked, bothWays: bothWays, now: event.timestamp) {
                 client.setMarkedText(typed, selectionRange: NSRange(location: 1, length: 0), replacementRange: notFound)
                 adapter.geckoOwn = typed
                 adapter.geckoProbeRect = rect
-                adapter.geckoEagerRect = eager ? rect : nil
+                adapter.geckoEagerRect = eager && !bothWays ? rect : nil
                 probed = true
                 DebugLog.event("ô web Gecko: ô rỗng chưa có kết luận — soạn chính ký tự vừa gõ, lâu nhất \(Int(dwell * 1000)) ms\(eager ? " (đúng chỗ một terminal đã biết)" : "")")
                 #if DEBUG
@@ -1926,7 +2191,7 @@ final class GTVInputController: IMKInputController {
             }
         }
         adapter.geckoKeyRect = keyRect.map { ($0, ProcessInfo.processInfo.systemUptime) }
-        let moves: Set<UInt16> = [123, 124, 125, 126, 115, 119, 116, 121]
+        let moves = ClientAdapter.moves
         // Ký tự của phím vào ô (`XtermField`); phím không ra chữ: không biết ô còn gì.
         if let typed, !handled {
             if !insertedRaw { adapter.gecko.received(typed, composed: probed || !given.isEmpty) }
@@ -1944,17 +2209,108 @@ final class GTVInputController: IMKInputController {
                                emptier: emptier, now: event.timestamp)
         if flags.contains(.command) { adapter.gecko.disturbed(now: event.timestamp) }
         if kind == .rawText, !probed, !insertedRaw, let typed, GeckoSwallowWatch.tells(typed), adapter.gecko.undecided { lookAtGeckoLetter() }
+        let empty = adapter.gecko.looksEmpty
+        if !empty { adapter.geckoGave = false }
+        if !empty, !adapter.gecko.maybeXterm {
+            adapter.geckoTyped = nil
+        } else if typed != nil || !given.isEmpty {
+            adapter.geckoTyped = adapter.currentTime()
+            if empty {
+                if !given.isEmpty { adapter.geckoGave = true }
+                if !adapter.gecko.latched, !probed { lookAtGeckoCaret() }
+            }
+        }
+        if adapter.gecko.mayLitter(now: event.timestamp) { lookForGeckoLitter() }
         return insertedRaw || probed
+    }
+
+    /// Vừa gửi một lần sửa đúng cả hai khả năng rồi tay nghỉ: ký tự mồi và ký tự xoá của nó có còn nằm trong ô không (`GeckoSwallowWatch.noteLitter`).
+    private func lookForGeckoLitter(_ step: Int = 0) {
+        let looks = [0.12, 0.5, 0.9, 1.4, 2, 3]
+        guard step < looks.count else { return }
+        let serial = adapter.keySerial, epoch = adapter.geckoEpoch
+        adapter.schedule(after: looks[step] - (step == 0 ? 0 : looks[step - 1])) { [weak self] in
+            guard let self, self.adapter.keySerial == serial, self.adapter.geckoEpoch == epoch, let client = self.adapter.client else { return }
+            let sel = self.adapter.selectedRange()
+            let litter = self.adapter.onCopy(\.gecko) { watch in
+                watch.litter(caret: sel?.length == 0 ? sel?.location : nil, now: ProcessInfo.processInfo.systemUptime) { location, length in
+                    client.attributedSubstring(from: NSRange(location: location, length: length))?.string
+                }
+            }
+            guard self.adapter.keySerial == serial, let litter else { return }
+            guard let litter else { return self.lookForGeckoLitter(step + 1) }          // (chưa thấy gì thì trang có thể chỉ chậm)
+            // Chỉ xoá, không chèn gì: ô nhập ẩn của xterm.js in mọi chữ được chèn vào nó.
+            let clean = self.adapter.gecko.cleaned(litter), new = Array(clean.utf16)
+            var kept = 0, cuts: [Range<Int>] = []
+            for (i, unit) in litter.utf16.enumerated() {
+                if kept < new.count, unit == new[kept] { kept += 1; continue }
+                if let last = cuts.last, last.upperBound == i { cuts[cuts.count - 1] = last.lowerBound..<(i + 1) } else { cuts.append(i..<(i + 1)) }
+            }
+            for cut in cuts.reversed() { self.adapter.replaceText(location: cut.lowerBound, length: cut.count, with: "") }
+            self.adapter.erase(new.count, 0)                    // con trỏ về lại sau chữ vừa gõ
+            self.adapter.geckoCaretEmulated = true
+            self.session.webFieldCleaned(clean)
+            DebugLog.event("ô web Gecko: trong ô còn ký tự xoá của một lần sửa đi nhầm chỗ — dọn \(litter.utf16.count - new.count) đơn vị")
+        }
+    }
+
+    /// Các mốc xem lại chỗ con trỏ (giây sau một phím đưa chữ vào ô còn trống) — terminal ở máy chủ xa in lại chữ sau 100–200 ms là thường.
+    private static let caretLooks: [Double] = [0.018, 0.04, 0.062, 0.09, 0.13, 0.19, 0.27]
+
+    /// Một ô Gecko chưa rõ là gì vừa nhận chữ mà còn trống theo bộ đệm: xem con trỏ trên màn hình có dời đi không (`GeckoSwallowWatch.caretSeen`). Ô
+    /// thường báo chữ về trong một hai nhịp vẽ — tới lúc đó thì thôi xem.
+    private func lookAtGeckoCaret(_ step: Int = 0) {
+        guard step < Self.caretLooks.count else { return }
+        let serial = adapter.keySerial, epoch = adapter.geckoEpoch
+        adapter.schedule(after: Self.caretLooks[step] - (step == 0 ? 0 : Self.caretLooks[step - 1])) { [weak self] in
+            guard let self, self.adapter.keySerial == serial, self.adapter.geckoEpoch == epoch, let client = self.adapter.client,
+                  !self.adapter.gecko.latched, self.adapter.gecko.looksEmpty, !self.adapter.gecko.reading else { return }
+            let rect = self.geckoCaret(client)
+            let empty = self.geckoField(client).empty == true
+            guard self.adapter.keySerial == serial else { return }
+            guard empty else {
+                _ = self.geckoLooksLikeXterm(client)            // chữ đã hiện ra: ghi nhận ngay — phím sau tới thì trang có thể đã xoá nó
+                return
+            }
+            guard !self.noteGeckoCaret(rect, empty: true) else { return }
+            self.lookAtGeckoCaret(step + 1)
+        }
+    }
+
+    /// Giữa hai phím, lúc một từ còn nằm nguyên văn: đọc lại ô ngay (`TextClient.webLookAgain`). Trang chậm báo chữ về sau mọi mốc xem ở trên.
+    private func lookAtGeckoAgain() {
+        guard adapter.geckoWatching, !adapter.gecko.probing, !adapter.gecko.reading, adapter.gecko.looksEmpty || adapter.gecko.maybeXterm,
+              let client = adapter.client else { return }
+        let serial = adapter.keySerial
+        _ = geckoLooksLikeXterm(client)
+        let empty = geckoField(client).empty
+        if adapter.keySerial == serial { adapter.gecko.lookedAgain(empty: empty) }
+    }
+
+    /// Chỗ con trỏ trên màn hình của một ô còn trống. Trả về true nếu vừa đủ bằng chứng ô là terminal vẽ trong trang.
+    @discardableResult
+    private func noteGeckoCaret(_ rect: NSRect, empty: Bool) -> Bool {
+        if adapter.geckoTyped == nil { adapter.geckoHome = rect }
+        guard adapter.gecko.caretSeen(x: rect.origin.x, y: rect.origin.y, height: rect.size.height, empty: empty,
+                                      now: ProcessInfo.processInfo.systemUptime) == .swallow else { return false }
+        DebugLog.event("ô web Gecko: chữ đã gõ không vào ô mà con trỏ dời đi → ô là terminal vẽ trong trang (gõ kiểu terminal)")
+        // Chữ bộ gõ đưa cũng không nằm lại: terminal kiểu fx.sh, không phải xterm.js — nhớ là trình duyệt này có gặp loại ấy.
+        if adapter.geckoGave, !adapter.gecko.keepsSome { GeckoTerminalPlaces.note(bundleID, adapter.geckoHome) }
+        return true
     }
 
     /// Một chữ thường hay chữ số vừa đi thẳng vào ô chưa rõ là gì: xem nó có hiện ra trong ô không, trước khi chính trang kịp xoá (`GeckoSwallowWatch`:
     /// đầu file). Có phím mới thì thôi: đầu phím nào cũng xem ô.
-    private func lookAtGeckoLetter() {
+    /// Chưa thấy nó ở lần xem đầu thì xem lại hai lần nữa: trang vừa báo chữ bộ gõ đưa rất nhanh mà chữ này mất hút là nó đã bị nuốt (xterm.js).
+    private func lookAtGeckoLetter(_ step: Int = 0) {
+        let looks = [GeckoSwallowWatch.letterLook, GeckoSwallowWatch.letterLost + 0.006, 0.095]
+        guard step < looks.count else { return }
         let serial = adapter.keySerial, epoch = adapter.geckoEpoch
-        adapter.schedule(after: GeckoSwallowWatch.letterLook) { [weak self] in
+        adapter.schedule(after: looks[step] - (step == 0 ? 0 : looks[step - 1])) { [weak self] in
             guard let self, self.adapter.keySerial == serial, self.adapter.geckoEpoch == epoch, let client = self.adapter.client,
                   self.adapter.gecko.undecided, !self.adapter.gecko.probing, !self.adapter.gecko.reading else { return }
             _ = self.geckoLooksLikeXterm(client)
+            if self.adapter.gecko.maybeXterm { self.lookAtGeckoLetter(step + 1) }
         }
     }
 
@@ -2284,6 +2640,8 @@ final class GTVInputController: IMKInputController {
             effect = .unknown
         } else if event.keyCode == 51 {
             effect = flags.contains(.option) ? .unknown : .backspace
+        } else if event.keyCode == 123 || event.keyCode == 124, flags.isEmpty {
+            effect = event.keyCode == 123 ? .left : .right
         } else if let chars = event.characters, !chars.isEmpty, chars.unicodeScalars.allSatisfy({
             $0.value >= 0x20 && $0.value != 0x7f && !(0xF700...0xF8FF).contains($0.value)
         }) {
@@ -2478,54 +2836,73 @@ final class GTVInputController: IMKInputController {
         }
         labSnap("\(digit): trước", start: start)
         switch digit {
-        case "1":       // dấu mốc: soạn một ký tự không bề rộng, 60 ms sau chốt bằng chuỗi có ký tự xoá
-            client.setMarkedText(zwsp, selectionRange: NSRange(location: 1, length: 0), replacementRange: notFound)
-            labSnap("1: sau setMarkedText ZWSP", start: start)
-            later([0.002, 0.005, 0.01, 0.02, 0.04], "chờ dấu mốc")
-            act(after: 0.06, "sau insertText Q␡R (chốt phần đang soạn)") { $0.insertText(chunk, replacementRange: notFound) }
-            later([0.065, 0.08, 0.1, 0.14], "sau chốt")
-        case "2":       // chèn thẳng chuỗi nhiều ký tự có ký tự xoá, không vùng thay
-            client.insertText(chunk, replacementRange: notFound)
-            later([0, 0.002, 0.005, 0.01, 0.02, 0.04, 0.08], "sau insertText Q␡R")
-        case "3":       // như trên nhưng kèm vùng thay = đúng vùng chọn hiện giờ
-            client.insertText(chunk, replacementRange: client.selectedRange())
-            later([0, 0.002, 0.005, 0.01, 0.02, 0.04, 0.08], "sau insertText Q␡R có vùng thay")
-        case "4":       // chèn một ký tự khác ký tự của phím
-            client.insertText("é", replacementRange: notFound)
-            later([0, 0.002, 0.005, 0.01, 0.02, 0.04, 0.08], "sau insertText é")
-        case "5":       // dấu mốc rồi chốt ngay trong cùng phím
-            client.setMarkedText(zwsp, selectionRange: NSRange(location: 1, length: 0), replacementRange: notFound)
-            client.insertText(chunk, replacementRange: notFound)
-            later([0, 0.002, 0.005, 0.01, 0.02, 0.04, 0.08], "sau ZWSP + Q␡R cùng phím")
-        case "6":       // dấu mốc rồi huỷ (soạn chuỗi rỗng) sau 60 ms
-            client.setMarkedText(zwsp, selectionRange: NSRange(location: 1, length: 0), replacementRange: notFound)
-            later([0, 0.002, 0.005, 0.01, 0.02, 0.04], "chờ dấu mốc")
-            act(after: 0.06, "sau setMarkedText rỗng (huỷ)") {
-                $0.setMarkedText("", selectionRange: NSRange(location: 0, length: 0), replacementRange: notFound)
+        // Các viên gạch của lần sửa đầu (`Session.webReplace`): chữ "b" ngay trước con trỏ phải thành "É".
+        case "1":       // Gecko: ký tự mồi + ký tự xoá, chọn, rồi chữ mới — ba lệnh chèn không soạn gì
+            let at = client.selectedRange().location - 1
+            client.insertText("x\u{7f}\u{7f}", replacementRange: notFound)
+            client.insertText("", replacementRange: NSRange(location: at, length: 4))
+            client.insertText("É", replacementRange: notFound)
+            later([0, 0.002, 0.01, 0.04, 0.08], "ba lệnh")
+        case "2":       // Chromium: hỏi chỗ chèn rồi sửa kiểu terminal
+            let caret = client.selectedRange()
+            client.setMarkedText(zwsp, selectionRange: NSRange(location: 0, length: 0), replacementRange: notFound)
+            DebugLog.write("đo 2: con trỏ \(caret), chỗ chèn \(client.markedRange())")
+            client.insertText("x\u{7f}\u{7f}É", replacementRange: notFound)
+            later([0, 0.002, 0.01, 0.04, 0.08], "hỏi chỗ chèn + chuỗi terminal")
+        case "3":       // hỏi chỗ chèn rồi bỏ, không sửa gì
+            let caret = client.selectedRange()
+            client.setMarkedText(zwsp, selectionRange: NSRange(location: 0, length: 0), replacementRange: notFound)
+            let next = client.markedRange()
+            client.setMarkedText("", selectionRange: NSRange(location: 0, length: 0), replacementRange: notFound)
+            DebugLog.write("đo 3: con trỏ \(caret), chỗ chèn \(next), sau khi bỏ \(client.selectedRange()) \(client.markedRange())")
+            later([0, 0.002, 0.01, 0.04, 0.08], "hỏi chỗ chèn rồi bỏ")
+        case "4":       // xoá bằng chuỗi rỗng có vùng thay, trong phím
+            client.insertText("", replacementRange: NSRange(location: client.selectedRange().location - 1, length: 1))
+            later([0, 0.002, 0.01, 0.04, 0.08], "chuỗi rỗng có vùng thay")
+        case "5":       // như trên, ngoài phím
+            act(after: 0.02, "chuỗi rỗng có vùng thay, ngoài phím") {
+                $0.insertText("", replacementRange: NSRange(location: $0.selectedRange().location - 1, length: 1))
             }
-            later([0.065, 0.08, 0.1, 0.14], "sau huỷ")
-        case "7":       // chuỗi không có ký tự điều khiển
-            client.insertText("QR", replacementRange: notFound)
-            later([0, 0.002, 0.005, 0.01, 0.02, 0.04, 0.08], "sau insertText QR")
-        case "8":       // hỏi thẳng trang về ô của ký tự (firstRect) — Chromium đi một vòng đồng bộ sang trang
-            let sel = client.selectedRange()
-            for range in [NSRange(location: 0, length: 1), NSRange(location: max(0, sel.location - 1), length: 1),
-                          NSRange(location: sel.location, length: 1), NSRange(location: 1, length: 1),
-                          NSRange(location: 0, length: 0), NSRange(location: sel.location, length: 0)] {
-                var actual = NSRange(location: NSNotFound, length: 0)
-                let t = ProcessInfo.processInfo.systemUptime
-                let r = client.firstRect(forCharacterRange: range, actualRange: &actual)
-                let us = Int((ProcessInfo.processInfo.systemUptime - t) * 1_000_000)
-                DebugLog.write("đo 8: firstRect \(NSStringFromRange(range)) → \(NSStringFromRect(r)) thật=\(NSStringFromRange(actual)) \(us) µs")
+            later([0.03, 0.06, 0.1], "chuỗi rỗng có vùng thay, ngoài phím")
+        case "6":       // Chromium: chuỗi terminal trong phím, rồi ngay sau phím thay tất cả bằng chữ mới
+            let at = client.selectedRange().location - 1
+            client.insertText("x\u{7f}\u{7f}É", replacementRange: notFound)
+            act(after: 0, "thay tất cả ngay sau phím") { $0.insertText("É", replacementRange: NSRange(location: at, length: 5)) }
+            later([0.002, 0.01, 0.04, 0.08], "chuỗi terminal rồi thay tất cả")
+        case "7":       // Gecko, không dùng chuỗi rỗng: chuỗi terminal, rồi hai lần soạn bị bỏ ngay (xoá phần thừa, đặt lại con trỏ)
+            let at = client.selectedRange().location - 1
+            client.insertText("x\u{7f}\u{7f}É", replacementRange: notFound)
+            client.setMarkedText(zwsp, selectionRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: at, length: 4))
+            client.setMarkedText("", selectionRange: NSRange(location: 0, length: 0), replacementRange: notFound)
+            client.setMarkedText(zwsp, selectionRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: at + 1, length: 0))
+            client.setMarkedText("", selectionRange: NSRange(location: 0, length: 0), replacementRange: notFound)
+            later([0, 0.002, 0.01, 0.04, 0.08], "chuỗi terminal rồi hai lần soạn bị bỏ")
+        case "8":       // Chromium: hỏi chỗ chèn rồi sửa kiểu ô web
+            let caret = client.selectedRange()
+            client.setMarkedText(zwsp, selectionRange: NSRange(location: 0, length: 0), replacementRange: notFound)
+            DebugLog.write("đo 8: con trỏ \(caret), chỗ chèn \(client.markedRange())")
+            client.insertText("É", replacementRange: NSRange(location: caret.location - 1, length: 1))
+            later([0, 0.002, 0.01, 0.04, 0.08], "hỏi chỗ chèn + thay có vùng")
+        case "9":       // Gecko: sau một lần sửa đúng cả hai khả năng, chỗ con trỏ THẬT của ô (không phải chỗ Gecko tự tính) hỏi được không
+            let at = client.selectedRange().location - 1
+            func rects(_ label: String) {
+                let sel = client.selectedRange()
+                var out: [String] = []
+                for index in [0, -sel.location, -sel.location - 1, -1, 1, -1000, NSNotFound] {
+                    var r = NSRect(x: -7, y: -7, width: -7, height: -7)
+                    _ = client.attributes(forCharacterIndex: index, lineHeightRectangle: &r)
+                    out.append("\(index == NSNotFound ? "NF" : "\(index)"):(\(Int(r.origin.x)),\(Int(r.origin.y)),\(Int(r.width))x\(Int(r.height)))")
+                }
+                DebugLog.write("đo 9 [\(label)] sel=\(sel.location) đầu ô=\((client.attributedSubstring(from: NSRange(location: 0, length: 1))?.string ?? "nil").debugDescription) \(out.joined(separator: " "))")
             }
-            for index in [0, 1, 2, sel.location] {
-                var r = NSRect.zero
-                let t = ProcessInfo.processInfo.systemUptime
-                _ = client.attributes(forCharacterIndex: index, lineHeightRectangle: &r)
-                let us = Int((ProcessInfo.processInfo.systemUptime - t) * 1_000_000)
-                DebugLog.write("đo 8: attributes(forCharacterIndex: \(index)) → \(NSStringFromRect(r)) \(us) µs")
-            }
-        case "9", "0":  // dấu mốc, đọc KHÔNG qua chữ đoán của widget: vùng (S, 2) lúc đang soạn; huỷ rồi đọc tuyệt đối (0, 1)
+            rects("trước")
+            client.insertText("x\u{7f}\u{7f}É", replacementRange: notFound)
+            client.setMarkedText(zwsp, selectionRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: max(0, at), length: 4))
+            client.setMarkedText("", selectionRange: NSRange(location: 0, length: 0), replacementRange: notFound)
+            client.setMarkedText(zwsp, selectionRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: max(0, at) + 1, length: 0))
+            client.setMarkedText("", selectionRange: NSRange(location: 0, length: 0), replacementRange: notFound)
+            for d in [0.004, 0.03, 0.12] { adapter.schedule(after: d) { rects("+\(Int(d * 1000)) ms") } }
+        case "0":  // dấu mốc, đọc KHÔNG qua chữ đoán của widget: vùng (S, 2) lúc đang soạn; huỷ rồi đọc tuyệt đối (0, 1)
             // "9": huỷ ngay khi trang báo dấu mốc về (hay sau 400 ms); "0": huỷ sau đúng 12 ms.
             let dwell: Double? = digit == "0" ? 0.012 : nil
             adapter.schedule(after: 0.016) { [weak self] in
@@ -2705,9 +3082,12 @@ final class GTVInputController: IMKInputController {
         adapter.pointerAtLastKey = pointer
         if unseen || moved { adapter.swallow.focusMayHaveMoved() }
         guard let client = adapter.client else { return }
+        adapter.swallowLate = false
         if adapter.swallow.skips(now: event.timestamp) {
             // Ô đã cho thấy nó giữ chữ: không hỏi trình duyệt câu nào nữa.
             adapter.swallowUnmoved = false
+            adapter.swallowStill = false
+            adapter.swallowPlaceAtLastKey = nil
             adapter.swallowCaretHidden = false
             adapter.swallowCaretAtLastKey = nil
             adapter.swallowLastKeyAt = event.timestamp
@@ -2743,10 +3123,14 @@ final class GTVInputController: IMKInputController {
         let settledLongAgo = (barrierAge ?? -1) >= ClientAdapter.swallowCaretSettleTime
         adapter.swallowUnmoved = adapter.swallow.plausible && !adapter.swallow.swallowed && settledLongAgo
             && screen != nil && screen == adapter.swallowCaretAtLastKey
+        adapter.swallowStill = settledLongAgo && screen != nil && screen == adapter.swallowPlaceAtLastKey
+        adapter.swallowPlaceAtLastKey = screen
         let fresh = settledLongAgo
             || adapter.swallowLastKeyAt.map { event.timestamp - $0 >= ClientAdapter.swallowCaretIdle } ?? true
+        adapter.swallowLate = adapter.swallow.plausible && barrierAge == nil
+            && adapter.swallowLastKeyAt.map { event.timestamp - $0 >= ClientAdapter.swallowLateAfter } ?? false
         // (Con trỏ đã dời từ phím trước thì là con trỏ thật của một ô chữ nhỏ.)
-        adapter.swallowCaretHidden = screen.map { $0.size.width <= 1 && $0.size.height == 12 } ?? false
+        adapter.swallowCaretHidden = !adapter.swallow.keepsText && screen.map(ClientAdapter.noCaret) ?? false
             && (adapter.swallowCaretAtLastKey == nil || adapter.swallowCaretAtLastKey == screen)
         adapter.swallowCaretAtLastKey = fresh ? screen : nil
         adapter.swallowLastKeyAt = event.timestamp
@@ -2767,11 +3151,14 @@ final class GTVInputController: IMKInputController {
         let enter = event.keyCode == 36 || event.keyCode == 76
         let keepsFocus = plain && (enter || event.keyCode == 51)        // ⏎, ⏎ số, ⌫
         // (Phím ra chữ bộ gõ giữ lại mà chưa gửi gì — lần sửa chờ trang báo — không đưa focus đi đâu, như lần thay của chính bộ gõ.)
-        let ours = adapter.replacedInKey || (handled && typed != nil)
+        // (← → cũng vậy: terminal chỉ dời con trỏ của nó, ô nhập ẩn không đổi gì; ô giữ chữ thì trang báo con trỏ mới.)
+        let moved = plain && !handled && !flags.contains(.shift) && (event.keyCode == 123 || event.keyCode == 124)
+        let ours = adapter.replacedInKey || (handled && typed != nil) || moved
         adapter.swallow.keyEnded(inserted: inserted, parts: adapter.plainParts + (handled ? [] : [typed ?? ""]), keepsFocus: keepsFocus, transparent: ours, enter: enter,
-                                 unseen: unseen, passed: !handled)
+                                 unseen: unseen, passed: !handled, arrow: moved)
         if flags.contains(.command) { adapter.swallow.focusMayHaveMoved() }
-        if inserted != nil || adapter.replacedInKey, session.webRepairPending, !adapter.answersSlowly { scheduleSwallowRecheck() }
+        // (Trang đang trả lời chậm: mỗi câu hỏi làm cả trình duyệt đứng chờ — chỉ hỏi khi tay đã ngừng.)
+        if inserted != nil || adapter.replacedInKey, session.webRepairPending { scheduleSwallowRecheck(adapter.answersSlowly ? 4 : 0) }
     }
 
     /// Ký tự phím này ra (nil: phím tắt, ⏎, mũi tên… — không ra chữ).
@@ -2784,17 +3171,21 @@ final class GTVInputController: IMKInputController {
     /// Một từ đang chờ sửa lại nếu ô là ô nuốt phím, và một ký tự thường vừa đi thẳng vào ô (hay bộ gõ vừa thay chữ có vùng) lúc phiên gõ không tự đặt rào
     /// (lần sửa đầu đã đi đường ô web): đặt rào đồng bộ sau ký tự đó; trang trả lời thì `swallowBarrierAnswered` xem lại bộ
     /// đệm. Chỉ ở trạng thái hẹp đó mới có rào này (ô thường: từ đầu tiên của một ô rỗng mà lần sửa đầu rơi vào phím thứ
-    /// hai — một rào, sau ký tự kế tiếp).
-    private func scheduleSwallowRecheck() {
+    /// hai — một rào, sau ký tự kế tiếp). Trang đang nghẽn (câu trả lời chưa nói được là nó đã xử lý hết phím) thì hỏi lại, tới khi nó rảnh
+    /// hay có phím mới: người dùng ngừng tay mà chữ thô còn nằm đó thì không có phím nào tới để sửa nó.
+    private func scheduleSwallowRecheck(_ attempt: Int = 0) {
+        let waits = [0.006, 0.05, 0.08, 0.12, 0.2, 0.3, 0.5, 0.8, 1.2]
+        guard attempt < waits.count else { return }
         let serial = swallowRecheck
         let epoch = adapter.geckoEpoch
-        adapter.schedule(after: 0.006) { [weak self] in
+        adapter.schedule(after: waits[attempt]) { [weak self] in
             guard let self, self.swallowRecheck == serial, self.adapter.geckoEpoch == epoch, self.session.webRepairPending else { return }
             let saved = (self.adapter.canSettle, self.adapter.javaHelper)
             self.adapter.canSettle = true
             self.adapter.javaHelper = false
-            _ = self.adapter.settle()
+            let settled = self.adapter.settle() && self.adapter.webSettledAll
             (self.adapter.canSettle, self.adapter.javaHelper) = saved
+            if !settled { self.scheduleSwallowRecheck(attempt + 1) }
         }
     }
 
@@ -2807,27 +3198,37 @@ final class GTVInputController: IMKInputController {
         let serial = swallowRecheck
         let epoch = adapter.geckoEpoch
         adapter.schedule(after: delay) { [weak self] in
-            guard let self, self.swallowRecheck == serial, self.adapter.geckoEpoch == epoch, self.session.webRepairPending,
-                  let client = self.adapter.client else { return }
-            let sel = client.selectedRange()
-            let caret = sel.location != NSNotFound && sel.length == 0 ? sel.location : nil
-            guard self.swallowRecheck == serial, let proof = self.adapter.onCopy(\.swallow, { watch in
-                watch.recheck(caret: caret, now: ProcessInfo.processInfo.systemUptime) { location, length in
-                    client.attributedSubstring(from: NSRange(location: location, length: length))?.string
-                }
-            }) else { return }                          // phím chen vào đã xem bộ đệm
-            DebugLog.write("ô web (nuốt phím): xem lại sau rào, con trỏ bộ đệm \(caret.map(String.init) ?? "-") → bằng chứng: \(proof)")
-            // Trang đã báo chữ về, hay hai ký tự vừa gõ nằm đúng thứ tự: ô giữ chữ — không còn gì để sửa lại kiểu terminal, đường ô
-            // web tự sửa phần nguyên văn.
-            if self.adapter.swallow.pageReported || self.adapter.swallow.keepsText { self.session.cancelWebRepair() }
-            guard proof, !self.adapter.swallowNeedsKey else { return }      // (cần một phím: phím kế tiếp sửa)
-            // Chưa biết terminal là loại nào, mà xterm.js bỏ chữ tới lúc còn phím đang bị giữ: đợi nhả phím. (Terminal in cả chữ thay có vùng
-            // thì không phải xterm.js.)
-            if self.adapter.lastKeyHeld, !self.adapter.swallow.rangesPrint {
-                self.repairAfterRelease(serial, epoch)
-            } else if self.session.repairWebWord(self.adapter) != nil {
-                DebugLog.event("ô web: có bằng chứng ô nuốt phím — sửa lại từ đang gõ trên dòng lệnh")
+            guard let self, self.swallowRecheck == serial, self.adapter.geckoEpoch == epoch, self.session.webRepairPending else { return }
+            self.lookAtSwallowField()
+        }
+    }
+
+    /// Chromium, giữa hai phím, lúc một từ còn nằm nguyên văn: xem lại bộ đệm ngay (sau một rào, hay theo hẹn giờ của phiên gõ —
+    /// `TextClient.webLookAgain`). Ô giữ chữ thì phiên gõ tự sửa phần nguyên văn; ô nuốt phím thì sửa dòng lệnh ở đây.
+    private func lookAtSwallowField() {
+        guard adapter.swallowWatching, !adapter.swallow.keepsText, let client = adapter.client else { return }
+        let serial = swallowRecheck
+        let sel = client.selectedRange()
+        let caret = sel.location != NSNotFound && sel.length == 0 ? sel.location : nil
+        guard swallowRecheck == serial, let proof = adapter.onCopy(\.swallow, { watch in
+            watch.recheck(caret: caret, now: ProcessInfo.processInfo.systemUptime) { location, length in
+                client.attributedSubstring(from: NSRange(location: location, length: length))?.string
             }
+        }) else { return }                          // phím chen vào đã xem bộ đệm
+        DebugLog.write("ô web (nuốt phím): xem lại giữa hai phím, con trỏ bộ đệm \(caret.map(String.init) ?? "-") → bằng chứng: \(proof)")
+        // Trang đã báo chữ về, hay hai ký tự vừa gõ nằm đúng thứ tự: ô giữ chữ — không còn gì để sửa lại kiểu terminal, đường ô
+        // web tự sửa phần nguyên văn.
+        if adapter.swallow.pageReported || adapter.swallow.keepsText { session.cancelWebRepair() }
+        guard proof, session.webRepairPending else {
+            if !proof, !adapter.webAnswersLate { session.webFieldIsPlain(adapter) }
+            return
+        }
+        // xterm.js (hay chưa biết terminal là loại nào) bỏ chữ tới lúc còn phím đang bị giữ: đợi nhả phím. (Terminal in cả chữ thay có vùng
+        // thì không phải xterm.js.)
+        if adapter.lastKeyHeld, adapter.swallowNeedsKey || !adapter.swallow.rangesPrint {
+            repairAfterRelease(serial, adapter.geckoEpoch)
+        } else if session.repairWebWord(adapter) != nil {
+            DebugLog.event("ô web: có bằng chứng ô nuốt phím — sửa lại từ đang gõ trên dòng lệnh")
         }
     }
 
@@ -2840,7 +3241,7 @@ final class GTVInputController: IMKInputController {
             if self.adapter.lastKeyHeld {
                 self.repairAfterRelease(serial, epoch, tries: tries + 1)
             } else {
-                self.swallowBarrierAnswered(after: 0.008)
+                self.scheduleSwallowRecheck()       // (rào nữa: trang đã nhận lần nhả phím ấy)
             }
         }
     }
