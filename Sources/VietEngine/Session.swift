@@ -157,6 +157,10 @@ public final class Session {
     /// Màn hình đã cho thấy tác dụng của các phím chưa thấy (`judgeSuspect`): các phím sau mà sổ phím vẫn báo cùng số dư
     /// (`.unsureSteady`, không có phím chưa thấy mới) coi là chắc.
     private var suspectSettled = false
+    /// Các từ đã gõ xong còn đứng trước con trỏ, kèm các phím đã gõ ra chúng — để ⌫ lùi về là gõ tiếp, đổi dấu được (`TypedLine`).
+    private var typedLine = TypedLine()
+    /// Terminal: ngay trước con trỏ là chữ của một từ không nạp lại được (dài quá…): các chữ gõ tiếp là gõ giữa từ đó, đi nguyên văn.
+    private var literalWord = false
 
     /// Từ lúc sổ phím báo có phím chưa thấy: dòng lúc đó, và các ký tự đã đi nguyên văn kể từ đó.
     private struct Suspect {
@@ -728,6 +732,7 @@ public final class Session {
         onLine = nil
         suspect = nil
         suspectSettled = false
+        forgetLine()
         endMarkedWord()
         continueWordOnNextChar = false
         endDirectWord()
@@ -1100,9 +1105,11 @@ public final class Session {
             } else {
                 breakWord(client)
             }
+            forgetLine()
             return false
         case .backspace:
             staleAt = nil
+            if engine.isEmpty, !typedLine.backspace() { forgetLine() }
             let handled = backspace(client)
             if engine.isEmpty && !marked {
                 continueWordOnNextChar = true
@@ -1218,6 +1225,7 @@ public final class Session {
                     // Không có từ nào bắt đầu (End, mũi tên, dấu câu… ở đầu ô): không giữ chế độ gạch chân vừa chọn cho từ.
                     // (Ô mù — `blindLatched` — cũng vậy: giữ cờ thì đầu từ sau không còn xét gỡ cờ ô mù.)
                     if !callerForcesMarked { marked = false }
+                    if Self.producesText(ch) { typedLine.append(String(ch)) } else { forgetLine() }
                     spaceMark = endedWord && !marked && ch == " "      // dấu cách kết thúc một từ vừa đi nguyên văn
                     if plainViaCommit, marked, Self.producesText(ch) {
                         let text = keyText ?? String(ch)
@@ -1236,6 +1244,7 @@ public final class Session {
                 }
                 spaceMark = !marked && ch == " "          // dấu cách kết thúc một từ đang theo dõi: mốc cho đầu từ sau
                 breakWord(client)
+                if Self.producesText(ch) { typedLine.append(String(ch)) } else { forgetLine() }
                 return false
             }
             if marked { return showMarked(ch, action, before: before, client) }
@@ -1266,6 +1275,7 @@ public final class Session {
         log?("gõ trực tiếp: \(reason) — các chữ còn lại của từ \(engine.displayed.debugDescription) đi nguyên văn")
         trace?("gõ trực tiếp: \(reason) — phần còn lại của từ đi nguyên văn")
         engine.reset()
+        forgetLine()
         untracked = true
         untrackedLength = 1
         untrackedFrom = caret
@@ -1604,12 +1614,20 @@ public final class Session {
                             log?("deferred: khôi phục \(old.debugDescription) → \(new.debugDescription) cùng phím")
                         }
                     }
-                    client.insertText(text + fix + legacy)
-                    if key == .backspace, onLine == nil, !engine.isEmpty, case .passThrough = engine.backspace() {
-                        // từ vẫn khớp: shell xoá đúng ký tự cuối
+                    var sent = legacy
+                    if key == .backspace, onLine == nil, suspect == nil, gap == .none {
+                        if engine.isEmpty {
+                            lineBackspace(options)
+                        } else if case let .replace(old, new) = engine.backspace() {
+                            // Bỏ phím gõ nhầm làm cả từ đổi ("cha2p", ⌫ ra "chà"): sửa cả từ thay cho phím xoá, cùng lần gửi này.
+                            let same = zip(old.unicodeScalars, new.unicodeScalars).prefix(while: { $0 == $1 }).count
+                            sent = String(repeating: "\u{7f}", count: old.unicodeScalars.count - same)
+                                + String(String.UnicodeScalarView(new.unicodeScalars.dropFirst(same)))
+                        }                       // (không thì từ vẫn khớp: shell xoá đúng ký tự cuối)
                     } else {
                         resetTerminalWord()
                     }
+                    client.insertText(text + fix + sent)
                     return true
                 } else {
                     log?("deferred: phím kế tiếp tới khi lần sửa chưa tới → gửi ngay trong keyDown")
@@ -1623,6 +1641,7 @@ public final class Session {
             log?("có phím / click bộ gõ không thấy: bỏ từ \((onLine ?? engine.displayed).debugDescription)")
             resetTerminalWord()
         }
+        if gap.drops { forgetLine() }
         let writtenBefore = termLastWrite
         let handled = handleTerminalKey(key, client, options: options, style: style, repeatDelay: repeatDelay, gap: gap,
                                         legacy: legacy)
@@ -1691,7 +1710,14 @@ public final class Session {
                 resetTerminalWord()      // không biết phím đi vòng đã làm gì với dòng: bỏ từ, ⌫ đi thẳng
                 return false
             }
-            guard !engine.isEmpty else { suspect = nil; return false }
+            guard !engine.isEmpty else {
+                suspect = nil
+                termLastWrite = client.currentTime()
+                lastBackspaceAt = termLastWrite
+                // (Chưa chắc có phím nào đi vòng không thì không biết trước con trỏ còn gì.)
+                if unsure { forgetLine() } else { lineBackspace(options) }
+                return false
+            }
             if !unsure { guardCursor(client, gap: screenGap) }
             guard !engine.isEmpty else { return false }
             termLastWrite = client.currentTime()
@@ -1751,6 +1777,13 @@ public final class Session {
                 }
             }
             termLastWrite = client.currentTime()
+            if literalWord {
+                if ch.isLetter {
+                    typedLine.append(String(ch))
+                    return false
+                }
+                literalWord = false
+            }
             let line = onLine ?? engine.displayed      // chữ của từ đang nằm ngay trước con trỏ
             onLine = nil
             if unsure {
@@ -1763,9 +1796,16 @@ public final class Session {
                 // Hết từ (dấu cách, dấu câu…): khôi phục từ không phải tiếng Việt trước ký tự này. Lúc chưa chắc, chữ / số
                 // làm hết từ cũ (từ cũ không còn là tiếng Việt) vẫn có thể là một phần của từ bắt đầu lại: giữ `suspect`.
                 if !(unsure && (ch.isLetter || ch.isNumber)) { suspect = nil }
+                let keys = engine.typedKeys, wordOptions = engine.options
                 let finished = engine.finishWord()
                 var target = finished.text
                 if case let .replace(_, new) = finished.action { target = new }
+                // Sổ dòng lệnh: từ này (đúng như nó nằm lại trên dòng) và ký tự kết thúc nó.
+                func note(_ shown: String) {
+                    guard Self.producesText(ch) else { return forgetLine() }
+                    typedLine.append(word: shown, keys: Self.same(shown, target) ? keys : nil, options: wordOptions)
+                    typedLine.append(String(ch))
+                }
                 // ⏎ ⇥ ⎋ chạy lệnh / hoàn thành ngay, người dùng không kịp thấy dòng đã sửa: chỉ sửa kèm phím (từ còn phím đi
                 // nguyên văn lúc chưa chắc, từ không phải tiếng Việt cần khôi phục) khi sổ phím chứng minh không có phím nào đi
                 // vòng — không bao giờ dựa vào màn hình, kể cả khi màn hình vừa quyết định giả thuyết có phím đi vòng.
@@ -1777,13 +1817,19 @@ public final class Session {
                     if gap == .none, !unsure, !knownBypassAtEntry, !Self.same(line, target) {
                         emit(line, target, typed: "x", then: "", client, style)
                     }
+                    forgetLine()
                     return false
                 }
                 if gap == .none, !unsure, !knownBypassAtEntry, !Self.isPrintable(ch),
                    let handled = fixLineWithKey(line, target, legacy: legacy, client, style) {
+                    forgetLine()
                     return handled
                 }
-                guard Self.isPrintable(ch), !unsure, !Self.same(line, target) else { return false }
+                guard Self.isPrintable(ch), !unsure, !Self.same(line, target) else {
+                    note(line)
+                    return false
+                }
+                note(target)
                 emit(line, target, typed: ch, then: String(ch), client, style)
                 return true
             }
@@ -1800,10 +1846,40 @@ public final class Session {
         }
     }
 
+    /// Bỏ từ đang gõ, và mọi thứ đã biết về dòng lệnh trước nó: có gì đó bộ gõ không biết tác dụng.
     private func resetTerminalWord() {
         engine.reset()
         onLine = nil
         suspect = nil
+        forgetLine()
+    }
+
+    private func forgetLine() {
+        typedLine.clear()
+        literalWord = false
+    }
+
+    /// Terminal, ⌫ lúc không có từ nào đang gõ: shell xoá ký tự đứng trước con trỏ. Lùi tới sát một từ đã gõ xong thì gõ tiếp đúng từ đó.
+    private func lineBackspace(_ options: EngineOptions) {
+        literalWord = false
+        guard typedLine.backspace() else { return }
+        resumeLineWord(options)
+    }
+
+    /// Lấy từ đứng sát trước con trỏ (nếu có) ra gõ tiếp.
+    private func resumeLineWord(_ options: EngineOptions) {
+        guard let word = typedLine.takeWord() else { return }
+        engine.options = Self.terminalOptions(options)
+        if let keys = word.keys, word.options == engine.options, engine.resume(keys: keys, shown: word.text) { return }
+        if engine.seed(word.text) { return }
+        // Không nạp lại được. Chữ tiếng Việt viết liền nhiều âm tiết thì âm tiết gõ thêm là từ mới, như ở ô văn bản (`resync`).
+        engine.reset()
+        typedLine.append(word.text)
+        literalWord = !Self.vietnameseRun(word.text)
+    }
+
+    private static func vietnameseRun(_ word: String) -> Bool {
+        word.contains(where: { !$0.isASCII }) && word.allSatisfy({ $0.isASCII || VTable.decompose[$0] != nil })
     }
 
     /// Các mốc xem lại màn hình (giây sau lần gửi), gấp đôi dần tới gần `EchoClock.cap`: shell qua ssh in lại chậm hơn 64 ms
@@ -2331,23 +2407,34 @@ public final class Session {
     /// phím đi thẳng như thường (false).
     private func breakWord(with text: String?, _ client: TextClient) -> Bool {
         guard !engine.isEmpty else { return false }
-        guard let text, !text.isEmpty else { dropWord(); return false }
-        let action = engine.finishWord().action
-        defer { endMarkedWord() }
-        guard case let .replace(old, new) = action else { return false }
+        guard let text, !text.isEmpty else { dropWord(); forgetLine(); return false }
+        let keys = engine.typedKeys, options = engine.options
+        let (word, action) = engine.finishWord()
+        defer {
+            endMarkedWord()
+            typedLine.append(text)
+        }
+        guard case let .replace(old, new) = action else {
+            typedLine.append(word: word, keys: keys, options: options)
+            return false
+        }
         let done = replace(old, new + text, client)
+        if done { typedLine.append(word: new, keys: keys, options: options) } else { forgetLine() }
         untracked = false
         return done
     }
 
     private func breakWord(_ client: TextClient) {
         guard !engine.isEmpty else { return }
+        let keys = engine.typedKeys, options = engine.options
         let (text, action) = engine.finishWord()
         if marked {
             insertMarkedTail(text, client)
         } else if case let .replace(old, new) = action {
-            _ = replace(old, new, client)
+            if replace(old, new, client) { typedLine.append(word: new, keys: keys, options: options) } else { forgetLine() }
             untracked = false       // từ đã hết: cờ (bật khi ô chưa có lần thay trước) không kéo sang từ sau
+        } else {
+            typedLine.append(word: text, keys: keys, options: options)
         }
         endMarkedWord()
     }
@@ -2416,6 +2503,10 @@ public final class Session {
         guard sel.location > 0 else { return true }
         let len = min(sel.location, 16)
         guard let text = client.text(location: sel.location - len, length: len) else { return true }
+        if let word = resumeKnownWord(in: text, complete: len == sel.location) {
+            anchor = sel.location - word.utf16.count
+            return true
+        }
         // TCVN3: chữ có dấu là ký tự Latin-1, nhiều ký tự trong đó không phải "chữ cái" (« ® ¬ …) — vẫn là một phần của từ, không
         // thì "t«i" chỉ thấy "i" và dấu đặt lên nó.
         let tcvn3 = engine.options.charset == .tcvn3
@@ -2428,8 +2519,25 @@ public final class Session {
         }
         // TCVN3: chữ có dấu trên màn hình là ký tự Latin-1, không bao giờ nạp lại được — như trước.
         guard engine.options.charset != .tcvn3 else { return true }
-        let vietnamese = word.contains(where: { !$0.isASCII }) && word.allSatisfy({ $0.isASCII || VTable.decompose[$0] != nil })
-        return vietnamese
+        return Self.vietnameseRun(word)
+    }
+
+    /// Chữ ngay trước con trỏ (`text`; `complete`: nó bắt đầu ở đầu ô) kết thúc bằng đúng từ gõ gần nhất còn trong sổ, đứng trọn ở đó: gõ tiếp nó
+    /// từ các phím đã gõ ra nó. Trả về chữ của từ; nil: không phải — nơi gọi tự đọc từ ấy từ ô.
+    private func resumeKnownWord(in text: String, complete: Bool) -> String? {
+        guard let word = typedLine.takeWord() else { return nil }
+        guard let keys = word.keys, word.options == engine.options, text.utf16.count >= word.text.utf16.count,
+              text.unicodeScalars.suffix(word.text.unicodeScalars.count).elementsEqual(word.text.unicodeScalars) else {
+            forgetLine()
+            return nil
+        }
+        let before = text.unicodeScalars.dropLast(word.text.unicodeScalars.count).last
+        guard before.map({ !Self.continuesWord(Character($0)) && ($0.isASCII || word.options.charset != .tcvn3) }) ?? complete,
+              engine.resume(keys: keys, shown: word.text) else {
+            forgetLine()
+            return nil
+        }
+        return word.text
     }
 
     /// Lý do mất dấu của `lostTrack` là do ô không cho biết con trỏ thật (không phải ô đã đổi chữ / dời con trỏ).
@@ -2971,7 +3079,11 @@ public final class Session {
             // ⌫ vừa lùi tới cuối một từ (của chuỗi, bộ gõ biết chắc chữ): gõ tiếp từ đó. Chỉ khi thấy trọn từ (có ký tự không
             // phải chữ trước nó trong chuỗi, hay chuỗi bắt đầu ở đầu ô).
             let word = String(text.reversed().prefix(while: { $0.isLetter }).reversed())
-            if !word.isEmpty, word.count < text.count || chain.start == 0, engine.seed(word) {
+            if let known = resumeKnownWord(in: text, complete: chain.start == 0) {
+                anchor = chain.caret - known.utf16.count
+                webBefore = String(text.dropLast(known.count))
+                log?("ô web: gõ tiếp từ \(known.debugDescription) sau ⌫")
+            } else if !word.isEmpty, word.count < text.count || chain.start == 0, engine.seed(word) {
                 anchor = chain.caret - word.utf16.count
                 webBefore = String(text.dropLast(word.count))
                 log?("ô web: gõ tiếp từ \(word.debugDescription) sau ⌫")
@@ -4002,7 +4114,9 @@ public final class Session {
         continueWordOnNextChar = false
         webNextExpect = ch == "\r" || ch == "\n" ? "\n" : ch == "\t" ? "\t" : nil
         let continues = ch.map { Self.producesText($0) } ?? false
+        defer { if !continues { forgetLine() } }
         guard !engine.isEmpty else {
+            if continues, let ch { typedLine.append(String(ch)) }
             if continues, web != nil, let ch {
                 webAppendBefore(String(ch))
                 webPush(webBefore)
@@ -4017,6 +4131,7 @@ public final class Session {
         var final = engine.displayed
         // Chữ bộ đệm còn cho thấy nếu vừa gửi một lần sửa ở đây (lần sửa có vùng thay không vào bộ đệm trước khi trang báo).
         var shown: String?
+        let keys = engine.typedKeys, wordOptions = engine.options
         let (text, action) = engine.finishWord()
         // Chữ từ này PHẢI có sau khi hết từ (từ không phải tiếng Việt được khôi phục…), dù lần sửa đó có gửi được hay không.
         webEndedWord = text
@@ -4040,6 +4155,10 @@ public final class Session {
                 applyWebEdit(old: old, new: new, client)
                 final = text
             }
+        }
+        if continues, let ch {
+            typedLine.append(word: final, keys: final == webEndedWord ? keys : nil, options: wordOptions)
+            typedLine.append(String(ch))
         }
         if continues, web != nil, let ch {
             webAppendBefore(final + String(ch))
@@ -4211,6 +4330,7 @@ public final class Session {
         webPush(webBefore)
         web!.caret -= String(last).utf16.count
         webResumeArmed = true
+        if !typedLine.backspace() { forgetLine() }
         return false
     }
 
