@@ -629,7 +629,7 @@ final class GeckoSwallowWatchTests: XCTestCase {
 /// `swallow`: trang kiểu fx.sh — phím thường và chữ chốt được gửi cho ứng dụng trong terminal (ký tự xoá xoá một ký tự), ô
 /// nhập không bao giờ giữ gì ngoài chữ đang soạn. Không thì là ô thường giữ chữ.
 /// Phần nối bộ theo dõi với phiên gõ làm đúng như `InputController`.
-private final class GeckoPage: TextClient {
+final class GeckoPage: TextClient {
     let session = Session()
     var options = EngineOptions()
     var swallow: Bool
@@ -886,6 +886,32 @@ private final class GeckoPage: TextClient {
     func schedule(after delay: Double, _ work: @escaping () -> Void) {
         order += 1
         timers.append((now + delay, order, work))
+    }
+    /// Như `ClientAdapter`: lần sửa lúc chưa biết ô là gì được gửi cho đúng ở cả hai khả năng, không soạn hộ chữ cái nào.
+    var bothWays = false
+    var webFitsBoth: Bool {
+        bothWays && watching && inKey && !composedInKey && plainInKey.isEmpty && !rangedInKey && watch.echoOwn == nil && (watch.looksEmpty || watch.maybeXterm)
+    }
+    var webNeverShown: Bool { bothWays && watching && (watch.looksEmpty || watch.maybeXterm) && watch.echoOwn == nil }
+    var webSwallowsNow: Bool { bothWays && watching && watch.swallowed && !composedInKey }
+    var webLikelyTerminal: Bool { bothWays && watching && watch.likely }
+    var webWantsProof: Bool { webFitsBoth && watch.wantsProof(now: now) }
+    func replaceBothWays(location: Int, length: Int, marks: String, with t: String) {
+        watch.replacedBothWays(at: location, length: length, marks: marks, with: t)
+        if length == 0 { watch.proofSent() }
+        rangedInKey = true
+        sendsInKey += 1
+        keydownDone = true
+        deliver { self.typeAsKeys(marks + t) }
+        let extra = length + marks.utf16.count, end = location + t.utf16.count
+        deliver {
+            guard !self.swallow else { return }
+            let lo = min(location, self.units.count)
+            self.units.removeSubrange(lo..<min(lo + extra, self.units.count))
+            self.caret = min(end, self.units.count)
+            self.changed()
+        }
+        wSel = end
     }
     func webTerminal(typedBefore: Bool, atWordStart: Bool) -> Bool? {
         guard watching else { return false }
@@ -1260,7 +1286,7 @@ private final class GeckoPage: TextClient {
                 deliver(key: true) { self.commit(typed) }
             } else if watching, !sent, !session.webTerminal, case let .char(ch) = stroke, ch.isLetter || ch == " ",
                       String(ch).utf16.count == 1, watch.looksEmpty,
-                      let dwell = watch.probeWanted(String(ch), eager: eager, asked: asked, now: now) {
+                      let dwell = watch.probeWanted(String(ch), eager: eager, asked: asked, bothWays: bothWays, now: now) {
                 // Lần dò: bộ gõ soạn chính ký tự này rồi chốt lại khi trang báo nó về (lâu nhất `dwell`).
                 compose(String(ch))
                 pollProbe(cap: dwell, step: 0, epoch: epoch)

@@ -586,6 +586,21 @@ public struct PressLog {
         return latestStamp > since + min(repeatDelay, 2) + Self.repeatSlack
     }
 
+    /// Các lần giữ phím đặc biệt gần đây đã xong: đọc thấy nhấn lúc `from`, thấy đã nhả lúc `to`.
+    private var holds: [(key: UInt16, from: Double, to: Double)] = []
+    /// Phím `key` nhấn lúc `stamp` (thời điểm sự kiện) có bị giữ lâu tới mức lặp không (`delay`: thời gian giữ trước khi lặp). false: chắc chắn không —
+    /// đã thấy nó được nhả sớm hơn thế; nil: không biết (còn đang giữ, hay lúc đó không đọc).
+    public func repeated(_ key: UInt16, pressedAt stamp: Double, delay: Double) -> Bool? {
+        guard let hold = holds.last(where: { $0.key == key }), hold.to > stamp, hold.from < stamp + 0.15 else { return nil }
+        return hold.to - stamp >= delay * 0.9
+    }
+    /// Mỗi lần nhấn trong `presses` chắc chắn chỉ là một lần (nhả trước lúc bắt đầu lặp).
+    public func single(_ presses: [Press]) -> Bool {
+        presses.allSatisfy { press in
+            holds.contains { $0.key == press.key && $0.from == press.at && $0.to - max(press.after, press.at - maxGap) < repeatDelay * 0.9 }
+        }
+    }
+
     /// Đang giữ phím đặc biệt hay nút chuột nào (lúc `now`) — cho phím tắt đổi chế độ. `physical` / `physicalButton`: phím, nút
     /// chuột đang giữ trên bàn phím / chuột thật (trạng thái HID). Phím chỉ "đang giữ" ở trạng thái của phiên (phím do chương
     /// trình gửi, hay kẹt) thì chỉ tính khi chưa chắc là không lặp và mới thấy giữ / mới lặp trong `stuckAfter` giây — phím kẹt
@@ -634,9 +649,10 @@ public struct PressLog {
         guard t >= last else { return }         // lần đọc cũ hơn lần đọc cuối: không có gì mới
         lastSample = t
         for k in held.subtracting(keys) {
-            heldSince.removeValue(forKey: k)
+            if let from = heldSince.removeValue(forKey: k) { holds.append((k, from, t)) }
             physicalPress.remove(k)
         }
+        if holds.count > 48 { holds.removeFirst(holds.count - 48) }
         for k in keys.subtracting(held).sorted() {
             notePress(k, at: t, after: last, count: keyDownCount, physical: physical.map { $0.contains(k) })
         }
