@@ -55,6 +55,8 @@ struct VChar {
     /// Chữ cái do đúng một phím gõ thêm (không biến đổi gì): số phím trong `raw` tính tới phím đó; 0 nếu không.
     /// Xoá lùi chữ này khi nó ứng với phím cuối của `raw` thì `raw` vẫn khớp (bỏ phím cuối là xong).
     var rawEnd = 0
+    /// Móc do bộ gõ tự thêm ("ưo" có chữ theo sau thành "ươ"), chưa phím nào gõ cho nó: phím móc gõ sau đó là gõ cho chữ này, không phải để bỏ móc.
+    var givenHorn = false
 
     @inline(__always) var isVowel: Bool { Ch.isVowel(base) }
 }
