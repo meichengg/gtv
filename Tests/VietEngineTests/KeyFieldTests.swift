@@ -4,7 +4,7 @@ import XCTest
 /// Ứng dụng winit giả cho đường phím: một hàng đợi sự kiện như của ứng dụng thật. Phím của người dùng vào cuối hàng đợi lúc
 /// bấm; ứng dụng lấy từng phím ra, hỏi bộ gõ (bộ gõ thấy phím đúng lúc đó, và các phím nó gửi vào cuối hàng đợi lúc đó), rồi
 /// tự xử lý phím: chữ thì chèn, ⌫ thì xoá. Bộ gõ không nuốt được phím nào và không thay được chữ đã có.
-private final class KeyApp {
+final class KeyApp {
     enum Event {
         case user(Key, KeyField.RawEffect)
         /// ⌥⌫ của người dùng (xoá cả từ).
@@ -722,21 +722,24 @@ final class KeyFieldTests: XCTestCase {
         XCTAssertFalse(f.settle())
     }
 
-    /// macOS 27, đường phím: bộ gõ bị khựng vài chục mili giây giữa hai phím gõ liền tay không phải lý do bỏ từ.
+    /// macOS 27: bộ gõ bị khựng vài chục tới vài trăm mili giây (CPU bận) giữa hai phím không phải lý do bỏ từ.
     func testCoverageRule() {
-        // Terminal (phím đặc biệt đi vòng bộ gõ): khoảng hở nào cũng tính.
-        XCTAssertTrue(CoverageRule.counts(uncovered: true, everyKeyArrives: false, sinceLastKey: 0.1))
-        XCTAssertTrue(CoverageRule.counts(uncovered: true, everyKeyArrives: false, sinceLastKey: 6))
-        // Đường phím: người dùng báo "cần" ra "ca62n" — phím dấu cách phím trước 175 ms.
-        XCTAssertFalse(CoverageRule.counts(uncovered: true, everyKeyArrives: true, sinceLastKey: 0.175))
-        XCTAssertFalse(CoverageRule.counts(uncovered: true, everyKeyArrives: true, sinceLastKey: 0.01))
-        // Ngừng gõ rồi gõ lại (đã ngừng đọc, hay khựng giữa một lần dừng tay): vẫn tính.
-        XCTAssertFalse(CoverageRule.counts(uncovered: true, everyKeyArrives: true, sinceLastKey: 0.3))
-        XCTAssertTrue(CoverageRule.counts(uncovered: true, everyKeyArrives: true, sinceLastKey: 0.35))
-        XCTAssertTrue(CoverageRule.counts(uncovered: true, everyKeyArrives: true, sinceLastKey: 7))
-        XCTAssertTrue(CoverageRule.counts(uncovered: true, everyKeyArrives: true, sinceLastKey: -1))     // thời điểm không dùng được
-        XCTAssertFalse(CoverageRule.counts(uncovered: false, everyKeyArrives: true, sinceLastKey: 7))
-        XCTAssertFalse(CoverageRule.counts(uncovered: false, everyKeyArrives: false, sinceLastKey: 7))
+        for every in [false, true] {
+            // Người dùng báo "cần" ra "ca62n" — phím dấu cách phím trước 175 ms, bộ gõ khựng giữa chừng.
+            XCTAssertFalse(CoverageRule.counts(hole: 0.1, everyKeyArrives: every, sinceLastKey: 0.175))
+            XCTAssertFalse(CoverageRule.counts(hole: 0.3, everyKeyArrives: every, sinceLastKey: 0.34))
+            // Gõ thong thả, khựng ngắn hơn một lần nhấn phím.
+            XCTAssertFalse(CoverageRule.counts(hole: 0.09, everyKeyArrives: every, sinceLastKey: 2))
+            // Đã thôi đọc vì lâu không gõ.
+            XCTAssertTrue(CoverageRule.counts(hole: 6, everyKeyArrives: every, sinceLastKey: 7))
+            // Cuối khoảng hở thấy một phím đi vòng hay nút chuột vừa được nhấn; thời điểm không dùng được.
+            XCTAssertTrue(CoverageRule.counts(hole: 0.1, pressed: true, everyKeyArrives: every, sinceLastKey: 0.175))
+            XCTAssertTrue(CoverageRule.counts(hole: 0.1, everyKeyArrives: every, sinceLastKey: -1))
+            XCTAssertFalse(CoverageRule.counts(hole: 0, everyKeyArrives: every, sinceLastKey: 7))
+        }
+        // Khựng dài lúc gõ thong thả: ứng dụng đưa mọi phím cho bộ gõ thì không có gì để lỡ; không thì có thể có một phím ← trong đó.
+        XCTAssertFalse(CoverageRule.counts(hole: 0.4, everyKeyArrives: true, sinceLastKey: 0.8))
+        XCTAssertTrue(CoverageRule.counts(hole: 0.4, everyKeyArrives: false, sinceLastKey: 0.8))
     }
 
     // MARK: - Gõ tiếp vào từ đang nằm trước con trỏ (Serein, 2026-12-09: "cấp23")
