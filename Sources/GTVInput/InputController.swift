@@ -1655,6 +1655,9 @@ final class GTVInputController: IMKInputController {
             }
         }
         #endif
+        #if DEBUG
+        if web, !toolkit.gecko, UserDefaults.standard.bool(forKey: "labLanding"), Self.typedCharacter(event, flags) != nil { runLandingProbe() }
+        #endif
         if adapter.xtermForwards {
             noteForwardingKey(event, flags: flags, given: adapter.given, handled: handled,
                               sessionSettles: session.webTerminalIsUndecided)
@@ -2462,6 +2465,31 @@ final class GTVInputController: IMKInputController {
 
     /// Lượt đo của IME Lab (`labProbe` = "digits"): mỗi phím số chạy một thí nghiệm với ô web đang gõ và ghi bộ đệm ở các
     /// mốc sau đó. Trang thử ghi lại mọi sự kiện nó nhận (`?ev=1`).
+    /// Lượt đo của IME Lab: sau rào đồng bộ của phím vừa rồi, chèn một chuỗi RỖNG (trang không nhận gì) rồi đọc lại con trỏ bộ đệm — Chromium đặt nó
+    /// vào chỗ chữ kế tiếp sẽ được chèn, chỗ mà chỉ báo cáo của trang mới dời đi.
+    private func runLandingProbe() {
+        let serial = adapter.keySerial
+        let start = ProcessInfo.processInfo.systemUptime
+        adapter.schedule(after: 0.006) { [weak self] in
+            guard let self, self.adapter.keySerial == serial else { return }
+            self.adapter.canSettle = true
+            let ok = self.adapter.settle()
+            let asked = Int((ProcessInfo.processInfo.systemUptime - start) * 1000)
+            for (i, wait) in [0.002, 0.006, 0.014, 0.03].enumerated() {
+                self.adapter.schedule(after: wait) { [weak self] in
+                    guard let self, self.adapter.keySerial == serial, let client = self.adapter.client else { return }
+                    let t = ProcessInfo.processInfo.systemUptime
+                    let before = client.selectedRange()
+                    client.insertText("", replacementRange: notFound)
+                    let after = client.selectedRange()
+                    let us = Int((ProcessInfo.processInfo.systemUptime - t) * 1_000_000)
+                    let head = before.location == NSNotFound || before.location > 40 ? "…" : client.attributedSubstring(from: NSRange(location: 0, length: before.location))?.string ?? "nil"
+                    DebugLog.write("đo chỗ chèn (\(i), rào \(ok ? "được" : "KHÔNG") \(asked) ms, +\(Int((t - start) * 1000)) ms): \(before.location)+\(before.length) → \(after.location)+\(after.length) \(us) µs, trước con trỏ \(head.debugDescription), đang gõ kiểu \(self.session.webTerminal ? "terminal" : "ô web")")
+                }
+            }
+        }
+    }
+
     private func runLabProbe(_ digit: Character, client: Client) {
         let start = ProcessInfo.processInfo.systemUptime
         let chunk = "Q\u{7f}R"
