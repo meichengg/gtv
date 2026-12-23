@@ -47,6 +47,7 @@ TERMINALS = {
                                          if pathlib.Path(a).exists()), "/Applications/Rex.app")),
     "muxy": ("com.muxy.app", "/Applications/Muxy.app"),
     "herdr": ("dev.herdr.app", "/Applications/Herdr.app"),
+    "tern": ("so.stencil.tern", "/Applications/Tern.app"),
     # Terminal xterm.js trong ứng dụng Electron: ô nhập liệu là ô web của Chromium (textarea ẩn của xterm.js), không phải view
     # terminal riêng. Orca: xterm.js có lớp nhận chữ riêng (chữ gõ vào được gửi xuống shell rồi ô bị xoá trắng); VS Code:
     # xterm.js nguyên bản (phím thường không bao giờ vào ô).
@@ -57,11 +58,14 @@ TERMINALS = {
 # (tên, kiểu gõ, phím, mong đợi, ms giữa 2 phím)
 TERMINAL_IDS = ["com.apple.Terminal", "com.googlecode.iterm2", "net.kovidgoyal.kitty", "io.alacritty",
                 "com.github.wez.wezterm", "dev.warp.Warp-Stable", "com.mitchellh.ghostty", "com.superlogical.rex",
-                "com.muxy.app", "dev.herdr.app"]
+                "com.muxy.app", "dev.herdr.app", "so.stencil.tern"]
 
 CAPTURE = [
     # Từ đầu tiên mà phím thứ hai đã là phím dấu: terminal trong ô web (Orca) vừa nhận focus chưa có bằng chứng nó là terminal.
     ("vni-first", "vni", "d9a5i ho5c d9i a1 o6ng", "đại học đi á ông", 45),
+    # ⌫ lùi về từ trước rồi đổi dấu, thêm dấu, gõ nốt từ ấy.
+    ("vni-bs-words", "vni", "cha2o {BS}1 ba5n nha{BS}{BS}{BS}{BS}{BS}n2 vie6 {BS}t5", "cháo bàn việt", 90),
+    ("telex-bs-words", "telex", "chafo {BS}s bajn nha{BS}{BS}{BS}{BS}{BS}nf viee {BS}tj", "cháo bàn việt", 90),
     ("vni-words", "vni", "Vie65t Nam, to6i ye6u tie61ng Vie65t d9a5i ho5c.", "Việt Nam, tôi yêu tiếng Việt đại học.", 45),
     ("vni-fast", "vni", "Vie65t Nam, to6i ye6u tie61ng Vie65t d9a5i ho5c.", "Việt Nam, tôi yêu tiếng Việt đại học.", 12),
     ("vni-backspace", "vni", "tie61ng{BS}{BS}{BS}e65t ", "tiệt ", 45),
@@ -74,6 +78,13 @@ CAPTURE = [
     # Ứng dụng treo (SIGSTOP) giữa từ: phím dồn lại rồi tới cùng lúc — không bỏ từ oan, chữ vẫn đúng. Log: thời điểm
     # sự kiện của phím dồn lại là lúc bấm hay lúc ứng dụng nhận ("tới sau … ms" trong GTV-debug.log).
     ("vni-stall", "vni", "Vi{STOP}e65t{WAIT600}{CONT}{WAIT800} Nam", "Việt Nam", 120),
+    # Từ kết thúc bằng phím dấu, không gõ gì thêm: chữ phải tự đúng (người dùng 2026-12-23: "cu5", gõ thêm "t" mới ra "cụt").
+    ("vni-last-tone", "vni", "cu5", "cụ", 110),
+    ("telex-last-tone", "telex", "xin cuj", "xin cụ", 110),
+    ("vni-last-stall", "vni", "xin {STOP}cu5{WAIT600}{CONT}{WAIT900}", "xin cụ", 120),
+    ("vni-burst", "vni", "xin {BUSYFRONT}cha2o d9a38ng ca61p tu{WAIT1700}ye65t", "xin chào đẳng cấp tuyệt", 110),
+    # Dừng tay giữa từ rồi mới gõ dấu.
+    ("vni-pause-tone", "vni", "xin cu{WAIT8000}5", "xin cụ", 110),
 ]
 PASTE = "/tmp"
 # Phím đặc biệt có tới bộ gõ không (khi không có marked text) — xem GTV-debug.log, dòng "phím <mã>".
@@ -91,6 +102,14 @@ FISH = [
     ("fish-paste", "vni", "echo vie65t tie{CMDV}{WAIT300}6 to6i", "echo việt tie/tmp6 tôi", 45),
     # Tab tự hoàn thành (Muxy, Terminal.app: đi vòng bộ gõ) rồi dừng tay, gõ tiếp một từ có dấu.
     ("fish-tab", "vni", "cd suo{TAB}{WAIT500}ta1", "cd suoddms-quickstart-6.0.23.tar/tá", 45),
+    # Mũi tên lùi về một từ đã gõ rồi đổi dấu nó (người dùng 2026-12-23: "lớn " ← 2 phải ra "lờn").
+    ("fish-left-tone", "vni", "echo lo71n x{LEFT}{LEFT}2", "echo lờn x", 150),
+    ("fish-left-many", "vni", "echo cha2o ba5n{LEFT}{LEFT}{LEFT}{LEFT}1", "echo cháo bạn", 110),
+    ("fish-left-telex", "telex", "echo lowns x{LEFT}{LEFT}f", "echo lờn x", 150),
+    ("fish-left-plain", "vni", "echo chao ban{LEFT}{LEFT}{LEFT}{LEFT}2", "echo chào ban", 110),
+    ("fish-left-bs", "vni", "echo lo71n x{LEFT}{LEFT}{BS}2", "echo lờ x", 150),
+    ("fish-left-right", "vni", "echo lo71n x{LEFT}{LEFT}{LEFT}{RIGHT}2", "echo lờn x", 150),
+    ("fish-left-word", "vni", "echo lo71n x{LEFT}{LEFT}cha2o", "echo lớnchào x", 150),
 ]
 
 
@@ -124,9 +143,53 @@ APP_TESTS = [
     # Gõ thừa một chữ (từ hết là tiếng Việt, về phím thô), ⌫ ngay rồi gõ tiếp: từ phải có dấu lại. Phím thanh gõ trước mũ / móc.
     ("vni-typo", "vni", "tie61nj{BS}g d9a38nv{BS}g hoi3{BS}c5 nhieu762 ", "tiếng đẳng học nhiều ", 45),
     ("telex-typo", "telex", "vieejtg{BS} nam hoafn{BS} tieesnk{BS}g ", "việt nam hòa tiếng ", 45),
+    # ⌫ lùi về từ trước rồi đổi dấu, thêm dấu, gõ nốt từ ấy.
+    ("vni-bs-words", "vni", "cha2o {BS}1 ba5n nha{BS}{BS}{BS}{BS}{BS}n2 vie6 {BS}t5 ", "cháo bàn việt ", 90),
+    ("telex-bs-words", "telex", "chafo {BS}s bajn nha{BS}{BS}{BS}{BS}{BS}nf viee {BS}tj ", "cháo bàn việt ", 90),
     # Ứng dụng bận 1,2 giây rồi nhận phím dồn cục (máy khựng): không phím dấu nào rơi, không chữ nào nhảy chỗ.
     ("vni-burst", "vni", "xin {BUSYFRONT}cha2o d9a38ng ca61p tu{WAIT1700}ye65t ", "xin chào đẳng cấp tuyệt ", 110),
     ("telex-burst", "telex", "xin {BUSYFRONT}chaof ddawngr caaps tu{WAIT1700}yeetj ", "xin chào đẳng cấp tuyệt ", 110),
+]
+# Từ kết thúc bằng phím dấu và KHÔNG gõ gì thêm: chữ phải tự đúng. Mọi bài cũ đều gõ thêm một phím sau dấu, nên không thấy lỗi người dùng báo
+# 2026-12-23 ở VS Code: "cụ" nằm lại là "cu5" tới khi gõ thêm "t".
+LAST_TESTS = [
+    ("last-tone", "vni", "cu5", "cụ", 110),
+    ("last-tone-slow", "vni", "cu5", "cụ", 230),
+    ("last-tone-fast", "vni", "cu5", "cụ", 40),
+    ("last-cap", "vni", "Cu5", "Cụ", 110),
+    ("last-d9", "vni", "d9", "đ", 110),
+    ("last-cap-d9", "vni", "D9", "Đ", 110),
+    ("last-telex", "telex", "cuj", "cụ", 110),
+    ("last-telex-w", "telex", "w", "ư", 110),
+    ("last-second", "vni", "xin cu5", "xin cụ", 110),
+    ("last-cmdbs-again", "vni", "cu5{WAIT400}{CMDBS}{WAIT250}cu5{WAIT400}{CMDBS}{WAIT250}cu5", "cụ", 110),
+    ("last-bs-again", "vni", "cu5{WAIT400}{BS}{BS}{WAIT200}cu5", "cụ", 110),
+    ("last-burst", "vni", "xin {BUSYFRONT}cu5{WAIT1700}", "xin cụ", 110),
+]
+# Con trỏ tới cuối một từ bằng cách khác với gõ liền (mũi tên, Home / End, ⌘← ⌥←) thì từ đó được gõ tiếp (người dùng 2026-12-23: gõ "lớn", dấu
+# cách, ←, 2 phải ra "lờn").
+CARET_TESTS = [
+    ("caret-left", "vni", "lo71n {LEFT}2", "lờn ", 150),
+    ("caret-left-fast", "vni", "lo71n {LEFT}2", "lờn ", 60),
+    ("caret-left-pause", "vni", "lo71n {LEFT}{WAIT700}2", "lờn ", 110),
+    ("caret-left-idle", "vni", "lo71n {WAIT1500}{LEFT}{WAIT1500}2", "lờn ", 110),
+    ("caret-left-many", "vni", "cha2o ba5n {LEFT}{LEFT}{LEFT}{LEFT}{LEFT}1", "cháo bạn ", 110),
+    ("caret-left-telex", "telex", "lowns {LEFT}f", "lờn ", 150),
+    ("caret-left-letter", "vni", "ba {LEFT}n5", "bạn ", 150),
+    ("caret-left-word", "vni", "lo71n {LEFT}cha2o", "lớnchào ", 150),
+    ("caret-left-bs", "vni", "lo71n {LEFT}{BS}2", "lờ ", 150),
+    ("caret-right", "vni", "lo71n x{LEFT}{LEFT}{LEFT}{RIGHT}2", "lờn x", 150),
+    ("caret-home-end", "vni", "lo71n{HOME}{WAIT200}{END}{WAIT200}2", "lờn", 150),
+    ("caret-cmd-arrows", "vni", "lo71n xin{CMDLEFT}{WAIT200}{CMDRIGHT}{WAIT200}{BS}{BS}{BS}{BS}2", "lờn", 120),
+    ("caret-opt-left", "vni", "lo71n xin{OPTLEFT}{WAIT200}{LEFT}2", "lờn xin", 150),
+]
+CARET_CLICK_TESTS = [
+    ("forms-caret-click", "vni", "{AT:b:0}lo71n xin{WAIT600}{AT:b:3}{WAIT500}2", "|lờn xin||", 110),
+    ("forms-caret-click-now", "vni", "{AT:b:0}lo71n xin{WAIT600}{AT:b:3}2", "|lờn xin||", 110),
+    ("forms-caret-click-late", "vni", "{AT:b:0}lo71n xin{WAIT600}{AT:b:3}{WAIT1500}2", "|lờn xin||", 110),
+    ("forms-caret-click-telex", "telex", "{AT:b:0}lowns xin{WAIT600}{AT:b:3}{WAIT500}f", "|lờn xin||", 110),
+    ("forms-caret-other-field", "vni", "{AT:a:0}ba{WAIT400}{AT:b:0}xin{WAIT400}{AT:a:2}{WAIT400}5", "bạ|xin||", 110),
+    ("forms-last-tone", "vni", "{AT:b:0}cu5", "|cụ||", 110),
 ]
 # Gõ sai, xoá cả từ (⌥⌫) hay cả dòng (⌘⌫) rồi gõ lại NGAY, không ngừng tay — người dùng báo: từ gõ lại ra số (VNI) thay vì ra
 # dấu, trong Claude desktop / Zalo (Chromium). Ô Chromium trả lời vị trí con trỏ từ một bộ đệm; ngay sau phím xoá bộ gõ chưa chắc
@@ -162,6 +225,7 @@ JAVA_DIRECT_TESTS = APP_TESTS + [
     ("vni-bs-tone", "vni", "toa1n{BS} ", "tóa ", 45),
     ("telex-wordend-enter", "telex", "thuwor{RET}x ", "thửo\nx ", 45),
 ]
+JAVA_DIRECT_TESTS += LAST_TESTS + CARET_TESTS
 # Có trợ thủ: focus ở một nút (ô không nhận chữ, như bảng / cây của Burp) thì phím đi thẳng — không có gì được soạn; quay
 # lại ô văn bản thì gõ tiếp như thường.
 JAVA_HELPER_TESTS = JAVA_DIRECT_TESTS + [
@@ -287,6 +351,44 @@ WTERM_TESTS = [
     ("wterm-arrow-fast", "vni", "xin cha2o {RIGHT}d9u7o7ng2 tuye65t nhe1 ", "xin chào đường tuyệt nhé ", 25),
     ("wterm-arrow-telex-w", "telex", "xin chaof {RIGHT}w tuw ", "xin chào ư tư ", 110),
     ("wterm-cold-telex-w-first", "telex", "{COLD}w tuw uwowcs ", "ư tư ước ", 110),
+    # Từ đầu tiên ở ô vừa mở: dấu ngay ở phím thứ hai, và chữ HOA (xterm.js để chữ hoa lại trong ô nhập ẩn — trông như ô thường).
+    ("wterm-cold-two-keys", "vni", "{COLD}a1 o63 ", "á ổ ", 110),
+    ("wterm-cold-two-keys-telex", "telex", "{COLD}as oor ", "á ổ ", 110),
+    ("wterm-cold-capital", "vni", "{COLD}D9u1ng ro62i ", "Đúng rồi ", 110),
+    ("wterm-cold-capital-telex", "telex", "{COLD}DDungs roofi ", "Đúng rồi ", 110),
+    # ⌫ lùi qua dấu cách, qua cả từ sau, qua hai từ, rồi đổi dấu từ ở đó (người dùng 2026-12-23: "backspace rồi đổi dấu đều phải được hết").
+    ("wterm-bs-tone", "vni", "cha2o {BS}1 ba5n ", "cháo bạn ", 110),
+    ("wterm-bs-late-tone", "vni", "chao {BS}2 ", "chào ", 110),
+    ("wterm-bs-word", "vni", "cha2o ba5n{BS}{BS}{BS}{BS}1 ", "cháo ", 110),
+    ("wterm-bs-word-telex", "telex", "chafo bajn{BS}{BS}{BS}{BS}s ", "cháo ", 110),
+    ("wterm-bs-two-words", "vni", "to6i d9i ho5c{BS}{BS}{BS}{BS}{BS}{BS}{BS}1 ", "tối ", 90),
+    ("wterm-bs-plain-word", "vni", "cha2o ban{BS}{BS}{BS}{BS}1 ", "cháo ", 110),
+    ("wterm-bs-english", "telex", "chafo hello{BS}{BS}{BS}{BS}{BS}{BS}s ", "cháo ", 100),
+    ("wterm-bs-typo", "vni", "vie6 {BS}t5 nam ", "việt nam ", 110),
+    ("wterm-bs-mixed", "vni", "d9i {BS}{BS}{BS}d9e6m2 ", "đềm ", 110),
+    ("wterm-bs-pause", "vni", "cha2o {BS}{WAIT3000}1 ", "cháo ", 110),
+    # Dòng dài hơn 48 ký tự: ô nhập ẩn của fx.sh thật không bao giờ dời ở Gecko, cả phiên được sửa mà không biết ô là gì — từ đứng sau ký tự thứ
+    # 48 từng nằm nguyên văn ("trang na22", bộ mô phỏng 2026-12-23).
+    ("wterm-long-line", "vni", "{COLD}xin cha2o ca1c ba5n to6i d9ang go4 tie61ng vie65t tre6n trang na2y ra61t mu7o75t ",
+     "xin chào các bạn tôi đang gõ tiếng việt trên trang này rất mượt ", 90),
+    ("wterm-long-line-telex", "telex", "{COLD}xin chafo casc bajn tooi ddang gox tieesng vieejt treen trang nafy raast muwowjt ",
+     "xin chào các bạn tôi đang gõ tiếng việt trên trang này rất mượt ", 90),
+    # Dòng đầu tiên ngắn, ⏎, rồi gõ tiếp ngay ("d9938ng": phím bị giữ rồi gửi lại, terminal in hai lần).
+    ("wterm-cold-enter", "vni", "{COLD}ls{RET}cha2o ba5n ", "ls\u23cechào bạn ", 90),
+    ("wterm-cold-enter-fast", "vni", "{COLD}cha2o{RET}d9a38ng ca61p ", "chào\u23ceđẳng cấp ", 60),
+    # Từ kết thúc bằng phím dấu, không gõ gì thêm (LAST_TESTS); mũi tên lùi về một từ rồi đổi dấu nó (CARET_TESTS).
+    ("wterm-last-tone", "vni", "xin cu5", "xin cụ", 110),
+    ("wterm-last-cold", "vni", "{COLD}cu5", "cụ", 110),
+    ("wterm-last-cold-d9", "vni", "{COLD}d9", "đ", 110),
+    ("wterm-last-cold-telex", "telex", "{COLD}cuj", "cụ", 110),
+    ("wterm-last-burst", "vni", "xin {BUSYFRONT}cu5{WAIT1700}", "xin cụ", 110),
+    ("wterm-left-tone", "vni", "lo71n {LEFT}2", "lờn ", 150),
+    ("wterm-left-cold", "vni", "{COLD}lon {LEFT}2", "lòn ", 150),
+    ("wterm-left-many", "vni", "cha2o ba5n {LEFT}{LEFT}{LEFT}{LEFT}{LEFT}1", "cháo bạn ", 110),
+    ("wterm-left-telex", "telex", "lowns {LEFT}f", "lờn ", 150),
+    ("wterm-left-word", "vni", "lo71n {LEFT}cha2o", "lớnchào ", 150),
+    ("wterm-left-right", "vni", "lo71n x{LEFT}{LEFT}{LEFT}{RIGHT}2", "lờn x", 150),
+    ("wterm-left-bs", "vni", "lo71n {LEFT}{BS}2", "lờ ", 150),
 ]
 # Ô một ký tự tự chuyển focus sang ô kế tiếp (ô nhập mã xác nhận, ô chữ): mỗi phím vào đúng một ô, nguyên văn — bộ gõ được
 # gắn lại ở mỗi ô nên không từ nào thành hình. Không ký tự nào người dùng không gõ được nằm trong ô (bản 1.15.6 soạn một ký
@@ -389,7 +491,9 @@ LATE_ATTACH_TESTS = [
     ("late-attach-space", "vni", "{RAW:ban} a1 ", "ban á ", 110),
 ]
 # Trang fx.sh thật (`_FxSite`): cùng các bài của trang kiểu wterm, không bài nào có ⏎ (không gửi gì cho mô hình của trang).
-FX_TESTS = [t for t in WTERM_TESTS if "{RET}" not in t[2]]
+# (Dòng ở đó chỉ đọc được tới con trỏ, và được dọn bằng ⌫: bài nào dời con trỏ thì đưa nó về cuối dòng.)
+FX_TESTS = [(t[0], t[1], t[2] + "{RIGHT}" * max(0, t[2].count("{LEFT}") - t[2].count("{RIGHT}")) if "{LEFT}" in t[2] else t[2], t[3], t[4])
+            for t in WTERM_TESTS if "{RET}" not in t[2]]
 # Ô chat kiểu Telegram (field --chat): ứng dụng tự xử lý ⏎ trước bộ gõ rồi xoá trắng ô — bộ gõ còn giữ từ cuối của tin vừa gửi
 # mà con trỏ đã về 0. Nhật ký máy người dùng 2026-11-26: từ đầu của tin kế tiếp đi nguyên văn ("d9a38ng"), rồi xoá gõ lại ở đầu ô
 # thì bị soạn có gạch chân. Kết quả: các tin đã gửi cách nhau bằng "⏎", rồi chữ còn trong ô.
@@ -416,9 +520,9 @@ WEB_AC_TESTS = [
 # Ô EditContext / contenteditable: không có ⏎ / mũi tên / ⌘A của các bài chung (trang thử tự xử lý phím theo cách riêng).
 WEB_EDIT_TESTS = [t for t in APP_TESTS if t[0] in ("vni-words", "vni-fast", "telex-words", "vni-backspace", "vni-punct",
                                                     "vni-bs-burst", "vni-fast3", "vni-abbrev", "telex-abbrev",
-                                                    "vni-typo", "telex-typo",
+                                                    "vni-typo", "telex-typo", "vni-bs-words", "telex-bs-words",
                                                     "vni-burst", "telex-burst")] \
-    + DELETE_RETYPE_TESTS + WEB_PARTIAL_TESTS + WEB_FLASH_TESTS
+    + DELETE_RETYPE_TESTS + WEB_PARTIAL_TESTS + WEB_FLASH_TESTS + LAST_TESTS + CARET_TESTS
 # Trình soạn Monaco thật trong trình duyệt (`PAGE_KINDS`): gõ như ô web thường, thêm từ đầu tiên sau khi gắn lại bộ gõ
 # ({COLD}: chỗ này chưa từng được nhớ là terminal; không có {COLD}: nhớ theo `GECKO_PROOF` của lượt) và nhiều dòng.
 MONACO_TESTS = WEB_EDIT_TESTS + [
@@ -432,7 +536,7 @@ MONACO_TESTS = WEB_EDIT_TESTS + [
 # Chrome (Chromium: cũng là Electron, VS Code, Claude desktop…): gõ rất nhanh (bộ đệm văn bản phía trình duyệt cập nhật
 # chậm sau lần thay của bộ gõ: có thể mất dấu) và ⌫ làm dời dấu thanh (kiểu cũ: "hoàn" ⌫ → "hòa"; Chromium có thể vừa
 # nhận lần thay của bộ gõ vừa tự xoá).
-CHROME_TESTS = APP_TESTS + DELETE_RETYPE_TESTS + WEB_PARTIAL_TESTS + WEB_FLASH_TESTS + [
+CHROME_TESTS = APP_TESTS + DELETE_RETYPE_TESTS + WEB_PARTIAL_TESTS + WEB_FLASH_TESTS + LAST_TESTS + CARET_TESTS + [
     ("telex-fast8", "telex", "Vieetj Nam ddaij hocj tieengs Vieetj nguwowif ", "Việt Nam đại học tiếng Việt người ", 8),
     ("vni-fast6", "vni", "Vie65t Nam d9a5i ho5c tie61ng Vie65t ngu7o72i ", "Việt Nam đại học tiếng Việt người ", 6),
     ("telex-bs-tone", "telex", "hoafn{BS} ", "hòa ", 45),
@@ -484,6 +588,7 @@ FORMS_TESTS = [
     ("forms-burst-first", "vni", "{AT:b:0}{WAIT300}{BUSYFRONT}d9a38ng ca61p{WAIT1700} a1 ", "|đẳng cấp á ||", 110),
     ("forms-burst-telex", "telex", "{AT:b:0}xin {BUSYFRONT}ddawngr caaps w{WAIT1700} as ", "|xin đẳng cấp ư á ||", 110),
 ]
+FORMS_TESTS += CARET_CLICK_TESTS
 # Trang quá tải: mỗi phím bận 220 ms, phím tới nhanh hơn trang xử lý — trang tụt lại cả chục phím.
 FORMS_SLOW_TESTS = [
     ("forms-overload", "vni", "{AT:b:0}{WAIT600}Vie65t Nam d9a5i ho5c d9a38ng tie61ng ngu7o72i ", "|Việt Nam đại học đẳng tiếng người ||", 60),
@@ -619,6 +724,20 @@ def sh(cmd, timeout=60, check=False):
     return r
 
 
+# LOAD=n: trong lúc gõ thử có n tiến trình ăn trọn CPU (người dùng 2026-12-23: "khi cpu cao hay máy lag thì gõ dấu lại không được").
+BURNERS = []
+
+
+def load_on():
+    while len(BURNERS) < int(os.environ.get("LOAD", "0") or 0):
+        BURNERS.append(subprocess.Popen(["/usr/bin/yes"], stdout=subprocess.DEVNULL))
+
+
+def load_off():
+    while BURNERS:
+        BURNERS.pop().kill()
+
+
 def front():
     asn = sh(["lsappinfo", "front"]).stdout.strip()
     out = sh(["lsappinfo", "info", "-only", "bundleid", asn]).stdout
@@ -676,6 +795,29 @@ def configure(method, style, delay=None, proof=None):
         sh(["defaults", "write", d, "deferDelayMs", "-float", str(delay)])
     sh(["notifyutil", "-p", "com.gtv.lab.reload"])
     time.sleep(0.4)
+
+
+KEY_LOG = L / "keys.log"
+os.environ["DRIVER_KEYLOG"] = str(KEY_LOG)
+
+
+def key_mark():
+    return KEY_LOG.stat().st_size if KEY_LOG.exists() else 0
+
+
+def timeline(web, mark):
+    """Từ lúc bấm từng phím tới lúc chữ hiện: `keys` [ms, mã phím], `text` [ms, chữ của ô] — tính từ phím đầu của bài. Đối chiếu với chữ phải
+    có sau từng phím bằng `muot.py` (máy phát triển): chữ chậm bao lâu, có lúc nào hiện chữ khác không."""
+    if not KEY_LOG.exists():
+        return None
+    with open(KEY_LOG, encoding="utf-8") as f:
+        f.seek(mark)
+        keys = [(float(a), int(b)) for a, b in (l.split() for l in f if l.strip())]
+    if not keys:
+        return None
+    start = keys[0][0]
+    return {"keys": [[round((t - start) * 1000, 1), c] for t, c in keys][:200],
+            "text": [[round(t - start * 1000, 1), v] for t, v in web.timeline if t >= start * 1000 - 5][:400]}
 
 
 DIALOG_APPS = ("com.apple.UserNotificationCenter", "com.apple.UserNotificationCenterAgent")
@@ -745,6 +887,9 @@ def open_terminal(key):
     if key == "muxy":      # cửa sổ dự án "No tabs": mở tab terminal
         sh([DRV, bid, "10", "{CMDT}"]); time.sleep(3)
         shot("muxy-after-new-tab")
+    if key == "tern":
+        tern_ready(120)
+        shot("tern-ready")
     if key == "herdr":     # herdr-core đã cài sẵn (ime-lab.yml): cửa sổ chính + màn chào "Welcome to Herdr" (4 trang, nút
         time.sleep(2)      # mặc định Next / "Open a space") — lab 42066487046: phím của 5 bài đầu đi vào màn chào
         shot("herdr-opened")
@@ -758,6 +903,37 @@ def open_terminal(key):
         sh(["open", "-a", path])
         time.sleep(1)
     return bid
+
+
+def tern_ready(limit=60):
+    """Chờ Tern nhận phím thật: lần mở đầu trên máy ảo mất tới một phút mới vẽ xong, có hộp "Sign in with Stencil" (⎋ đóng; ⏎ là mở Safari) và hộp
+    xin quyền mạng nội bộ của macOS; nó cũng có thể vừa thoát và được mở lại. Trả về số giây đã chờ; -1: không được."""
+    bid, path = TERMINALS["tern"]
+    start = time.time()
+    n = 0
+    while time.time() - start < limit:
+        sh(["pkill", "-x", "Safari"])
+        dismiss_dialogs()
+        if front() != bid:
+            sh(["open", "-a", path])
+            time.sleep(3)
+        n += 1
+        ready = L / f"tern-ready-{int(start)}-{n}"
+        try:
+            sh([DRV, bid, "10", "{ESC}"])
+            time.sleep(0.8)
+            if n > 2:
+                sh([DRV, bid, "15", "{CU}"])
+            sh([DRV, bid, "20", f"echo ok >{ready}{{RET}}"])
+        except Exception:  # noqa: BLE001
+            time.sleep(2)
+            continue
+        for _ in range(12):
+            time.sleep(0.25)
+            if ready.exists():
+                return round(time.time() - start, 1)
+        time.sleep(2)
+    return -1
 
 
 def close_terminal(key):
@@ -1338,6 +1514,174 @@ def run_fish(key, bid, name, method, keys, expect, ms):
     return r
 
 
+def tern_probe(bid, rows):
+    """Tern nhận chữ của bộ gõ kiểu gì, ở từng loại ô: mỗi phím số là một câu lệnh IMK (`InputController.labProbe`), mỗi lệnh một lượt riêng — lệnh nào
+    làm nó treo thì biết ngay. Đọc thứ tới chương trình (capture.py: giao thức thường và kitty), dòng lệnh ở dấu nhắc zsh, tệp mở trong trình soạn."""
+    d = "com.gtv.inputmethod.GTV"
+
+    def probing(on):
+        sh(["defaults", "write", d, "labProbe", "-bool", "true"] if on else ["defaults", "delete", d, "labProbe"])
+        sh(["notifyutil", "-p", "com.gtv.lab.reload"])
+        time.sleep(0.4)
+
+    def row(name, act):
+        r = {"terminal": "ternprobe", "style": "-", "test": name, "expect": None}
+        probing(False)
+        r["wait"] = tern_ready(60)
+        if r["wait"] < 0:
+            sh(["pkill", "-9", "-f", "Tern.app/Contents/MacOS/"])
+            time.sleep(2)
+            r["wait"] = tern_ready(90)
+        mark = log_mark()
+        try:
+            r["final"] = act()
+        except Exception as e:  # noqa: BLE001
+            r["error"] = str(e)
+        r["shot"] = shot(f"tern-probe-{name}")
+        r["trace"] = [l[l.index("LAB"):][:260] for l in log_since(mark).splitlines() if "LAB" in l][:40]
+        rows.append(r)
+        print(f"ternprobe/{name}", json.dumps(r, ensure_ascii=False)[:2500], flush=True)
+
+    configure("vni", "auto")
+    ensure_mode(bid, "en")
+
+    def raw(mode, keys):
+        def act():
+            log = L / f"tern-raw-{mode}.jsonl"
+            log.unlink(missing_ok=True)
+            drv(bid, f"python3 /tmp/l/c.py {log} {mode}{{RET}}", 20)
+            for _ in range(80):
+                if log.exists() and "ready" in log.read_text():
+                    break
+                time.sleep(0.1)
+            probing(True)
+            drv(bid, keys, 90, timeout=40)
+            time.sleep(0.8)
+            probing(False)
+            drv(bid, "{CQ}", 30, timeout=20)
+            time.sleep(0.6)
+            return b"".join(bytes.fromhex(json.loads(l).get("hex", "")) for l in log.read_text().splitlines()).decode("utf-8", "replace")
+        return act
+
+    def shell(keys):
+        def act():
+            out = L / "tern-shell.txt"
+            out.unlink(missing_ok=True)
+            drv(bid, "echo ", 50)
+            probing(True)
+            drv(bid, keys, 90, timeout=40)
+            time.sleep(0.6)
+            probing(False)
+            drv(bid, f" >{out}{{RET}}", 40, timeout=30)
+            time.sleep(1.2)
+            return out.read_text() if out.exists() else None
+        return act
+
+    def editor(keys):
+        def act():
+            f = L / f"tern-file-{int(time.time())}.txt"
+            f.write_text("")
+            drv(bid, f"/Applications/Tern.app/Contents/MacOS/tern open {f}{{RET}}", 30)
+            time.sleep(4)
+            shot("tern-probe-editor-open")
+            probing(True)
+            drv(bid, keys, 90, timeout=40)
+            time.sleep(0.6)
+            probing(False)
+            drv(bid, "{CMDS}", 40)
+            time.sleep(1.5)
+            got = f.read_text()
+            drv(bid, "{CMDT}", 40)           # bài sau cần một terminal
+            time.sleep(2.5)
+            return got
+        return act
+
+    # Lần chèn gần nhất còn nhớ gì sau ⌫, ←, và sau hai lần thay liền nhau (đọc `sel` ở phím kế tiếp trong trace).
+    for name, keys in (("chunk-bs", "abc4{BS}d "), ("chunk-left", "abc4{LEFT}d "), ("last-twice", "abc33 d "), ("chunk-tail-twice", "abc455 d ")):
+        row(f"raw-{name}", raw("legacy", keys))
+    probing(False)
+    tern_ready(60)
+    shot("tern-probe-after")
+
+
+TERN_VIM = [        # tệp có sẵn, phím gõ ở chế độ V, tệp phải thành
+    ("vim-ciw", "mot hai ba", "wciwxin{ESC}", "mot xin ba"),
+    ("vim-diw", "mot hai ba", "wdiw", "mot  ba"),
+    ("vim-dap", "mot hai ba", "dap", ""),
+    ("vim-yiw", "mot hai", "yiwA {ESC}p", "mot hai mot"),
+    ("vim-append", "mot hai", "A cha2o ba5n nhe1{ESC}", "mot hai chào bạn nhé"),
+    ("vim-append-late", "mot hai", "A chao2 viet65 nam{ESC}", "mot hai chào việt nam"),
+    ("vim-open", "mot", "o xin cha2o{ESC}", "mot\n xin chào"),
+]
+TERN_EDITOR = [     # mỗi hàng một dòng của cùng một tệp mở trong khung soạn của Tern
+    ("editor-words", "d9a38ng ca61p tuye65t", "đẳng cấp tuyệt"),
+    ("editor-late", "chao2 viet65 toan2 doi9", "chào việt toàn đoi"),
+    ("editor-bs", "cha2o {BS}1 ba5n{BS}n1 xin", "cháo bán xin"),
+    ("editor-caps", "D9u1ng ro62i Vie65t Nam", "Đúng rồi Việt Nam"),
+    ("editor-fast", "to6i d9i ho5c tie61ng vie65t", "tôi đi học tiếng việt"),
+    ("editor-last", "xin cu5", "xin cụ"),
+    ("editor-english", "install config user test", "install config user test"),
+]
+
+
+def tern_extra(bid, style):
+    """Tern: lệnh vim gõ ở chế độ V không được bị đụng tới, chữ gõ trong vim đúng dấu; khung soạn tệp của chính Tern."""
+    out = []
+    configure("vni", style)
+    for name, before, keys, want in TERN_VIM:
+        r = {"terminal": "tern", "style": style, "test": name, "expect": want}
+        try:
+            r["wait"] = tern_ready(60)
+            ensure_mode(bid, "en")
+            f = L / f"tern-{name}.txt"
+            f.write_text(before + "\n")
+            drv(bid, f"/usr/bin/vim -u NONE -N -n {f}{{RET}}", 20)
+            time.sleep(1.5)
+            ensure_mode(bid, "vi")
+            drv(bid, keys, 110)
+            time.sleep(0.5)
+            ensure_mode(bid, "en")
+            shot(f"tern-{style}-{name}")
+            drv(bid, ":wq{RET}", 40)
+            time.sleep(0.8)
+            r["final"] = f.read_text().rstrip("\n")
+            r["pass"] = r["final"] == want
+        except Exception as e:  # noqa: BLE001
+            r["error"] = str(e)
+        out.append(r)
+        print(f"tern/{name}", json.dumps(r, ensure_ascii=False), flush=True)
+    rows = [{"terminal": "tern", "style": style, "test": n, "expect": w} for n, _, w in TERN_EDITOR]
+    try:
+        tern_ready(60)
+        ensure_mode(bid, "en")
+        f = L / "tern-editor.txt"
+        f.write_text("")
+        drv(bid, f"/Applications/Tern.app/Contents/MacOS/tern open {f}{{RET}}", 30)
+        time.sleep(5)
+        shot("tern-editor-open")
+        ensure_mode(bid, "vi")
+        mark = log_mark()
+        for name, keys, _ in TERN_EDITOR:
+            drv(bid, keys, 25 if name.endswith("fast") else 110)
+            time.sleep(0.5)
+            drv(bid, "{RET}", 60)
+        ensure_mode(bid, "en")
+        shot("tern-editor-typed")
+        drv(bid, "{CMDS}", 40)
+        time.sleep(2)
+        lines = f.read_text().split("\n")
+        for r, line in zip(rows, lines + [""] * len(rows)):
+            r["final"] = line
+            r["pass"] = line == r["expect"]
+        rows[0]["trace"] = [l[:200] for l in log_since(mark).splitlines() if "stencil" in l][:60]
+    except Exception as e:  # noqa: BLE001
+        for r in rows:
+            r["error"] = str(e)
+    for r in rows:
+        print(f"tern/{r['test']}", json.dumps(r, ensure_ascii=False)[:900], flush=True)
+    return out + rows
+
+
 def probe_fields(key, bid):
     """Ô văn bản thường bên trong app terminal (thanh Find ⌘F, command palette): GTV-debug.log ghi thuộc tính
     marked text của từng ô (activateServer … attrs=[…]) để phân biệt với view terminal; chụp chữ gõ vào."""
@@ -1582,7 +1926,10 @@ const t = document.getElementById('t');
 let value = () => t.value, clear = () => { t.value = ''; }, focus = () => t.focus();
 // Chèn chữ như một phím đi thẳng vào trang, không qua bộ gõ (lệnh 'raw:' — xem `LATE_ATTACH_TESTS`).
 let insertRaw = s => document.execCommand('insertText', false, s);
-const send = () => fetch('/t', {method: 'POST', body: value()});
+const send = () => { mark(); return fetch('/t', {method: 'POST', body: value()}); };
+// Dòng thời gian của bài đang gõ: [lúc (ms từ 1970), chữ của ô] mỗi lần chữ đổi — `run.py` đối chiếu với lúc bấm từng phím.
+let TL = [];
+const mark = () => { const v = value(); if (!TL.length || TL[TL.length - 1][1] !== v) TL.push([Date.now(), v]); };
 // ?slow=N: trang bận N ms ở mỗi phím (như VS Code / Zalo lúc nặng) — bộ đệm của Chromium chậm vài phím.
 const slow = +(q.get('slow') || 0);
 const box = 'width:640px;height:160px;font:18px monospace;border:1px solid #888;white-space:pre-wrap;outline:none';
@@ -1808,24 +2155,30 @@ if (q.get('ec')) {
   st.outline = 'none'; st.resize = 'none'; st.pointerEvents = 'none';
   hide();
   host.appendChild(ta);
-  let line = '', composing = false, recent = null;
+  let line = '', right = 0, composing = false, recent = null;            // right: số ký tự của dòng cuối đứng sau con trỏ (← →)
   // (fx.sh thật chỉ dời ô ấy lúc nó được focus lại hay nhận chữ của bộ gõ: IME Lab 51115419117, 51133874963. Muốn thử đúng cảnh đó thì
   // dùng ô `*fx`.)
   // Textarea ẩn đi theo con trỏ của terminal — mỗi ⏎ xuống một hàng, mỗi ký tự sang một cột (bộ gõ nhớ
   // chỗ con trỏ của terminal đã có bằng chứng theo đúng toạ độ đó: `GeckoTerminalPlaces`).
   const place = () => {
     const rows = line.split('\\u23ce');
-    st.left = (8 + 10 * Array.from(rows[rows.length - 1]).length) + 'px';
+    st.left = (8 + 10 * (Array.from(rows[rows.length - 1]).length - right)) + 'px';
     st.top = (4 + 22 * (rows.length - 1)) + 'px';
   };
   const onData = d => {
-    if (d.charCodeAt(0) === 0x1b) return;                    // chuỗi ESC (mũi tên…): dòng lệnh thử không dùng
+    const all = Array.from(line), row = all.length - 1 - all.lastIndexOf('\\u23ce');
+    if (d === '\\x1b[D' || d === '\\x1b[C') {
+      right = d === '\\x1b[D' ? Math.min(right + 1, row) : Math.max(right - 1, 0);
+      place(); send(); return;
+    }
+    if (d.charCodeAt(0) === 0x1b) return;                    // chuỗi ESC khác: dòng lệnh thử không dùng
     for (const ch of Array.from(d)) {
-      const c = ch.codePointAt(0);
-      if (c === 0x7f || c === 0x08) line = Array.from(line).slice(0, -1).join('');
-      else if (c === 0x15) line = '';
-      else if (c === 0x0d) line += '\\u23ce';
-      else if (c >= 0x20) line += ch;
+      const c = ch.codePointAt(0), now = Array.from(line), rest = right ? now.slice(-right).join('') : '';
+      const left = right ? now.slice(0, -right) : now;
+      if (c === 0x7f || c === 0x08) line = left.slice(0, -1).join('') + rest;
+      else if (c === 0x15) { line = ''; right = 0; }
+      else if (c === 0x0d) { line += '\\u23ce'; right = 0; }
+      else if (c >= 0x20) line = left.join('') + ch + rest;
     }
     view.textContent = line;
     place();
@@ -1865,7 +2218,7 @@ if (q.get('ec')) {
   });
   ta.addEventListener('blur', () => { composing = false; recent = null; hide(); ta.value = ''; });
   value = () => line;
-  clear = () => { line = ''; ta.value = ''; view.textContent = ''; place(); };
+  clear = () => { line = ''; right = 0; ta.value = ''; view.textContent = ''; place(); };
   focus = () => ta.focus({preventScroll: true});
 } else if (q.get('docs')) {
   // ?docs=1: trình soạn tự vẽ chữ kiểu Google Docs / Slides. Cấu trúc chép từ trang thật (2026-12-22, tài liệu công khai chỉ xem): một iframe
@@ -1918,22 +2271,30 @@ if (q.get('ec')) {
   const host = document.createElement('div');
   host.style.cssText = 'width:700px;height:220px';
   t.replaceWith(host);
-  let line = '', term = null;
+  let line = '', right = 0, term = null;
   const onData = d => {
+    const all = Array.from(line), row = all.length - 1 - all.lastIndexOf('\u23ce');
+    if (d === '\\x1b[D' || d === '\\x1b[C') {
+      const to = d === '\\x1b[D' ? Math.min(right + 1, row) : Math.max(right - 1, 0);
+      if (to !== right) term.write(d);
+      right = to; send(); return;
+    }
     if (d.charCodeAt(0) === 0x1b) return;
     for (const ch of Array.from(d)) {
-      const c = ch.codePointAt(0);
-      if (c === 0x7f || c === 0x08) { if (line && !line.endsWith('\u23ce')) { line = Array.from(line).slice(0, -1).join(''); term.write('\\b \\b'); } }
-      else if (c === 0x15) { line = ''; term.write('\\r\\x1b[K'); }
-      else if (c === 0x0d || c === 0x0a) { line += '\u23ce'; term.write('\\r\\n'); }     // (⌃J cũng chạy dòng lệnh ở mọi shell)
-      else if (c >= 0x20) { line += ch; term.write(ch); }
+      const c = ch.codePointAt(0), now = Array.from(line), rest = right ? now.slice(-right).join('') : '';
+      const left = right ? now.slice(0, -right) : now, back = n => n ? '\\x1b[' + n + 'D' : '';
+      if (c === 0x7f || c === 0x08) {
+        if (left.length && left[left.length - 1] !== '\u23ce') { line = left.slice(0, -1).join('') + rest; term.write('\\b' + rest + ' ' + back(right + 1)); }
+      } else if (c === 0x15) { line = ''; right = 0; term.write('\\r\\x1b[K'); }
+      else if (c === 0x0d || c === 0x0a) { line += '\u23ce'; right = 0; term.write('\\r\\n'); }     // (⌃J cũng chạy dòng lệnh ở mọi shell)
+      else if (c >= 0x20) { line = left.join('') + ch + rest; term.write(ch + rest + back(right)); }
     }
     send();
   };
   value = () => line;
   // (Dấu nhắc như terminal thật: không in gì sau khi xoá thì xterm.js không dời ô nhập ẩn, nó nằm lại chỗ con trỏ của dòng trước — IME Lab
   // 51071469544, mọi hàng "lạnh" ở Gecko trượt vì vậy.)
-  clear = () => { line = ''; if (term) { term.reset(); term.textarea.value = ''; term.write('$ '); } };
+  clear = () => { line = ''; right = 0; if (term) { term.reset(); term.textarea.value = ''; term.write('$ '); } };
   focus = () => { if (term && document.activeElement !== term.textarea) term.focus(); };
   const css = document.createElement('link');
   css.rel = 'stylesheet'; css.href = 'https://unpkg.com/@xterm/xterm@5.5.0/css/xterm.css';
@@ -2009,7 +2370,7 @@ setInterval(async () => {
   if (!held) focus();
   const c = await (await fetch('/cmd')).text();
   if (c === 'clear') { clear(); send(); }
-  else if (c === 'sync') { fetch('/t?sync=1', {method: 'POST', body: value()}); }
+  else if (c === 'sync') { const tl = JSON.stringify(TL); TL = []; await fetch('/tl', {method: 'POST', body: tl}); fetch('/t?sync=1', {method: 'POST', body: value()}); }
   else if (c === 'blur') { held = true; if (document.activeElement) document.activeElement.blur(); }
   else if (c.startsWith('raw:')) { focus(); insertRaw(c.slice(4)); held = false; send(); }
   else if (c === 'refocus') { focus(); held = false; }
@@ -2023,6 +2384,7 @@ if (!deferReady) fetch('/ready', {method: 'POST', body: '1'});
         web = self
         self.cmd = ""
         self.synced = None
+        self.timeline = []
         self.rects = {}
 
         class H(http.server.BaseHTTPRequestHandler):
@@ -2053,6 +2415,8 @@ if (!deferReady) fetch('/ready', {method: 'POST', body: '1'});
                 elif self.path == "/ev":
                     with open(str(out_file) + ".ev", "a", encoding="utf-8") as f:
                         f.write(body)
+                elif self.path == "/tl":
+                    web.timeline = json.loads(body)
                 elif self.path == "/rects":
                     web.rects = json.loads(body)
                 elif self.path == "/ready":
@@ -2194,6 +2558,36 @@ class _FxSite:
                          ta: [Math.round(r.x), Math.round(r.y), ta.style.pointerEvents]});
 })()"""
 
+    # Dòng thời gian của bài đang gõ (như `TL` của trang thử): chữ trên hàng có con trỏ mỗi lần terminal vẽ lại.
+    WATCH = """(() => {
+  if (window.__gtvTL) return 'có rồi';
+  const host = document.querySelector('.fx-wasm-host');
+  if (!host) return 'chưa có terminal';
+  const TL = window.__gtvTL = [];
+  const line = () => {
+    const cur = host.querySelector('.term-row .term-cursor');
+    if (!cur) return null;
+    let before = '';
+    const walk = n => {
+      for (const c of n.childNodes) {
+        if (c === cur) return true;
+        if (c.nodeType === 3) before += c.data;
+        else if (c.contains(cur)) { if (walk(c)) return true; }
+        else before += c.textContent;
+      }
+      return false;
+    };
+    walk(cur.closest('.term-row'));
+    const at = before.indexOf('\u2503');
+    return at < 0 ? null : before.slice(at + 1).replace(/^ /, '');
+  };
+  new MutationObserver(() => {
+    const v = line();
+    if (v !== null && (!TL.length || TL[TL.length - 1][1] !== v)) TL.push([Date.now(), v]);
+  }).observe(host, {childList: true, subtree: true, characterData: true, attributes: true});
+  return 'đã gắn';
+})()"""
+
     # Lượt đo (LAB_PROBE): ghi mọi sự kiện bàn phím / nhập liệu của trang thật (pha capture ở document, trước mọi trình xử lý của
     # trang), như trang thử `?ev=1`.
     LOG = """(() => {
@@ -2217,6 +2611,7 @@ class _FxSite:
         self.writes = 0
         self.note = "chưa nối được tới tab fx.sh"
         self.stop = False
+        self.timeline = []
         self.out_file, self.ready = out_file, ready
         import threading
         threading.Thread(target=self._run, daemon=True).start()
@@ -2299,6 +2694,10 @@ class _FxSite:
                         time.sleep(4)
                     time.sleep(0.3)
                     continue
+                cdp.evaluate(self.WATCH)
+                if self.cmd == "timeline":
+                    self.timeline = json.loads(cdp.evaluate("JSON.stringify((window.__gtvTL || []).splice(0))") or "[]")
+                    self.cmd = ""
                 if self.cmd == "reattach":
                     # Bỏ focus khỏi ô nhập của terminal: trình duyệt rời bộ gõ; vòng kế tiếp focus lại (gắn lại).
                     cdp.evaluate("document.activeElement && document.activeElement.blur()")
@@ -2349,6 +2748,12 @@ class _FxSite:
             c.close()
         self.done = True
 
+    def take_timeline(self, seconds=3.0):
+        self.timeline, self.cmd = [], "timeline"
+        end = time.time() + seconds
+        while self.cmd == "timeline" and time.time() < end:
+            time.sleep(0.03)
+
     def wait_fresh(self, seconds=4.0):
         """Chờ tới khi dòng đang gõ được đọc lại ít nhất hai lần kể từ lúc gọi: con trỏ của terminal nhấp nháy, lúc nó tắt thì
         không đọc được hàng có con trỏ — file kết quả còn là lần đọc trước (IME Lab 48770578489: một bài ra '')."""
@@ -2392,7 +2797,7 @@ def run_app_suite(app, only=None, tag=None):
             elif app == "secure":
                 tests = PASSWORD_TESTS
             else:
-                tests = APP_TESTS + DELETE_RETYPE_TESTS
+                tests = APP_TESTS + DELETE_RETYPE_TESTS + LAST_TESTS + CARET_TESTS
         elif browser:
             name, kind = browser
             if not pathlib.Path(BROWSERS[name][0]).exists():
@@ -2476,6 +2881,7 @@ def run_app_suite(app, only=None, tag=None):
         if only:
             tests = [t for t in tests if t[0] in only]
         pathlib.Path(str(out_file) + ".attrs").unlink(missing_ok=True)
+        load_on()
         for name, method, keys0, expect, ms in tests:
           r = {"terminal": app, "style": "-", "test": name, "expect": expect}
           disturbed = 0
@@ -2508,7 +2914,7 @@ def run_app_suite(app, only=None, tag=None):
                 clear_field(out_file, web)
                 if cold and browser and browser[0] != "safari" and web:
                     reattach(web)
-                mark = log_mark()
+                mark, pressed = log_mark(), key_mark()
                 ev_file = pathlib.Path(str(out_file) + ".ev")
                 ev_from = ev_file.stat().st_size if ev_file.exists() else 0
                 if app.startswith("swing"):
@@ -2542,6 +2948,7 @@ def run_app_suite(app, only=None, tag=None):
                     continue
                 if isinstance(web, _FxSite):
                     web.wait_fresh()
+                    web.take_timeline()
                     # Dòng đọc ra rỗng mà bài chờ có chữ: lúc đọc con trỏ của terminal đang tắt / trang vừa mất focus một nhịp
                     # (hộp thoại hệ thống bật lên — IME Lab 49998083677, ảnh chụp có đủ chữ): đọc lại thêm vài giây.
                     for _ in range(60):
@@ -2556,6 +2963,8 @@ def run_app_suite(app, only=None, tag=None):
                         r["sync"] = "trang không trả lời câu hỏi đọc lại"
                     else:
                         out_file.write_text(answer, encoding="utf-8")
+                if web:
+                    r["timeline"] = timeline(web, pressed)
                 got = read_text(out_file)
                 if expect is not None and "|" in expect and app.startswith("swing"):
                     got = f"{got}|{read_text(pathlib.Path(str(out_file) + '.title')) or ''}"
@@ -2649,6 +3058,7 @@ def run_app_suite(app, only=None, tag=None):
         if app == "field":
             results += run_race(bid, out_file, ready)
     finally:
+        load_off()
         ev = pathlib.Path(str(out_file) + ".events")
         suffix = f"-{tag}" if tag else ""
         if ev.exists():
@@ -2734,6 +3144,7 @@ def run_vscode(only=None, tag=None):
         drv(bid, "khoi dong ", 60)
         time.sleep(2)
         clear()
+        load_on()
         for name, method, keys, expect, ms in [t for t in WEB_EDIT_TESTS if not only or t[0] in only]:
             r = {"terminal": app, "style": "-", "test": name, "expect": expect}
             try:
@@ -2763,7 +3174,162 @@ def run_vscode(only=None, tag=None):
             results.append(r)
             print(f"{app}/{name}", json.dumps(r, ensure_ascii=False), flush=True)
     finally:
+        load_off()
         sh(["pkill", "-f", "vscode-profile"])
+        time.sleep(1)
+    return results
+
+
+# Các ô nhập KHÁC trình soạn thảo trong VS Code thật. "ta" / "ce" / "pt": ô của một extension nằm trong webview (khung chat của Claude Code, Codex…
+# là loại này) — textarea, contenteditable, contenteditable="plaintext-only"; "find" ⌘F, "quick" ⌘P, "search" ⌘⇧F: ô của chính VS Code.
+VSCODE_UI_KINDS = ["ta", "ce", "pt", "find", "quick", "search"]
+VSCODE_UI_TESTS = LAST_TESTS + [t for t in CARET_TESTS if t[0] in ("caret-left", "caret-left-many", "caret-left-telex", "caret-left-word", "caret-home-end")] + [
+    ("ui-words", "vni", "d9a38ng ca61p tuye65t d9o61i", "đẳng cấp tuyệt đối", 110),
+    ("ui-capital", "vni", "D9u1ng ro62i", "Đúng rồi", 110),
+    ("ui-capital-tone", "vni", "O73 d9a6y", "Ở đây", 110),
+]
+VSCODE_UI_EXT = {
+    "package.json": json.dumps({
+        "name": "gtvlab", "version": "0.0.1", "publisher": "gtvlab", "engines": {"vscode": "^1.80.0"}, "main": "./ext.js",
+        "activationEvents": ["onStartupFinished"], "contributes": {}}),
+    # kind.txt: "<ô> <số thứ tự>" — đưa focus vào ô đó và xoá trắng nó; ready.txt: đã làm xong số nào; out.txt: chữ đang có trong ô.
+    "ext.js": """const vscode = require('vscode'), fs = require('fs'), path = require('path');
+const at = n => path.join(__dirname, n);
+exports.activate = ctx => {
+  let panel = null, seen = '';
+  const html = `<!doctype html><body style="font:16px sans-serif">
+<textarea id=ta rows=3 cols=50></textarea>
+<div id=ce contenteditable=true style="border:1px solid #888;min-height:40px"></div>
+<div id=pt contenteditable="plaintext-only" style="border:1px solid #888;min-height:40px;white-space:pre-wrap"></div>
+<script>
+const v = acquireVsCodeApi(), g = i => document.getElementById(i);
+const nl = String.fromCharCode(10), clean = s => { while (s.endsWith(nl)) s = s.slice(0, -1); return s.split(String.fromCharCode(160)).join(' '); };
+const val = e => e.id === 'ta' ? e.value : clean(e.innerText);
+let cur = null;
+const send = () => cur && v.postMessage({text: val(cur)});
+for (const i of ['ta', 'ce', 'pt']) g(i).addEventListener('input', send);
+addEventListener('message', m => {
+  cur = g(m.data.kind);
+  if (cur.id === 'ta') cur.value = ''; else cur.textContent = '';
+  window.focus(); cur.focus(); send();
+  setTimeout(() => v.postMessage({ready: m.data.n, focus: document.hasFocus() && document.activeElement === cur}), 150);
+});
+</script>`;
+  setInterval(() => {
+    let want = '';
+    try { want = fs.readFileSync(at('kind.txt'), 'utf8').trim(); } catch (e) { return; }
+    if (!want || want === seen) return;
+    seen = want;
+    const [kind, n] = want.split(' ');
+    const go = () => panel.webview.postMessage({kind, n});
+    if (panel) { panel.reveal(undefined, false); setTimeout(go, 250); return; }
+    panel = vscode.window.createWebviewPanel('gtvlab', 'gtvlab', vscode.ViewColumn.One, {enableScripts: true, retainContextWhenHidden: true});
+    panel.webview.onDidReceiveMessage(m => {
+      if ('text' in m) fs.writeFileSync(at('out.txt'), m.text);
+      if ('ready' in m) fs.writeFileSync(at('ready.txt'), m.ready + ' ' + m.focus);
+    });
+    panel.webview.html = html;
+    setTimeout(go, 1500);
+  }, 100);
+};
+"""}
+
+
+def run_vscode_ui(only=None, tag=None):
+    """Khung chat của extension (webview) và các ô tìm kiếm trong VS Code thật."""
+    app = "vscodeui"
+    if not pathlib.Path(VSCODE).exists():
+        return [{"terminal": app, "test": "-", "error": "chưa cài VS Code"}]
+    dismiss_dialogs()
+    sh(["xattr", "-dr", "com.apple.quarantine", VSCODE])
+    profile, ext, work = L / "vscodeui-profile", L / "vscodeui-ext", L / "vscodeui-work"
+    for d in (profile / "User", ext, work):
+        d.mkdir(parents=True, exist_ok=True)
+    for f, body in VSCODE_UI_EXT.items():
+        (ext / f).write_text(body, encoding="utf-8")
+    (work / "a.txt").write_text("")
+    (profile / "User" / "settings.json").write_text(json.dumps({
+        "workbench.startupEditor": "none", "security.workspace.trust.enabled": False, "telemetry.telemetryLevel": "off", "update.mode": "none",
+        "window.restoreWindows": "none", "workbench.tips.enabled": False, "extensions.ignoreRecommendations": True, "chat.commandCenter.enabled": False,
+        "window.commandCenter": False, "workbench.secondarySideBar.defaultVisibility": "hidden", "editor.find.seedSearchStringFromSelection": "never",
+    }))
+    sh(["open", "-na", VSCODE, "--args", f"--user-data-dir={profile}", f"--extensionDevelopmentPath={ext}", "--disable-extensions", "--skip-welcome",
+        "--skip-release-notes", "--disable-workspace-trust", "--new-window", str(work)])
+    results, serial = [], 0
+    try:
+        for _ in range(160):
+            if front() == VSCODE_ID:
+                break
+            time.sleep(0.5)
+        else:
+            shot("vscodeui-not-ready")
+            return [{"terminal": app, "test": "-", "error": f"VS Code không ra phía trước (front={front()})"}]
+        time.sleep(12)
+        shot("vscodeui-opened")
+        bid = VSCODE_ID
+
+        def enter(kind):
+            nonlocal serial
+            if kind in ("ta", "ce", "pt"):
+                serial += 1
+                (ext / "kind.txt").write_text(f"{kind} {serial}")
+                for _ in range(120):
+                    if (read_text(ext / "ready.txt") or "").startswith(f"{serial} "):
+                        return
+                    time.sleep(0.05)
+                raise RuntimeError(f"ô {kind} không sẵn sàng ({read_text(ext / 'ready.txt')!r})")
+            drv(bid, {"find": "{ESC}{CMDF}", "quick": "{ESC}{CMDP}", "search": "{CMDSHIFT:F}"}[kind], 60)
+            time.sleep(0.7)
+            drv(bid, "{CMDA}{BS}", 60)
+            time.sleep(0.4)
+
+        def value(kind):
+            if kind in ("ta", "ce", "pt"):
+                return read_text(ext / "out.txt")
+            subprocess.run(["pbcopy"], input="\u2205".encode("utf-8"), check=False, env={**os.environ, "LANG": "en_US.UTF-8"})     # (ô trống thì ⌘C không chép gì)
+            drv(bid, "{CMDA}{CMDC}", 60)
+            time.sleep(0.4)
+            return subprocess.run(["pbpaste"], capture_output=True, env={**os.environ, "LANG": "en_US.UTF-8"}).stdout.decode("utf-8", "replace")
+
+        configure("vni", "auto")
+        enter("ta")
+        ensure_mode(bid, "vi")
+        load_on()
+        for kind in os.environ.get("VSCODE_UI", " ".join(VSCODE_UI_KINDS)).split():
+            if kind in ("find",):
+                sh(["open", "-a", VSCODE, str(work / "a.txt")])      # ⌘F cần một trình soạn thảo đang mở
+                time.sleep(2)
+            for name, method, keys, expect, ms in VSCODE_UI_TESTS:
+                if only and name not in only:
+                    continue
+                r = {"terminal": f"{app}-{kind}", "style": "-", "test": name, "expect": expect}
+                try:
+                    if front() != VSCODE_ID:
+                        raise RuntimeError(f"VS Code không ở phía trước (front={front()})")
+                    configure(method, "auto")
+                    ensure_mode(bid, "vi")
+                    enter(kind)
+                    time.sleep(1.2)
+                    mark = log_mark()
+                    drv(bid, keys, ms)
+                    time.sleep(1.0)
+                    r.update(ime_seen(mark, bid))
+                    r.update(web_flash(mark))
+                    lines = log_since(mark).splitlines()
+                    r["caret_hidden"] = sum("(không có trên màn hình)" in l for l in lines)
+                    r["shot"] = shot(f"{app}-{kind}-{name}")
+                    got = value(kind)
+                    r.update({"final": got, "pass": got == expect and "\x7f" not in (got or "")})
+                    if not r["pass"]:
+                        r["trace"] = [l.split(" ", 1)[-1][:220] for l in lines if "session:" in l or " phím " in l or "hỏi đồng bộ" in l or "nuốt phím" in l][:90]
+                except Exception as e:  # noqa: BLE001
+                    r["error"] = str(e)
+                    shot(f"{app}-{kind}-{name}-error")
+                results.append(r)
+                print(f"{app}-{kind}/{name}", json.dumps(r, ensure_ascii=False), flush=True)
+    finally:
+        load_off()
+        sh(["pkill", "-f", "vscodeui-profile"])
         time.sleep(1)
     return results
 
@@ -2917,6 +3483,22 @@ def run_slip_modes(term, check, switch_then):
         to_vi()
     sh([DRV, "-", "20", "{CMDSHIFT:c}{WAIT250}{TAPCMD}"]); sh(["open", "-a", term[1]]); check("cmdshift-letter-then-switch-keeps-vi", "vi")
     to_vi()
+    # Máy người dùng 23/12/2026: ba lần chế độ nhảy, đều là ⌘⇧C ở Zen rồi ⌘Tab sang terminal sau 0,2 – 0,5 giây; và quy tắc "bấm hụt" đã tự tắt vĩnh viễn
+    # ở đó từ trước (`hotkeySlipGuard` = 0, do 1.15.7 ghi). Đổi nhịp để ⌘ rơi vào mọi chỗ so với mốc nửa giây của bộ đếm.
+    d = "com.gtv.inputmethod.GTV"
+    sh(["defaults", "write", d, "hotkeySlipGuard", "-bool", "false"])
+    for i, gap in enumerate((60, 140, 220, 300, 380)):
+        sh(["open", "-a", textedit]); time.sleep(1.3)
+        to_vi(); time.sleep(0.4)
+        sh([DRV, "-", "20", "{CMDSHIFT:c}{WAIT" + str(gap) + "}{CMDTAB}"]); check(f"copylink-then-cmdtab-keeps-vi-{i + 1}", "vi")
+        to_vi()
+    for i in range(2):
+        sh(["open", "-a", textedit]); time.sleep(1.3)
+        to_vi(); time.sleep(0.4)
+        sh([DRV, "-", "20", "{TOGGLE}{TAPCMD}"]); sh(["open", "-a", term[1]]); check(f"slip-with-the-old-switch-off-keeps-vi-{i + 1}", "vi")
+        to_vi()
+    sh(["defaults", "delete", d, "hotkeySlipGuard"])
+    sh(["open", "-a", term[1]]); time.sleep(1.2)
     sh(["open", "-a", textedit]); time.sleep(1.2)
     # Bấm ⌘⇧ chậm (giữ 200 ms) rồi gõ ngay: có tác dụng từ phím đầu tiên, dù còn chờ đối chiếu.
     mark = log_mark()
@@ -2993,6 +3575,7 @@ def run_suite(key, bid, style, delay, method, repeat):
     if shutil.which("fish"):
         tests += [("fish", t) for t in FISH if t[1] == method]
     out = []
+    load_on()
     for kind, (name, _, keys, expect, ms) in tests:
         reps = repeat if kind == "capture" and expect is not None else 1
         for i in range(reps):
@@ -3006,6 +3589,7 @@ def run_suite(key, bid, style, delay, method, repeat):
                 shot(f"{key}-{style}-{tag}-error")
             out.append(r)
             print(f"{style}/{tag}", json.dumps({k: v for k, v in r.items() if k != "raw"}, ensure_ascii=False), flush=True)
+    load_off()
     return out
 
 
@@ -3069,6 +3653,10 @@ def main():
                      ("labMarkedProbe", os.environ.get("MARKED_PROBE") == "1")):
         sh(["defaults", "write", "com.gtv.inputmethod.GTV", flag, "-bool", "true"] if on
            else ["defaults", "delete", "com.gtv.inputmethod.GTV", flag])
+    # LAB_DEFAULTS="tên=giá trị …": công tắc riêng của một lượt đo / đối chứng, chỉ bản Debug đọc (vd. labGlyph=1).
+    for pair in os.environ.get("LAB_DEFAULTS", "").split():
+        name, value = pair.split("=", 1)
+        sh(["defaults", "write", "com.gtv.inputmethod.GTV", name, *(["-bool", "true"] if value == "1" else ["-string", value])])
     (L / "fd" / "suoddms-quickstart-6.0.23.tar").mkdir(parents=True, exist_ok=True)
     shutil.copy(HERE / "capture.py", L / "c.py")
     subprocess.run(["pbcopy"], input=PASTE, text=True, check=False)
@@ -3102,6 +3690,8 @@ def main():
         try:
             bid = open_terminal(key)
             shot(f"{key}-opened")
+            if key == "tern" and os.environ.get("TERNPROBE"):
+                tern_probe(bid, results)
             for counter_mode in counter_modes:
                 suffix = set_counter_mode(counter_mode)
                 part = []
@@ -3113,6 +3703,8 @@ def main():
                     if os.environ.get("FIELDS", "1") == "1" and counter_mode == counter_modes[0]:
                         configure("vni", styles[0])
                         part += probe_fields(key, bid)
+                    if key == "tern" and counter_mode == counter_modes[0]:
+                        part += tern_extra(bid, styles[0])
                     if key == "orca":
                         part += orca_plain_field()
                         part += orca_new_terminal()
@@ -3138,7 +3730,7 @@ def main():
         for app in os.environ.get("APPS", "field blind swing swingattach chrome").split():
             for attempt in range(2):
                 try:
-                    part = run_vscode() if app == "vscode" else run_rustcord() if app == "rustcord" else run_app_suite(app)
+                    part = run_vscode() if app == "vscode" else run_vscode_ui() if app == "vscodeui" else run_rustcord() if app == "rustcord" else run_app_suite(app)
                     break
                 except Exception as e:  # noqa: BLE001
                     part = [{"terminal": app, "test": "-", "error": str(e)}]

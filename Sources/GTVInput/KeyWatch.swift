@@ -50,6 +50,9 @@ final class KeyWatch {
     private(set) var lastKeyAt: Double = 0
     /// Thời điểm các keyDown (không tính phím lặp) bộ gõ đã nhận gần đây (`ChordProof`).
     private(set) var receivedKeys: [Double] = []
+    /// Lần đọc gần nhất báo ngắt CHỈ vì các lần nhấn ⌫ / ← / → này (theo thứ tự) mà ứng dụng tự xử lý (Terminal của Apple; mũi tên ở iTerm2), mỗi lần
+    /// xoá hay dời qua đúng một ký tự, không gì khác xen giữa: biết chính xác dòng lệnh còn gì và con trỏ ở đâu. Rỗng: không phải vậy.
+    private(set) var unseenKeys: [Session.UnseenKey] = []
     /// Vì sao lần đọc gần nhất báo có ngắt (cho nhật ký sự kiện; rỗng: không có ngắt).
     private(set) var lastReason = ""
 
@@ -149,8 +152,10 @@ final class KeyWatch {
             if pointer.differs(Self.pointerCount(), lastClickAt: Self.lastClickTime()) { return false }
             let since = lastTerminalRead
             return LiveInput.shared.sampled { log in
-                let covered = since.map { log.covered(since: $0) } ?? false
-                return covered && !log.pending.contains { $0.key == nil }
+                guard let since, !log.pending.contains(where: { $0.key == nil }) else { return false }
+                let hole = log.hole(since: since)
+                return !CoverageRule.counts(hole: hole.length, pressed: hole.pressed, everyKeyArrives: true,
+                                            sinceLastKey: ProcessInfo.processInfo.systemUptime - since)
             }
         }
     }
@@ -167,13 +172,15 @@ final class KeyWatch {
     /// `everyKeyArrives`: ô mà MỌI phím đều qua bộ gõ, và bộ gõ tự gửi phím vào đó (đường phím của ứng dụng winit): phím hệ
     /// thống đã đếm mà bộ gõ chưa thấy chỉ là phím còn trên đường (của người dùng, hay ⌫ bộ gõ vừa gửi) — không phải phím đi
     /// vòng, không phải lý do để ngừng sửa chữ. Chỉ click và phím tắt (⌘ / ⌃ / ⌥) mới là ngắt.
-    func observe(_ event: NSEvent, terminal: Bool, throughIME: Bool = false, everyKeyArrives: Bool = false) -> KeyGap {
+    /// `app`: ứng dụng terminal đang nhận phím (`handed`).
+    func observe(_ event: NSEvent, terminal: Bool, throughIME: Bool = false, everyKeyArrives: Bool = false, app: String? = nil) -> KeyGap {
         if !counterModeKnown {
             let before = counterMode
             detectCounterMode()
             if counterMode != before { rebase() }        // sổ / mốc click lấy theo kiểu cũ: lấy lại
         }
         readings += 1
+        unseenKeys = []
         checkTimer?.cancel()
         checkTimer = nil
         let previousStamp = lastKeyAt
@@ -188,7 +195,10 @@ final class KeyWatch {
         let live = LiveInput.shared
         live.endHID()                       // phím tới: InputController đã bỏ lần nhấn phím tắt đổi chế độ (nếu có)
         let previousRead = lastTerminalRead
-        if terminal { live.keepTerminal(for: 5) }
+        if terminal { live.keepTerminal(for: Self.terminalWatch) }
+        if terminal, let app, LiveInput.watchedKeys.contains(event.keyCode),
+           event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]) { handed[app, default: []].insert(event.keyCode) }
+        let arriving = app.flatMap { handed[$0] } ?? []
         let modifier = modifierPressed
         modifierPressed = false
         let keyModifier = !event.modifierFlags.isDisjoint(with: [.command, .control, .option])
@@ -199,20 +209,20 @@ final class KeyWatch {
         // (cách phím trước dưới 5 ms: có thể đã được bấm từ trước đó). Lần nhấn đọc thấy chưa giữ ở một lần đọc sau phím này
         // thì chắc là sau nó. Còn lại thì chưa chắc: vẫn báo, giữ lại cho phím sau.
         let burst = coarse && event.timestamp - previousStamp < 0.005
-        var covered = true
+        var hole = (length: 0.0, pressed: false)
         var lostClicks = 0
         var read: Double?
         var order: (taken: [PressLog.Press], uncertain: Bool) = ([], false)
         live.sampled { log in
             // Đọc liên tục từ lần đọc ở phím terminal trước tới giờ thì mới biết chắc có gì xen giữa không (đã ngừng đọc vì lâu
             // không gõ thì lần đọc vừa rồi bắt đầu lại từ đầu).
-            covered = previousRead.map { log.covered(since: $0) } ?? true
+            hole = previousRead.map { log.hole(since: $0, arriving: arriving) } ?? (0, false)
             lostClicks = log.takeLostClicks()
             read = log.lastSample
             log.keyReceived(event.keyCode, at: event.timestamp, isRepeat: event.isARepeat,
                             now: ProcessInfo.processInfo.systemUptime)
             if coarse {
-                order = log.order(keyAt: event.timestamp, maxDelivery: Self.maxDelivery, burst: burst, clicksOnly: throughIME)
+                order = log.order(keyAt: event.timestamp, maxDelivery: Self.maxDelivery, burst: burst, clicksOnly: throughIME, arriving: arriving)
             }
         }
         if terminal { lastTerminalRead = read }
@@ -277,10 +287,11 @@ final class KeyWatch {
             let clicked = published > 0 || lostClicks > 0
             let carried = burst && burstCarry
             let sinceLastKey = event.timestamp - previousStamp
-            let uncovered = CoverageRule.counts(uncovered: terminal && !covered, everyKeyArrives: everyKeyArrives,
-                                                sinceLastKey: sinceLastKey)
-            if terminal, !covered, !uncovered {
-                DebugLog.event("sổ phím: việc đọc nút chuột có khoảng hở giữa hai phím cách nhau \(Int(sinceLastKey * 1000)) ms (bộ gõ bị khựng) — không coi là ngắt")
+            let uncovered = terminal && CoverageRule.counts(hole: hole.length, pressed: hole.pressed,
+                                                            everyKeyArrives: everyKeyArrives || arriving.isSuperset(of: Self.lineKeys),
+                                                            sinceLastKey: sinceLastKey)
+            if terminal, hole.length > 0, !uncovered {
+                DebugLog.event("sổ phím: việc đọc trạng thái phím hở \(Int(min(hole.length, 99) * 1000)) ms giữa hai phím cách nhau \(Int(min(sinceLastKey, 99) * 1000)) ms (bộ gõ bị khựng) — không coi là ngắt")
             }
             if shortcut {
                 lastReason = "phím tắt đi vòng bộ gõ"
@@ -312,10 +323,11 @@ final class KeyWatch {
                 gap = .none
             }
             burstCarry = gap == .bypassed
+            if gap == .bypassed, !uncovered, !clicked, !order.uncertain, !carried { noteUnseen(order.taken) }
             #if DEBUG
             if terminal {
                 let pending = live.log.pending.map { $0.key.map(String.init) ?? "click" }
-                DebugLog.write("sổ phím (thô): \(gap)\(order.taken.isEmpty ? "" : ", lỡ \(order.taken.map { $0.key.map(String.init) ?? "click" })")\(order.uncertain ? ", chưa chắc \(pending)" : "")\(covered ? "" : ", có khoảng không đọc")\(clicked ? ", bộ đếm click đổi" : "")\(carried ? ", dồn sau phím có phím đi vòng" : "")\(modifier ? ", có ⌘/⌃/⌥" : "")\(burst ? ", dồn" : "") phím \(event.keyCode)")
+                DebugLog.write("sổ phím (thô): \(gap)\(order.taken.isEmpty ? "" : ", lỡ \(order.taken.map { $0.key.map(String.init) ?? "click" })")\(order.uncertain ? ", chưa chắc \(pending)" : "")\(hole.length > 0 ? ", có khoảng không đọc \(Int(min(hole.length, 99) * 1000)) ms" : "")\(clicked ? ", bộ đếm click đổi" : "")\(carried ? ", dồn sau phím có phím đi vòng" : "")\(modifier ? ", có ⌘/⌃/⌥" : "")\(burst ? ", dồn" : "") phím \(event.keyCode)")
             }
             #endif
         case .exact:
@@ -326,12 +338,32 @@ final class KeyWatch {
         return gap
     }
 
+    private func noteUnseen(_ taken: [PressLog.Press]) {
+        let known: [UInt16: Session.UnseenKey] = [51: .backspace, 123: .left, 124: .right]
+        let keys = taken.sorted { $0.at < $1.at }.compactMap { $0.key.flatMap { known[$0] } }
+        guard !taken.isEmpty, keys.count == taken.count, LiveInput.shared.withLog({ $0.single(taken) }) else { return }
+        unseenKeys = keys
+        unseenAt = taken.map(\.at).max() ?? 0
+    }
+    /// Lần nhấn cuối trong `unseenKeys`.
+    private(set) var unseenAt = 0.0
+
     /// macOS 27: đầu ô 0,5 s của click cuối đã công bố (thời điểm làm tròn xuống; lệch vài micro giây do hai lần đọc đồng hồ).
     private static func publishedClickCell() -> Double {
         cell(lastClickTime() + 0.01)
     }
 
     private static func cell(_ t: Double) -> Double { (t / 0.5).rounded(.down) * 0.5 }
+
+    /// Phím đặc biệt (không kèm phím bổ trợ) mà mỗi ứng dụng terminal đã đưa tới bộ gõ. Ứng dụng đưa phím nào qua InputMethodKit là do cách nó xử lý
+    /// phím, không đổi theo lúc: lần nhấn một phím như vậy mà bộ gõ chưa nhận thì nó chỉ còn trên đường (ứng dụng hay máy đang khựng), không phải phím
+    /// đi vòng. Ba ứng dụng đầu đo ở IME Lab; các ứng dụng khác thì biết dần lúc người dùng gõ.
+    private var handed: [String: Set<UInt16>] = ["com.mitchellh.ghostty": KeyWatch.lineKeys, "com.superlogical.rex": KeyWatch.lineKeys,
+                                                 "com.muxy.app": KeyWatch.lineKeys]
+    /// ⌫ ← →: các phím đổi thứ đứng trước con trỏ trên dòng lệnh.
+    private static let lineKeys: Set<UInt16> = [51, 123, 124]
+    /// Sau phím terminal cuối còn theo dõi ngần này giây: dừng tay giữa một từ rồi gõ tiếp thì nó vẫn ra dấu.
+    private static let terminalWatch = 60.0
 
     /// Độ trễ lớn nhất từ lúc bấm tới lúc ứng dụng nhận phím (IME Lab: 1–60 ms), cộng một chu kỳ đọc trạng thái.
     private static let maxDelivery = 0.06 + LiveInput.interval
@@ -393,6 +425,7 @@ final class KeyWatch {
         } else {
             lastReason = ""
         }
+        if missedKeys > 0, !missedClick, !pointerMoved, !modifier, verdict.gap(modifierPressed: false) == .none { noteUnseen(taken) }
         if missedKeys > 0 || missedClick { return .bypassed }
         if everyKeyArrives {
             // Sổ phím không nói gì ở đây: phím đã đếm mà chưa thấy là phím còn trên đường, kể cả khi ứng dụng khựng lâu hơn
