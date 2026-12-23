@@ -593,7 +593,7 @@ final class SwallowedKeysWatchTests: XCTestCase {
 /// đi thẳng thì trang gửi ký tự của phím cho ứng dụng trong terminal; chuỗi bộ gõ chèn dài hơn một ký tự tới trang dưới
 /// dạng chữ (mã phím 229), một ký tự thì trang chỉ thấy keydown của chính phím đó; lần thay có vùng: chữ mới tới trang nếu vùng bắt đầu ở
 /// 0 / 1 (xem `Session.webLine`), không xoá gì, rồi keydown của phím. Phần nối với phiên gõ làm đúng như `InputController`.
-private final class WtermPage: TextClient {
+final class WtermPage: TextClient {
     let session = Session()
     var options = EngineOptions()
     /// Bật theo dõi (Helium); tắt: đường ô web như 1.15.4.
@@ -747,10 +747,18 @@ private final class WtermPage: TextClient {
     func webTerminal(typedBefore: Bool, atWordStart: Bool) -> Bool? {
         guard watching else { return false }
         if atWordStart { return watch.plausible || hidden ? nil : false }
-        let answer = watch.verdict(typedBefore: typedBefore, caretUnmoved: unmoved || hidden)
+        var answer = watch.verdict(typedBefore: typedBefore, caretUnmoved: unmoved || hidden)
+        if lands, answer != true, typedBefore, plain.isEmpty, watch.landable {
+            let landed = watch.landed(caret: cache.caret, next: cache.anchor)
+            cache.caret = cache.anchor
+            if let landed { answer = landed }
+        }
         if answer == nil { undecidedEdits += 1 }
         return answer
     }
+    /// Như `ClientAdapter.landingSwallowed`: hỏi được chỗ chữ kế tiếp sẽ được chèn.
+    var lands = false
+    var webSwallowsNow: Bool { lands && watching && watch.provenNow }
     func webMayEatKeys(typedBefore: Bool) -> Bool { watching && !watch.keepsText && (watch.plausible || hidden || !typedBefore) }
     /// Trình duyệt không có chỗ con trỏ cho ô (`ClientAdapter.swallowCaretHidden`).
     private var hidden: Bool { xterm && field == nil }

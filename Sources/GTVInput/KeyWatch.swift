@@ -50,6 +50,9 @@ final class KeyWatch {
     private(set) var lastKeyAt: Double = 0
     /// Thời điểm các keyDown (không tính phím lặp) bộ gõ đã nhận gần đây (`ChordProof`).
     private(set) var receivedKeys: [Double] = []
+    /// Lần đọc gần nhất báo ngắt CHỈ vì bấy nhiêu lần nhấn ⌫ mà ứng dụng tự xử lý (Terminal của Apple), mỗi lần xoá đúng một ký tự, không gì khác
+    /// xen giữa: biết chính xác dòng lệnh còn gì. 0: không phải vậy.
+    private(set) var unseenBackspaces = 0
     /// Vì sao lần đọc gần nhất báo có ngắt (cho nhật ký sự kiện; rỗng: không có ngắt).
     private(set) var lastReason = ""
 
@@ -174,6 +177,7 @@ final class KeyWatch {
             if counterMode != before { rebase() }        // sổ / mốc click lấy theo kiểu cũ: lấy lại
         }
         readings += 1
+        unseenBackspaces = 0
         checkTimer?.cancel()
         checkTimer = nil
         let previousStamp = lastKeyAt
@@ -312,6 +316,7 @@ final class KeyWatch {
                 gap = .none
             }
             burstCarry = gap == .bypassed
+            if gap == .bypassed, !uncovered, !clicked, !order.uncertain, !carried { countBackspaces(order.taken) }
             #if DEBUG
             if terminal {
                 let pending = live.log.pending.map { $0.key.map(String.init) ?? "click" }
@@ -324,6 +329,11 @@ final class KeyWatch {
             gap = lostClicks > 0 ? .bypassed : exact        // click bỏ khỏi sổ mà chưa báo (sổ đầy)
         }
         return gap
+    }
+
+    private func countBackspaces(_ taken: [PressLog.Press]) {
+        guard !taken.isEmpty, taken.allSatisfy({ $0.key == 51 }), LiveInput.shared.withLog({ $0.single(taken) }) else { return }
+        unseenBackspaces = taken.count
     }
 
     /// macOS 27: đầu ô 0,5 s của click cuối đã công bố (thời điểm làm tròn xuống; lệch vài micro giây do hai lần đọc đồng hồ).
@@ -393,6 +403,7 @@ final class KeyWatch {
         } else {
             lastReason = ""
         }
+        if missedKeys > 0, !missedClick, !pointerMoved, !modifier, verdict.gap(modifierPressed: false) == .none { countBackspaces(taken) }
         if missedKeys > 0 || missedClick { return .bypassed }
         if everyKeyArrives {
             // Sổ phím không nói gì ở đây: phím đã đếm mà chưa thấy là phím còn trên đường, kể cả khi ứng dụng khựng lâu hơn
