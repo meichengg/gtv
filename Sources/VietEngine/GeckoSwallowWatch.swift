@@ -204,8 +204,21 @@ public struct GeckoSwallowWatch {
     private var eagerQuietUntil = -Double.infinity
     private var eagerQuietPending = false
 
+    /// Chỗ con trỏ trên màn hình lúc ô còn trống mà chữ đầu tiên vừa được gửi vào; và lúc lần đầu thấy nó đã dời sang phải (`caretSeen`).
+    private var home: (x: Double, y: Double, height: Double)?
+    private var strayedAt: Double?
+    /// Con trỏ dời mà ô vẫn trống: phải thấy như vậy hai lần cách nhau ngần này giây (hơn một nhịp vẽ — ô giữ chữ thì tới lúc đó đã báo chữ).
+    public static let straySettle = 0.02
+
     /// Thứ nằm lại trong ô nếu nó là của xterm.js.
     private var xterm = XtermField()
+    /// Chữ bộ gõ đưa lần gần nhất: lúc đưa, và trang báo nó về sau bao lâu (nil: chưa thấy) — trang nhanh hay chậm.
+    private var gaveAt: Double?
+    private var tookToReport: Double?
+    /// Lúc chữ thường gần nhất đi thẳng vào ô, sau lần đưa chữ ấy.
+    private var letterAt: Double?
+    /// Trang vừa báo chữ bộ gõ đưa trong một nhịp mà chữ thường gõ sau đó mất hút lâu hơn ngần này giây (và bốn lần lâu hơn lần báo kia): nó bị nuốt.
+    public static let letterLost = 0.06
     /// Đã biết trong ô có gì trước phím đầu tiên (`xterm.base`).
     private var xtermStarted = false
     /// Ô đã cho thấy các chữ thường vừa gõ: ô giữ chữ — thôi xét tới khi bộ gõ được gắn lại.
@@ -265,7 +278,11 @@ public struct GeckoSwallowWatch {
     }
 
     private mutating func looks(caret: Int?, now: Double, read: (Int, Int) -> String?) -> Bool {
+        looksKept = false
         guard !lettersSeen, let caret else { return keepsSome }
+        if !keepsSome, xterm.base == 0, caret == xterm.kept.count, caret > 0, caret <= 64 {
+            looksKept = read(0, caret).map { Array($0.utf16) } == xterm.kept
+        }
         if clearsItself {
             guard caret > 0, !(read(0, 1) ?? "").isEmpty else { stayingSince = nil; return false }
             guard let since = stayingSince else { stayingSince = now; return false }
@@ -314,7 +331,10 @@ public struct GeckoSwallowWatch {
         guard count > 0 else { return keepsSome }
         let before = count <= 64 ? read(xterm.base, count).map { Array($0.utf16) } ?? [] : []
         if before.count == count {
-            if let state = xterm.state(before), keepsSome || state.lacksLetters {
+            if !keepsSome, let gaveAt, tookToReport == nil, before == xterm.kept { tookToReport = now - gaveAt }
+            let lost = !keepsSome && !xterm.unknown && before == xterm.kept && xterm.whole.count > before.count
+                && letterAt.map { now - $0 >= max(Self.letterLost, 4 * (tookToReport ?? .infinity)) } ?? false
+            if let state = xterm.state(before), keepsSome || state.lacksLetters || lost {
                 xterm.rebase(count, after: state)
                 if !keepsSome, xtermUnsure {
                     xtermUnsure = false
@@ -362,6 +382,7 @@ public struct GeckoSwallowWatch {
         guard !units.isEmpty else { return }
         given.note(units)
         xterm.inserted(units, composed: composed)
+        if !composed, units.count == 1, !XtermField.stays(units[0]), letterAt == nil, gaveAt != nil { letterAt = lastKeyAt }
         // (Chữ mất vì ô chat xoá trắng muộn trông y như chữ xterm.js không giữ: chữ gõ ngay sau ⏎ không làm bằng chứng.)
         if !keepsSome, lastKeyAt - enterAt < Self.caretSettle { xterm.replaced() }
     }
@@ -378,11 +399,52 @@ public struct GeckoSwallowWatch {
     public mutating func replaced(at location: Int, length: Int, with text: String) {
         xterm.replaced(at: location, length: length, with: Array(text.utf16))
     }
+    /// Bộ gõ vừa gửi một lần sửa đúng cả hai khả năng (`Session.webReplace`).
+    public mutating func replacedBothWays(at location: Int, length: Int, marks: String, with text: String) {
+        xterm.replacedBothWays(at: location, length: length, marks: Array(marks.utf16), with: Array(text.utf16))
+        gaveAt = lastKeyAt
+        tookToReport = nil
+        letterAt = nil
+    }
+    /// Trong ô có đúng những thứ xterm.js giữ lại, mà chưa biết chắc ô là gì: là nó, hoặc ô giữ chữ mà trang chưa kịp báo chữ vừa gõ; hay đã biết ô
+    /// nuốt phím nhưng chưa biết loại nào (`kindUnknownSince`). (Theo lần xem ô gần nhất.)
+    public var maybeXterm: Bool { !lettersSeen && (kindUnknownSince != nil || (!keepsSome && !xterm.unknown && looksKept)) }
+    private var looksKept = false
     /// Chữ trong ô vừa đổi theo cách không tính được (phím không ra chữ, click, chữ đưa ngoài phím).
     /// `moves`: phím chỉ dời con trỏ — ở ô còn rỗng thì nó không làm gì cả.
     public mutating func changedOtherwise(moves: Bool = false) {
         if moves, xterm.untouched { return }
         xterm.replaced()
+    }
+
+    /// BẰNG CHỨNG CON TRỎ, không phải gửi gì cho trang: chữ đã gõ vào mà ô vẫn trống, trong khi con trỏ trên màn hình dời sang phải — ô nhập ẩn đi theo
+    /// con trỏ của một terminal vẽ trong trang (xterm.js: sau mỗi lần terminal in lại; fx.sh: mỗi lần nhận chữ của bộ gõ). Ô giữ chữ thì chữ và chỗ con
+    /// trỏ tới trong cùng một lần báo của trang (`IMEContentObserver`), nên không bao giờ thấy con trỏ dời mà chữ chưa có quá một nhịp vẽ.
+    /// `empty`: ngay sau khi đọc chỗ con trỏ, bộ đệm vẫn cho thấy ô trống. Trả về `.swallow` nếu vừa đủ bằng chứng.
+    public mutating func caretSeen(x: Double, y: Double, height: Double, empty: Bool, now: Double) -> Verdict? {
+        guard empty, !kept, !latched, !probing, !reading, !lettersSeen, height > 0 else {
+            home = nil
+            strayedAt = nil
+            return nil
+        }
+        guard let from = home, abs(from.height - height) < 0.5, abs(from.y - y) < 1, (-0.5...600).contains(x - from.x) else {
+            home = (x, y, height)
+            strayedAt = nil
+            return nil
+        }
+        guard x - from.x >= 2 else {
+            strayedAt = nil
+            return nil
+        }
+        guard let since = strayedAt else {
+            strayedAt = now
+            return nil
+        }
+        guard now - since >= Self.straySettle else { return nil }
+        home = nil
+        strayedAt = nil
+        apply(.swallow)
+        return .swallow
     }
 
     /// Ở phím đang xử lý: ô được gõ kiểu terminal (bằng chứng còn hiệu lực, bộ đệm vẫn rỗng, không có gì đang soạn).
@@ -407,6 +469,8 @@ public struct GeckoSwallowWatch {
 
     /// Bỏ mọi thứ đã biết về ô (bộ gõ vừa rời ô / được gắn lại: focus đã sang ô khác).
     public mutating func focusMayHaveMoved() {
+        home = nil
+        strayedAt = nil
         latched = false
         reading = false
         kept = false
@@ -552,7 +616,10 @@ public struct GeckoSwallowWatch {
     /// sửa: "a1 "); phím tới sát phím trước (gõ lăn, dưới `rollGap`) không được soạn: phím kế tiếp nhiều phần cũng tới trong
     /// lúc nó còn đang soạn, mà Gecko coi phím tới lúc đang soạn là phím của bộ gõ (phím dấu không gõ kiểu terminal được
     /// trong phím đó).
-    public mutating func probeWanted(_ ch: String, eager: Bool, asked: Bool = false, now: Double) -> Double? {
+    /// `bothWays`: mọi lần sửa gửi được theo cách đúng cho cả terminal lẫn ô thường (`Session.webReplace`) — gõ đúng mà không cần biết ô là gì. Ở trình
+    /// duyệt đã gặp terminal kiểu fx.sh (`eager`) thì không soạn hộ ký tự nào nữa. Chưa gặp thì soạn hộ một chữ cái khi chữ gõ trước đó vào ô đã lâu mà
+    /// ô vẫn trống: để biết nó có phải xterm.js không, nơi chữ thay có vùng không tới.
+    public mutating func probeWanted(_ ch: String, eager: Bool, asked: Bool = false, bothWays: Bool = false, now: Double) -> Double? {
         // (`ownEcho`: chữ cái của lần dò trước có thể còn hiện một mình trong bộ đệm — lần dò mới sẽ đọc nhầm nó. `lettersSeen`: Gecko gắn
         // lại bộ gõ mỗi lần focus đổi, nên ô đã giữ chữ thường thì tới lúc đó vẫn là ô ấy.)
         guard !latched, !probing, !reading, !kept, !lettersSeen, !aloneAtEnd, !ownEcho, emptyAtKey, now >= quietUntil,
@@ -562,9 +629,10 @@ public struct GeckoSwallowWatch {
         guard suspect || now - wipeAt >= Self.caretSettle else { return nil }
         let stale = rawEmptyAt.map { now - $0 >= Self.secondKeyGap } ?? false
         if ch == " " {
-            guard inquiring else { return nil }
+            guard inquiring, !(bothWays && eager) else { return nil }
         } else {
-            guard suspect || inquiring || asked || stale || (eager && !calm && now >= eagerQuietUntil) else { return nil }
+            guard bothWays ? !eager && (inquiring || asked || stale)
+                : inquiring || asked || suspect || stale || (eager && !calm && now >= eagerQuietUntil) else { return nil }
         }
         probing = true
         own = ch

@@ -593,7 +593,7 @@ final class SwallowedKeysWatchTests: XCTestCase {
 /// đi thẳng thì trang gửi ký tự của phím cho ứng dụng trong terminal; chuỗi bộ gõ chèn dài hơn một ký tự tới trang dưới
 /// dạng chữ (mã phím 229), một ký tự thì trang chỉ thấy keydown của chính phím đó; lần thay có vùng: chữ mới tới trang nếu vùng bắt đầu ở
 /// 0 / 1 (xem `Session.webLine`), không xoá gì, rồi keydown của phím. Phần nối với phiên gõ làm đúng như `InputController`.
-private final class WtermPage: TextClient {
+final class WtermPage: TextClient {
     let session = Session()
     var options = EngineOptions()
     /// Bật theo dõi (Helium); tắt: đường ô web như 1.15.4.
