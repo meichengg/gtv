@@ -678,6 +678,29 @@ def configure(method, style, delay=None, proof=None):
     time.sleep(0.4)
 
 
+KEY_LOG = L / "keys.log"
+os.environ["DRIVER_KEYLOG"] = str(KEY_LOG)
+
+
+def key_mark():
+    return KEY_LOG.stat().st_size if KEY_LOG.exists() else 0
+
+
+def timeline(web, mark):
+    """Từ lúc bấm từng phím tới lúc chữ hiện: `keys` [ms, mã phím], `text` [ms, chữ của ô] — tính từ phím đầu của bài. Đối chiếu với chữ phải
+    có sau từng phím bằng `muot.py` (máy phát triển): chữ chậm bao lâu, có lúc nào hiện chữ khác không."""
+    if not KEY_LOG.exists():
+        return None
+    with open(KEY_LOG, encoding="utf-8") as f:
+        f.seek(mark)
+        keys = [(float(a), int(b)) for a, b in (l.split() for l in f if l.strip())]
+    if not keys:
+        return None
+    start = keys[0][0]
+    return {"keys": [[round((t - start) * 1000, 1), c] for t, c in keys][:200],
+            "text": [[round(t - start * 1000, 1), v] for t, v in web.timeline if t >= start * 1000 - 5][:400]}
+
+
 DIALOG_APPS = ("com.apple.UserNotificationCenter", "com.apple.UserNotificationCenterAgent")
 
 
@@ -1582,7 +1605,10 @@ const t = document.getElementById('t');
 let value = () => t.value, clear = () => { t.value = ''; }, focus = () => t.focus();
 // Chèn chữ như một phím đi thẳng vào trang, không qua bộ gõ (lệnh 'raw:' — xem `LATE_ATTACH_TESTS`).
 let insertRaw = s => document.execCommand('insertText', false, s);
-const send = () => fetch('/t', {method: 'POST', body: value()});
+const send = () => { mark(); return fetch('/t', {method: 'POST', body: value()}); };
+// Dòng thời gian của bài đang gõ: [lúc (ms từ 1970), chữ của ô] mỗi lần chữ đổi — `run.py` đối chiếu với lúc bấm từng phím.
+let TL = [];
+const mark = () => { const v = value(); if (!TL.length || TL[TL.length - 1][1] !== v) TL.push([Date.now(), v]); };
 // ?slow=N: trang bận N ms ở mỗi phím (như VS Code / Zalo lúc nặng) — bộ đệm của Chromium chậm vài phím.
 const slow = +(q.get('slow') || 0);
 const box = 'width:640px;height:160px;font:18px monospace;border:1px solid #888;white-space:pre-wrap;outline:none';
@@ -2009,7 +2035,7 @@ setInterval(async () => {
   if (!held) focus();
   const c = await (await fetch('/cmd')).text();
   if (c === 'clear') { clear(); send(); }
-  else if (c === 'sync') { fetch('/t?sync=1', {method: 'POST', body: value()}); }
+  else if (c === 'sync') { const tl = JSON.stringify(TL); TL = []; await fetch('/tl', {method: 'POST', body: tl}); fetch('/t?sync=1', {method: 'POST', body: value()}); }
   else if (c === 'blur') { held = true; if (document.activeElement) document.activeElement.blur(); }
   else if (c.startsWith('raw:')) { focus(); insertRaw(c.slice(4)); held = false; send(); }
   else if (c === 'refocus') { focus(); held = false; }
@@ -2023,6 +2049,7 @@ if (!deferReady) fetch('/ready', {method: 'POST', body: '1'});
         web = self
         self.cmd = ""
         self.synced = None
+        self.timeline = []
         self.rects = {}
 
         class H(http.server.BaseHTTPRequestHandler):
@@ -2053,6 +2080,8 @@ if (!deferReady) fetch('/ready', {method: 'POST', body: '1'});
                 elif self.path == "/ev":
                     with open(str(out_file) + ".ev", "a", encoding="utf-8") as f:
                         f.write(body)
+                elif self.path == "/tl":
+                    web.timeline = json.loads(body)
                 elif self.path == "/rects":
                     web.rects = json.loads(body)
                 elif self.path == "/ready":
@@ -2194,6 +2223,36 @@ class _FxSite:
                          ta: [Math.round(r.x), Math.round(r.y), ta.style.pointerEvents]});
 })()"""
 
+    # Dòng thời gian của bài đang gõ (như `TL` của trang thử): chữ trên hàng có con trỏ mỗi lần terminal vẽ lại.
+    WATCH = """(() => {
+  if (window.__gtvTL) return 'có rồi';
+  const host = document.querySelector('.fx-wasm-host');
+  if (!host) return 'chưa có terminal';
+  const TL = window.__gtvTL = [];
+  const line = () => {
+    const cur = host.querySelector('.term-row .term-cursor');
+    if (!cur) return null;
+    let before = '';
+    const walk = n => {
+      for (const c of n.childNodes) {
+        if (c === cur) return true;
+        if (c.nodeType === 3) before += c.data;
+        else if (c.contains(cur)) { if (walk(c)) return true; }
+        else before += c.textContent;
+      }
+      return false;
+    };
+    walk(cur.closest('.term-row'));
+    const at = before.indexOf('\u2503');
+    return at < 0 ? null : before.slice(at + 1).replace(/^ /, '');
+  };
+  new MutationObserver(() => {
+    const v = line();
+    if (v !== null && (!TL.length || TL[TL.length - 1][1] !== v)) TL.push([Date.now(), v]);
+  }).observe(host, {childList: true, subtree: true, characterData: true, attributes: true});
+  return 'đã gắn';
+})()"""
+
     # Lượt đo (LAB_PROBE): ghi mọi sự kiện bàn phím / nhập liệu của trang thật (pha capture ở document, trước mọi trình xử lý của
     # trang), như trang thử `?ev=1`.
     LOG = """(() => {
@@ -2217,6 +2276,7 @@ class _FxSite:
         self.writes = 0
         self.note = "chưa nối được tới tab fx.sh"
         self.stop = False
+        self.timeline = []
         self.out_file, self.ready = out_file, ready
         import threading
         threading.Thread(target=self._run, daemon=True).start()
@@ -2299,6 +2359,10 @@ class _FxSite:
                         time.sleep(4)
                     time.sleep(0.3)
                     continue
+                cdp.evaluate(self.WATCH)
+                if self.cmd == "timeline":
+                    self.timeline = json.loads(cdp.evaluate("JSON.stringify((window.__gtvTL || []).splice(0))") or "[]")
+                    self.cmd = ""
                 if self.cmd == "reattach":
                     # Bỏ focus khỏi ô nhập của terminal: trình duyệt rời bộ gõ; vòng kế tiếp focus lại (gắn lại).
                     cdp.evaluate("document.activeElement && document.activeElement.blur()")
@@ -2348,6 +2412,12 @@ class _FxSite:
         for c in {cdp, self._bidi} - {None}:
             c.close()
         self.done = True
+
+    def take_timeline(self, seconds=3.0):
+        self.timeline, self.cmd = [], "timeline"
+        end = time.time() + seconds
+        while self.cmd == "timeline" and time.time() < end:
+            time.sleep(0.03)
 
     def wait_fresh(self, seconds=4.0):
         """Chờ tới khi dòng đang gõ được đọc lại ít nhất hai lần kể từ lúc gọi: con trỏ của terminal nhấp nháy, lúc nó tắt thì
@@ -2508,7 +2578,7 @@ def run_app_suite(app, only=None, tag=None):
                 clear_field(out_file, web)
                 if cold and browser and browser[0] != "safari" and web:
                     reattach(web)
-                mark = log_mark()
+                mark, pressed = log_mark(), key_mark()
                 ev_file = pathlib.Path(str(out_file) + ".ev")
                 ev_from = ev_file.stat().st_size if ev_file.exists() else 0
                 if app.startswith("swing"):
@@ -2542,6 +2612,7 @@ def run_app_suite(app, only=None, tag=None):
                     continue
                 if isinstance(web, _FxSite):
                     web.wait_fresh()
+                    web.take_timeline()
                     # Dòng đọc ra rỗng mà bài chờ có chữ: lúc đọc con trỏ của terminal đang tắt / trang vừa mất focus một nhịp
                     # (hộp thoại hệ thống bật lên — IME Lab 49998083677, ảnh chụp có đủ chữ): đọc lại thêm vài giây.
                     for _ in range(60):
@@ -2556,6 +2627,8 @@ def run_app_suite(app, only=None, tag=None):
                         r["sync"] = "trang không trả lời câu hỏi đọc lại"
                     else:
                         out_file.write_text(answer, encoding="utf-8")
+                if web:
+                    r["timeline"] = timeline(web, pressed)
                 got = read_text(out_file)
                 if expect is not None and "|" in expect and app.startswith("swing"):
                     got = f"{got}|{read_text(pathlib.Path(str(out_file) + '.title')) or ''}"
@@ -3069,6 +3142,10 @@ def main():
                      ("labMarkedProbe", os.environ.get("MARKED_PROBE") == "1")):
         sh(["defaults", "write", "com.gtv.inputmethod.GTV", flag, "-bool", "true"] if on
            else ["defaults", "delete", "com.gtv.inputmethod.GTV", flag])
+    # LAB_DEFAULTS="tên=giá trị …": công tắc riêng của một lượt đo / đối chứng, chỉ bản Debug đọc (vd. labGlyph=1).
+    for pair in os.environ.get("LAB_DEFAULTS", "").split():
+        name, value = pair.split("=", 1)
+        sh(["defaults", "write", "com.gtv.inputmethod.GTV", name, *(["-bool", "true"] if value == "1" else ["-string", value])])
     (L / "fd" / "suoddms-quickstart-6.0.23.tar").mkdir(parents=True, exist_ok=True)
     shutil.copy(HERE / "capture.py", L / "c.py")
     subprocess.run(["pbcopy"], input=PASTE, text=True, check=False)

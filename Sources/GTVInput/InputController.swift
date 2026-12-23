@@ -499,6 +499,21 @@ private final class ClientAdapter: TextClient {
         if usable(line) { lastLine = line }
         let took = clock() - start
         DebugLog.write("hỏi đồng bộ: sel=\(sel.location) dòng=(\(Int(line.origin.x)),\(Int(line.origin.y)),\(Int(line.width)),\(Int(line.height))) \(Int(lineTook * 1_000_000)) µs; ký tự ở điểm=\(index == NSNotFound ? -1 : index) \(Int(indexTook * 1_000_000)) µs\(indexFirst ? " [hỏi điểm trước]" : "")")
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "labGlyph"), sel.length == 0 {
+            // Lượt đo của IME Lab: chữ đứng ngay trước con trỏ (và chữ đầu ô) có nằm trên màn hình không — hỏi thẳng trang.
+            func glyph(_ at: Int) -> String {
+                var actual = NSRange(location: NSNotFound, length: 0)
+                let t = clock()
+                let r = client.firstRect(forCharacterRange: NSRange(location: at, length: 1), actualRange: &actual)
+                let us = Int((clock() - t) * 1_000_000)
+                let a = actual.location == NSNotFound ? "-" : "\(actual.location)+\(actual.length)"
+                return "\(at)+1 → (\(r.origin.x),\(r.origin.y),\(r.size.width),\(r.size.height)) thật \(a) \(us) µs"
+            }
+            let own = sel.location > 0 ? glyph(sel.location - 1) : "-"
+            DebugLog.write("đo chỗ chữ: sel=\(sel.location) con trỏ (\(line.origin.x),\(line.origin.y),\(line.width),\(line.height)); trước con trỏ \(own); đầu ô \(glyph(0))")
+        }
+        #endif
         // Chromium bỏ cuộc sau 1,5 s nếu trang treo (trả về "không tìm thấy"), và trả về ngay "không tìm thấy" khi điểm hỏi không
         // rơi vào trang nào: cả hai đều không phải câu trả lời của trang.
         let ok = usable(line) && index != NSNotFound && took < 1.0
