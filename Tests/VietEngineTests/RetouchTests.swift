@@ -1,0 +1,523 @@
+import XCTest
+@testable import VietEngine
+
+/// Quay lại sửa một từ đã gõ xong, và các ca người rà độc lập tìm ra ngày 2026-12-23 (mỗi ca đã hỏng ở bản đang làm trước khi được sửa).
+final class RetouchTests: XCTestCase {
+    private func type(_ m: InputMethod, gecko: Bool, text: String = "", _ body: (ChromiumField) -> Void) -> String {
+        let f = ChromiumField()
+        f.gecko = gecko
+        f.canSettle = !gecko
+        f.showsPlace = true
+        f.options.method = m
+        if !text.isEmpty {
+            f.pageSet(text)
+            f.tick(1500)
+        }
+        body(f)
+        f.finish()
+        f.idle()
+        return f.text
+    }
+
+    /// "bàn" thành "bác": nghỉ một lúc rồi ⌫, gõ dấu cách rồi ⌫⌫, hay lùi bằng mũi tên — cách nào cũng vậy (1.15.7 chỉ sai vài cách).
+    func testNewFinalConsonantAfterAnyWayBack() {
+        for gecko in [false, true] {
+            for (m, word, keys, want) in [(InputMethod.vni, "ba2n", "c1", "bác"), (.telex, "banf", "cs", "bác"), (.vni, "ho3i", "c5", "học"), (.vni, "la4nh", "", "lãn"),
+                                          (.vni, "ba2n", "ch1", "bách"), (.vni, "ba2n", "o1", "báo"), (.vni, "ba2n", "ng1", "báng"), (.vni, "ba2n", "c61", "bấc")] {
+                XCTAssertEqual(type(m, gecko: gecko) { $0.type(word); $0.finish(); $0.tick(1300); $0.type("⌫" + keys) }, want, "\(word) nghỉ ⌫\(keys) gecko \(gecko)")
+                XCTAssertEqual(type(m, gecko: gecko) { $0.type(word + " ⌫⌫" + keys) }, want, "\(word) cách ⌫⌫\(keys) gecko \(gecko)")
+                XCTAssertEqual(type(m, gecko: gecko) { $0.type(word + "⌫" + keys) }, want, "\(word)⌫\(keys) gecko \(gecko)")
+                XCTAssertEqual(type(m, gecko: gecko) { $0.type(word + " ←⌫" + keys) }, want + " ", "\(word) ←⌫\(keys) gecko \(gecko)")
+            }
+        }
+    }
+
+    /// Từ đầu tiên của một dòng không phải dòng đầu (chuỗi không bắt đầu ở đầu ô): ⌫ một chữ, hay lùi rồi tới bằng mũi tên, xong gõ dấu. Tới 1.15.7 ra "lớ2" ở mọi ô
+    /// nhiều dòng; trình soạn Slate (Discord) thì cả dòng đầu cũng vậy — trước chữ của nó luôn có một dấu xuống dòng.
+    func testRetouchingTheFirstWordOfALaterLine() {
+        for gecko in [false, true] {
+            for (keys, want) in [("lo71n ⌫⌫2 ", "lờ "), ("lo71n ←⌫2", "lờ "), ("lo71n x←←←→2", "lờn x"), ("lo71n ←2", "lờn "), ("cha2o ⌫⌫o1 ", "cháo "), ("lo71n⌫⌫o72n ", "lờn ")] {
+                XCTAssertEqual(type(.vni, gecko: gecko) { $0.type("a\n" + keys) }, "a\n" + want, "\(keys) gecko \(gecko)")
+                XCTAssertEqual(type(.vni, gecko: gecko) { $0.type("a\n\n" + keys) }, "a\n\n" + want, "\(keys) dòng trống, gecko \(gecko)")
+            }
+        }
+    }
+
+    /// "ưo" có chữ theo sau thì bộ gõ tự thêm móc thành "ươ". Phím móc gõ sau đó là gõ cho chữ o, không phải để bỏ móc: gõ nhầm một chữ rồi ⌫ gõ tiếp, hay gõ mỗi
+    /// nguyên âm một phím móc mà phím thứ hai tới muộn. Gõ thêm lần nữa thì mới là bỏ móc.
+    func testTheHornKeyConfirmsAnAutomaticHorn() {
+        for (m, keys, want) in [(InputMethod.telex, "truwot⌫wsc", "trước"), (.vni, "tru7ot⌫71c", "trước"), (.telex, "dduwop⌫wjc", "được"), (.vni, "d9u7op⌫75c", "được"),
+                                (.telex, "nguwoiwf", "người"), (.vni, "ngu7oi72", "người"), (.telex, "luwotwj", "lượt"), (.telex, "nguwowif", "người"), (.telex, "nguoiwf", "người")] {
+            var o = EngineOptions()
+            o.method = m
+            let e = Engine(options: o)
+            for ch in keys { if ch == "⌫" { _ = e.backspace() } else { _ = e.process(ch) } }
+            XCTAssertEqual(e.finishWord().text, want, keys)
+            for gecko in [false, true] { XCTAssertEqual(type(m, gecko: gecko) { $0.type(keys + " ") }, want + " ", "\(keys) gecko \(gecko)") }
+        }
+        // Hai phím móc đã gõ cho cả hai chữ rồi thì phím nữa vẫn là bỏ móc, như trước.
+        for (m, keys, want) in [(InputMethod.telex, "muownsw", "muownsw"), (.vni, "muo77n", "muo7n"), (.telex, "nguwoiww", "nguoiw")] {
+            var o = EngineOptions()
+            o.method = m
+            let e = Engine(options: o)
+            for ch in keys { _ = e.process(ch) }
+            XCTAssertEqual(e.finishWord().text, want, keys)
+        }
+    }
+
+    /// Gõ tiếp ngay sau một từ đã xong mà cả hai không còn là một âm tiết: phần gõ thêm là một từ mới, từ cũ giữ nguyên chữ — kể cả khi chữ gõ thêm đã kéo dấu
+    /// thanh của nó đi ("hòa" + "ch").
+    func testNewWordStuckToAFinishedOne() {
+        for gecko in [false, true] {
+            for (keys, want) in [("ba2n ⌫⌫cha2o ", "bàchào "), ("hoa2 ⌫cha2o ", "hòachào "), ("hoa2 ⌫nga2y ", "hòangày "), ("toa1n ⌫⌫cho1 ", "toáchó "), ("ba2 ⌫c ", "bàc "),
+                                 ("hoa2 ⌫ch1 ", "hoách "), ("ha2 ⌫no65i ", "hànội ")] {
+                XCTAssertEqual(type(.vni, gecko: gecko) { $0.type(keys) }, want, "\(keys) gecko \(gecko)")
+            }
+        }
+    }
+
+    /// Click giữa câu rồi ⌫: lúc chữ kế tiếp tới thì trang chưa kịp xác nhận con trỏ, nhưng chữ ấy vẫn là phần cuối của từ đứng ngay trước nó.
+    func testClickThenBackspaceThenANewLetterWithATone() {
+        for (keys, want) in [("o1 ", "tôi báo  rồi"), ("c1 ", "tôi bác  rồi"), ("ng1 ", "tôi báng  rồi"), ("cha2o ", "tôi bàchào  rồi"), ("⌫a6n1 ", "tôi bấn  rồi"), (" a1 ", "tôi bà á  rồi")] {
+            for step in [60.0, 110, 200] {
+                let got = type(.vni, gecko: false, text: "tôi bàn rồi") { f in
+                    f.stepMS = step
+                    f.click(at: 7)
+                    f.tick(400)
+                    f.backspace(gap: .bypassed)
+                    f.type(keys)
+                }
+                XCTAssertEqual(got, want, "⌫\(keys) nhịp \(step)")
+            }
+        }
+    }
+
+    /// Con trỏ đã lùi vào giữa chữ vừa gõ rồi tới lại: trang chậm còn đang ở lúc con trỏ lùi thì đó là trạng thái cũ, không phải ai đó click về trước.
+    func testArrowsBackAndForthOnASlowFirefoxPage() {
+        for lag in 0...6 {
+            for (keys, want) in [(" ←→keoj ", " kẹo "), ("la ←→keoj ", "la kẹo "), ("xin ←←←→→→chaof ", "xin chào ")] {
+                XCTAssertEqual(type(.telex, gecko: true) { $0.lag = lag; $0.stepMS = 110; $0.type(keys) }, want, "\(keys) trễ \(lag)")
+            }
+        }
+    }
+
+    /// Firefox, trang còn đang xử lý các phím cũ lúc tay đã nghỉ hơn một giây: chữ gõ tiếp phải đứng sau tất cả.
+    func testTypingOnWhileFirefoxIsStillBehind() {
+        for lag in [0, 3, 8, 12] {
+            let got = type(.telex, gecko: true) { f in
+                f.type("cuwar hoanf ")
+                f.lag = lag
+                f.stepMS = 90
+                f.type("sex⌫⌫")
+                f.now += 1.2                 // (chỉ đồng hồ đi: trang chưa báo thêm gì)
+                f.type("thaays ")
+            }
+            XCTAssertEqual(got, "cửa hoàn thấy ", "trễ \(lag)")
+        }
+    }
+
+    // MARK: Chromium, ô nuốt phím
+
+    private struct Cache {
+        var text = "", caret = 0, place = 0
+        mutating func guess(_ t: String) { text.insert(contentsOf: t, at: text.index(text.startIndex, offsetBy: place)); caret = place + t.count }
+        mutating func report(_ t: String) { text = t; caret = t.count; place = caret }
+        func read(_ at: Int, _ n: Int) -> String? {
+            guard at >= 0, at + n <= text.count else { return nil }
+            return String(text.dropFirst(at).prefix(n))
+        }
+    }
+
+    /// Tin nhắn có dấu vừa gửi đi (trang xoá trắng ô): ô trống ấy không phải là "chữ thay không nằm lại", nên từ đầu của tin sau không bị để nguyên phím.
+    func testSentMessageIsNotAFieldThatDropsReplacements() {
+        var w = SwallowedKeysWatch(), c = Cache(), now = 10.0
+        func key(_ t: String?, enter: Bool = false) {
+            now += 0.11
+            w.settled(at: now - 0.05)
+            if !w.skips(now: now) { w.keyBegan(caret: c.caret, now: now) { c.read($0, $1) } }
+            if let t { c.report(c.text + t) }
+            w.keyEnded(inserted: t, keepsFocus: enter, enter: enter)
+        }
+        for ch in "cha" { key(String(ch)) }
+        XCTAssertTrue(w.keepsText)
+        w.replaced(at: 2, length: 1, with: "à")
+        c.report("chà")
+        key(nil, enter: true)
+        c.report("")
+        key("U")
+        w.settled(at: now + 0.05)
+        now += 0.11
+        w.keyBegan(caret: c.caret, now: now) { c.read($0, $1) }
+        XCTAssertFalse(w.rangesPrint)
+        XCTAssertEqual(w.verdict(typedBefore: true, caretUnmoved: false), false)
+    }
+
+    /// Mới gõ một chữ ở terminal trong trang thì sang ứng dụng khác: lúc về, chữ kế tiếp nằm TRƯỚC nó trong bộ đệm — vẫn là một cặp ngược.
+    func testOneLetterBeforeLeavingTheTerminal() {
+        for (first, count) in [("q", 1), ("j", 4)] {
+            var w = SwallowedKeysWatch(), c = Cache(), now = 10.0
+            func key(_ t: String) {
+                now += 0.11
+                w.settled(at: now - 0.05)
+                w.keyBegan(caret: c.caret, now: now) { c.read($0, $1) }
+                c.guess(t)
+                w.keyEnded(inserted: t)
+            }
+            for _ in 0..<count { key(first) }
+            w.reset()
+            now += 1.5
+            key("c")
+            XCTAssertFalse(w.provenNow)
+            now += 0.11
+            w.settled(at: now - 0.05)
+            w.keyBegan(caret: c.caret, now: now) { c.read($0, $1) }
+            XCTAssertTrue(w.provenNow, "\(first) × \(count)")
+        }
+        // Ô thường: chữ kế tiếp nằm sau.
+        var w = SwallowedKeysWatch(), c = Cache()
+        c.report("q")
+        w.keyBegan(caret: 1, now: 1) { c.read($0, $1) }
+        w.keyEnded(inserted: "q")
+        w.reset()
+        w.keyBegan(caret: c.caret, now: 3) { c.read($0, $1) }
+        c.report("qc")
+        w.keyEnded(inserted: "c")
+        w.settled(at: 3.05)
+        w.keyBegan(caret: c.caret, now: 3.11) { c.read($0, $1) }
+        XCTAssertFalse(w.proven)
+    }
+
+    /// xterm.js: "D9a" mà ô chỉ có "Da" — chưa đủ là bằng chứng (ô tên tự bỏ chữ số cũng vậy) nhưng không được gọi nó là ô thường.
+    func testMissingDigitKeepsTheQuestionOpen() {
+        var w = SwallowedKeysWatch(), c = Cache(), now = 10.0
+        func begin() {
+            now += 0.11
+            w.settled(at: now - 0.05)
+            w.keyBegan(caret: c.caret, now: now) { c.read($0, $1) }
+        }
+        begin(); c.report("D"); w.keyEnded(inserted: "D")
+        begin(); w.keyEnded(inserted: "9")          // (trang nhận rồi in ở terminal, ô không đổi)
+        begin()
+        XCTAssertNil(w.verdict(typedBefore: true, caretUnmoved: false))
+        c.guess("a"); w.keyEnded(inserted: "a")
+        begin()
+        XCTAssertNil(w.verdict(typedBefore: true, caretUnmoved: false))
+        XCTAssertFalse(w.proven)
+    }
+
+    // MARK: Firefox
+
+    private func looks(_ w: inout GeckoSwallowWatch, _ text: String, _ now: Double) -> Bool {
+        w.looksLikeXterm(caret: text.count, now: now) { at, n in at + n <= text.count ? String(text.dropFirst(at).prefix(n)) : nil }
+    }
+
+    /// Bôi đen "2 giờ" rồi gõ "3 gio7" trên trang chậm: lần xem đầu tiên có con trỏ tới sau khi đã gõ, nên không biết trong ô có gì — không được coi là xterm.js.
+    func testTypingOverASelectionProvesNothing() {
+        var w = GeckoSwallowWatch(), now = 5.0
+        for ch in "3 g" {
+            _ = w.looksLikeXterm(caret: nil, now: now) { _, _ in nil }
+            w.keyBegan(cacheEmpty: false, now: now)
+            w.received(String(ch), composed: false)
+            w.keyEnded(.rawText, letter: ch.isLetter, now: now)
+            now += 0.075
+        }
+        for (shown, ch) in [("họp lúc 3", "i"), ("họp lúc 3", "o"), ("họp lúc 3 ", "7"), ("họp lúc 3 g", "2")] {
+            XCTAssertFalse(looks(&w, shown, now), shown)
+            w.keyBegan(cacheEmpty: false, now: now)
+            w.received(ch, composed: false)
+            w.keyEnded(.rawText, letter: true, now: now)
+            now += 0.075
+        }
+        XCTAssertFalse(w.latched)
+    }
+
+    /// Ngay sau ⏎ chữ mất có thể vì ô chat xoá trắng muộn. Qua nửa giây thì tính lại, và chữ hoa còn đứng ở đầu ô là bằng chứng nó không hề bị xoá.
+    func testProofComesBackHalfASecondAfterEnter() {
+        var w = GeckoSwallowWatch(), now = 5.0, field = ""
+        func key(_ ch: Character) -> Bool {
+            let xterm = looks(&w, field, now)
+            w.keyBegan(cacheEmpty: xterm || field.isEmpty, caretAhead: false, now: now)
+            if ch == "\r" {
+                w.lineEnded()
+                w.keyEnded(.lineEnd, now: now)
+            } else {
+                w.received(String(ch), composed: false)
+                w.keyEnded(.rawText, letter: ch.isLetter, now: now)
+                if ch == " " || ch.isUppercase { field.append(ch) }
+            }
+            now += 0.11
+            return xterm
+        }
+        var proof: [Bool] = []
+        for ch in "\rD9u1ng r" { proof.append(key(ch)) }
+        XCTAssertFalse(proof.dropLast().contains(true))
+        XCTAssertTrue(proof.last!, "dấu cách hiện ra mà các chữ gõ trước nó thì không")
+    }
+
+    // MARK: Bằng chứng theo thứ tự (2026-12-23, tối)
+
+    private struct Keys {
+        var w = SwallowedKeysWatch(), c = Cache(), now = 10.0
+        mutating func begin(settled: Bool = true) {
+            now += 0.11
+            if settled { w.settled(at: now - 0.05) }
+            let cache = c
+            if !w.skips(now: now) { w.keyBegan(caret: c.caret, now: now) { cache.read($0, $1) } }
+        }
+    }
+
+    /// Khung chat của VS Code đang có sẵn "chợ ": ⌫ xoá thật một chữ trang đã báo — ô giữ chữ, nên "3" ra "chở" ngay. Terminal không đổi gì ở ⌫; ô vừa bị xoá trắng
+    /// hay mất một chữ trình duyệt đoán thì không nói lên gì.
+    func testDeletingReportedTextProvesAnOrdinaryField() {
+        var k = Keys()
+        k.c.report("chợ ")
+        k.begin()
+        k.w.keyEnded(inserted: nil, keepsFocus: true)
+        k.c.report("chợ")
+        k.begin()
+        XCTAssertTrue(k.w.keepsText)
+        XCTAssertEqual(k.w.verdict(typedBefore: true, caretUnmoved: true), false)
+
+        var gone = Keys()                               // "X" ở xterm.js, sang ứng dụng khác rồi về, ⌫: ô rỗng
+        gone.c.report("X")
+        gone.begin()
+        gone.w.keyEnded(inserted: nil, keepsFocus: true)
+        gone.c.report("")
+        gone.begin()
+        XCTAssertFalse(gone.w.keepsText)
+
+        var guess = Keys()                              // "X a": chữ "a" chỉ là chữ đoán, trang báo muộn "X "
+        guess.c.report("X ")
+        guess.begin()
+        guess.c.guess("a")
+        guess.w.keyEnded(inserted: "a")
+        guess.begin(settled: false)
+        guess.w.keyEnded(inserted: nil, keepsFocus: true)
+        guess.c.report("X ")
+        guess.begin(settled: false)
+        XCTAssertFalse(guess.w.keepsText)
+    }
+
+    /// Khung chat của VS Code đang có sẵn "lúc họp", click sau "lúc", 5: chữ rơi đúng chỗ con trỏ mà sau con trỏ còn chữ. Chữ đoán chồng lên nhau ở terminal thì không
+    /// bao giờ rơi đúng đó.
+    func testTextAfterTheCaretProvesAnOrdinaryField() {
+        var k = Keys()
+        k.c.report("lúc họp")
+        k.c.caret = 3
+        k.c.place = 3
+        k.begin()
+        k.c.guess("5")
+        k.w.keyEnded(inserted: "5")
+        k.begin()
+        XCTAssertTrue(k.w.keepsText)
+
+        var t = Keys()                                  // terminal kiểu wterm: gõ "ls" từ trước bằng bộ gõ khác, "s|l"
+        t.c.guess("l")
+        t.c.guess("s")
+        t.begin()
+        t.c.guess("d")
+        t.w.keyEnded(inserted: "d")
+        t.begin()
+        XCTAssertFalse(t.w.keepsText)
+    }
+
+    /// xterm.js trên Chromium: "ls", ⏎, rồi "O73" gõ ngay — chữ hoa đầu dòng còn đứng đầu ô nên ô không hề bị xoá từ đó: bằng chứng của dòng trước còn nguyên.
+    func testCapitalRightAfterEnterKeepsTheProof() {
+        var k = Keys()
+        for ch in "ls" {
+            k.begin()
+            k.c.guess(String(ch))
+            k.w.keyEnded(inserted: String(ch))
+        }
+        k.begin()
+        XCTAssertTrue(k.w.provenNow)
+        k.w.keyEnded(inserted: nil, keepsFocus: true, enter: true)
+        k.begin()
+        k.w.keyEnded(inserted: "O")
+        k.c.report("O")
+        k.begin()
+        XCTAssertTrue(k.w.provenNow)
+    }
+
+    /// Trang vừa hết khựng: hai lần thay có vùng đi liền nhau, terminal in cả hai rồi báo ô rỗng hai lần — lần sau không phải trang tự báo chữ. Còn dấu cách đứng một
+    /// mình thì có thể là của xterm.js, nơi chữ thay chưa hề được in.
+    func testTwoReplacementsAreAnsweredTwice() {
+        var k = Keys()
+        k.begin()
+        k.c.guess("d")
+        k.w.keyEnded(inserted: "d")
+        for (at, text) in [(0, "đ"), (1, "ư")] {
+            k.begin(settled: false)
+            k.w.replaced(at: at, length: 1, with: text)
+            k.w.keyEnded(inserted: nil, transparent: true)
+        }
+        k.c.report("")
+        k.begin(settled: false)
+        XCTAssertTrue(k.w.rangesPrint)
+        XCTAssertFalse(k.w.pageReported)
+        k.c.guess("o")
+        k.w.keyEnded(inserted: "o")
+        k.begin(settled: false)
+        k.c.guess("n")
+        k.w.keyEnded(inserted: "n")
+        k.c.report("")
+        k.begin(settled: false)
+        XCTAssertFalse(k.w.pageReported)
+
+        var x = Keys()
+        x.begin()
+        x.c.guess("w")
+        x.w.keyEnded(inserted: "w")
+        x.begin(settled: false)
+        x.w.replaced(at: 1, length: 1, with: "wq")
+        x.w.keyEnded(inserted: " ", passed: true)
+        x.c.report(" ")
+        x.begin(settled: false)
+        XCTAssertFalse(x.w.rangesPrint)
+    }
+
+    /// fx.sh ở Zen: chữ cái của lần dò hiện ra một mình trong ô rồi mất. Đó là terminal nhận chữ, không phải trang tự xoá trắng ô — tưởng nhầm thì "tooi" nằm nguyên phím.
+    func testTheProbeLetterVanishingIsNotAClearedField() {
+        var w = GeckoSwallowWatch(), now = 5.0
+        _ = looks(&w, "", now)
+        w.keyBegan(cacheEmpty: true, caretAhead: false, now: now)
+        w.received("t", composed: false)
+        w.keyEnded(.rawText, letter: true, now: now)
+        now += 0.15
+        _ = looks(&w, "", now)
+        w.keyBegan(cacheEmpty: true, caretAhead: false, now: now)
+        XCTAssertNotNil(w.probeWanted("o", eager: false, bothWays: true, now: now))
+        w.received("o", composed: true)
+        w.keyEnded(.rawText, letter: true, now: now)
+        w.probeCommitted()
+        var asked = 0                                   // chữ ấy mất ngay giữa hai câu hỏi của cùng một lần xem
+        _ = w.looksLikeXterm(caret: 1, now: now + 0.035) { _, _ in
+            asked += 1
+            return asked == 1 ? "o" : nil
+        }
+        _ = w.read(head: "o")
+        _ = w.read(head: nil, caretAhead: false)
+        now += 0.075
+        _ = looks(&w, "", now)
+        w.keyBegan(cacheEmpty: true, caretAhead: false, now: now)
+        XCTAssertFalse(w.wiped)
+        XCTAssertTrue(w.latched)
+    }
+
+    /// xterm.js ở Firefox: "D" gõ ngay sau ⏎ còn đứng đầu ô, thứ bộ gõ đưa sau nó cũng còn, mà "ươ" gõ ở giữa thì không có: ô không giữ chữ, khỏi chờ nửa giây.
+    func testCapitalAtTheStartProvesTheTerminalRightAfterEnter() {
+        var w = GeckoSwallowWatch(), now = 5.0
+        _ = looks(&w, "", now)
+        w.keyBegan(cacheEmpty: true, caretAhead: false, now: now)
+        w.lineEnded()
+        w.keyEnded(.lineEnd, now: now)
+        now += 0.08
+        var field = ""
+        for ch in "Du" {
+            _ = looks(&w, field, now)
+            w.keyBegan(cacheEmpty: field.isEmpty, caretAhead: false, now: now)
+            w.received(String(ch), composed: false)
+            w.keyEnded(.rawText, letter: true, now: now)
+            if ch == "D" { field = "D" }
+            now += 0.08
+        }
+        XCTAssertFalse(looks(&w, field, now))
+        w.keyBegan(cacheEmpty: false, now: now)
+        w.replacedBothWays(at: 1, length: 1, marks: "x\u{7f}\u{7f}", with: "ư")
+        w.keyEnded(.keepsFocus, now: now)
+        now += 0.08
+        w.received(" ", composed: false)
+        XCTAssertTrue(looks(&w, "D ", now))
+        XCTAssertTrue(w.latched)
+    }
+
+    /// Một phím đi thẳng ở Firefox; `field`: thứ trang đã báo lúc phím tới.
+    private func press(_ w: inout GeckoSwallowWatch, _ ch: String, field: String, _ now: Double) {
+        let xterm = looks(&w, field, now)
+        w.keyBegan(cacheEmpty: xterm || field.isEmpty, ownAlone: !xterm && w.echoes(field), caretAhead: false, now: now)
+        if xterm { w.typesIntoXterm() }
+        w.received(ch, composed: false)
+        w.keyEnded(.rawText, letter: ch.first!.isLetter, now: now)
+    }
+
+    /// Ô chat Firefox trên trang rất chậm: chữ cái của lần dò vừa hiện ra trong ô thì con trỏ cũng dời theo nó. "Con trỏ dời mà ô vẫn trống" không dùng được ở đây — ô
+    /// thường từng bị coi là terminal và nhận ký tự xoá ("Ăn", ⏎, "DDeer beeps ").
+    func testCaretMovingWithTheProbeLetterIsNoTerminal() {
+        for shown in ["", "D"] {
+            var w = GeckoSwallowWatch(), now = 5.0
+            _ = looks(&w, "", now)
+            w.keyBegan(cacheEmpty: true, caretAhead: false, now: now)
+            XCTAssertNil(w.caretSeen(x: 100, y: 10, height: 16, empty: true, now: now))
+            w.received("D", composed: true)
+            w.keyEnded(.rawText, letter: true, now: now)
+            w.interrupted()                             // (chữ ấy là chữ của bộ gõ, trang chưa báo gì)
+            now += 0.1
+            w.keyBegan(cacheEmpty: shown.isEmpty, ownAlone: !shown.isEmpty, caretAhead: false, now: now)
+            _ = w.caretSeen(x: 109, y: 10, height: 16, empty: true, now: now)
+            let verdict = w.caretSeen(x: 109, y: 10, height: 16, empty: true, now: now + 0.03)
+            XCTAssertEqual(verdict == .swallow, shown.isEmpty, "trong ô: \(shown.debugDescription)")
+            XCTAssertEqual(w.latched, shown.isEmpty)
+        }
+    }
+
+    /// Trang chậm đến mức sổ của bộ gõ không còn khớp với gì trong ô: một chữ thường gõ thẳng mà hiện ra vẫn đủ để biết ô giữ chữ.
+    func testAPlainLetterInTheFieldProvesItKeepsText() {
+        var w = GeckoSwallowWatch(), now = 5.0
+        for ch in ["o", "w"] {
+            press(&w, ch, field: "", now)
+            now += 0.1
+        }
+        w.replacedBothWays(at: 0, length: 2, marks: "x\u{7f}\u{7f}\u{7f}", with: "ơ")
+        press(&w, "n", field: "", now)
+        w.changedOtherwise()                            // (không còn tính được trong ô có gì)
+        XCTAssertFalse(looks(&w, "ơ", now + 0.1))       // chữ của bộ gõ: chưa nói lên gì
+        XCTAssertTrue(w.undecided)
+        XCTAssertFalse(looks(&w, "ơn", now + 0.2))
+        XCTAssertTrue(w.lettersSeen)
+        XCTAssertFalse(w.latched)
+    }
+
+    /// Gõ vài chữ lúc trang đang tải, trang khởi động xong tự xoá trắng ô (Firefox không cho thấy gì cả), nghỉ tay rồi gõ tiếp: ô chỉ có chữ hoa và dấu cách của phần
+    /// gõ tiếp là vì các chữ trước đã bị xoá, không phải vì nó là terminal. Ô thật là terminal thì chữ gõ SAU lúc nghỉ cũng thiếu.
+    func testLettersLostInAPauseAreNoEvidence() {
+        for terminal in [false, true] {
+            var w = GeckoSwallowWatch(), now = 5.0
+            for ch in ["a", "n"] {
+                press(&w, ch, field: "", now)
+                now += 0.1
+            }
+            now += 1
+            press(&w, "A", field: "", now)
+            press(&w, " ", field: "A", now + 0.1)
+            press(&w, "b", field: "A ", now + 0.2)
+            XCTAssertFalse(w.latched, "terminal \(terminal)")
+            press(&w, " ", field: terminal ? "A " : "A b", now + 0.3)
+            press(&w, "c", field: terminal ? "A  " : "A b ", now + 0.4)
+            XCTAssertEqual(w.keepsSome, terminal)
+            XCTAssertEqual(w.lettersSeen, !terminal)
+        }
+    }
+
+    /// Còn sót ký tự xoá trong một ô thường của trang rất chậm: dọn khi mọi chữ đã đứng yên, không dọn theo vị trí lúc trang còn đang nhận dần (từng làm con trỏ
+    /// nhảy vào giữa câu).
+    func testStraysAreCleanedOnlyOnceTheTextIsStill() {
+        var w = GeckoSwallowWatch(), now = 5.0
+        press(&w, "d", field: "", now)
+        w.replacedBothWays(at: 0, length: 1, marks: "x\u{7f}\u{7f}", with: "đ")
+        func litter(_ text: String, _ now: Double) -> String? {
+            let units = Array(text.utf16)
+            return w.litter(caret: units.count, now: now) { at, count in
+                at >= 0 && at + count <= units.count ? String(decoding: units[at..<(at + count)], as: UTF16.self) : nil
+            }
+        }
+        var text = "dx\u{7f}\u{7f}đ"
+        for ch in "ang hieu" {                           // trang nhận dần, 150 ms một chữ
+            XCTAssertNil(litter(text, now))
+            text.append(ch)
+            now += 0.15
+        }
+        XCTAssertNil(litter(text, now))
+        XCTAssertNil(litter(text, now + 0.2))
+        XCTAssertEqual(litter(text, now + 0.4), text)
+    }
+}
