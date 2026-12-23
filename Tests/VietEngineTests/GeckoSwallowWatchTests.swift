@@ -629,7 +629,7 @@ final class GeckoSwallowWatchTests: XCTestCase {
 /// `swallow`: trang kiểu fx.sh — phím thường và chữ chốt được gửi cho ứng dụng trong terminal (ký tự xoá xoá một ký tự), ô
 /// nhập không bao giờ giữ gì ngoài chữ đang soạn. Không thì là ô thường giữ chữ.
 /// Phần nối bộ theo dõi với phiên gõ làm đúng như `InputController`.
-private final class GeckoPage: TextClient {
+final class GeckoPage: TextClient {
     let session = Session()
     var options = EngineOptions()
     var swallow: Bool
