@@ -1,0 +1,118 @@
+import XCTest
+@testable import VietEngine
+
+/// Bảng THAO TÁC × LOẠI Ô: ⌫, đổi dấu, gõ tiếp một từ đã xong… phải ra cùng một chữ ở mọi nơi. Ô văn bản đọc lại được chữ từ chính nó; terminal
+/// thì không cho đọc gì — tới 1.15.7, ⌫ lùi qua dấu cách về từ trước rồi gõ phím dấu ra "chào1" ở mọi terminal.
+final class EditingMatrixTests: XCTestCase {
+    /// (tên, VNI, Telex, chữ phải có)
+    static let rows: [(String, String, String, String)] = [
+        ("dấu cuối từ", "chao2 ", "chaof ", "chào "),
+        ("dấu giữa từ", "cha2o ", "chafo ", "chào "),
+        ("đổi dấu trong từ", "cha2o1 ", "chafos ", "cháo "),
+        ("bỏ dấu trong từ", "cha2o0 ", "chafoz ", "chao "),
+        ("gõ sai một chữ, ⌫, gõ tiếp", "cha2p⌫o ", "chafp⌫o ", "chào "),
+        ("⌫ một chữ rồi đổi dấu", "cha2o⌫o1 ", "chafo⌫os ", "cháo "),
+        ("⌫ hết từ rồi gõ lại", "cha2o⌫⌫⌫⌫to6i ", "chafo⌫⌫⌫⌫tooi ", "tôi "),
+        ("⌫ dấu cách rồi thêm dấu", "chao ⌫2 ", "chao ⌫f ", "chào "),
+        ("⌫ dấu cách rồi đổi dấu", "cha2o ⌫1 ", "chafo ⌫s ", "cháo "),
+        ("⌫ dấu cách rồi bỏ dấu", "cha2o ⌫0 ", "chafo ⌫z ", "chao "),
+        ("⌫ dấu cách và một chữ rồi gõ lại có dấu", "cha2o ⌫⌫o1 ", "chafo ⌫⌫os ", "cháo "),
+        ("⌫ dấu cách rồi thêm chữ", "to6 ⌫i ", "too ⌫i ", "tôi "),
+        ("⌫ qua cả từ sau, đổi dấu từ trước", "cha2o ba5n⌫⌫⌫⌫1 ", "chafo bajn⌫⌫⌫⌫s ", "cháo "),
+        ("⌫ qua hai từ, đổi dấu", "to6i d9i ho5c⌫⌫⌫⌫⌫⌫⌫1 ", "tooi ddi hojc⌫⌫⌫⌫⌫⌫⌫s ", "tối "),
+        ("hai dấu cách, ⌫⌫, đổi dấu", "cha2o  ⌫⌫1 ", "chafo  ⌫⌫s ", "cháo "),
+        ("dấu phẩy, ⌫, đổi dấu", "cha2o,⌫1 ", "chafo,⌫s ", "cháo "),
+        ("số sau từ, ⌫⌫, đổi dấu", "cha2o ba5n 2⌫⌫1 ", "chafo bajn 2⌫⌫s ", "chào bán "),
+        ("⌫ hết dòng rồi gõ", "d9i ⌫⌫⌫d9e6m2 ", "ddi ⌫⌫⌫ddeemf ", "đềm "),
+        ("câu dài, ⌫ giữa câu", "ho6m nay to6i d9i ho5c ⌫⌫⌫⌫ho5p ", "hoom nay tooi ddi hojc ⌫⌫⌫⌫hojp ", "hôm nay tôi đi họp "),
+        ("từ tiếng Anh, ⌫ về từ Việt, đổi dấu", "cha2o hello⌫⌫⌫⌫⌫⌫1 ", "chafo hello⌫⌫⌫⌫⌫⌫s ", "cháo "),
+        ("gõ nhầm dấu cách giữa từ", "vie6 ⌫t5 ", "viee ⌫tj ", "việt "),
+        ("gõ nhầm dấu cách trước phụ âm cuối", "d9uo7 ⌫c5 ", "dduow ⌫cj ", "được "),
+        ("gõ nhầm chữ cuối, dấu cách, ⌫⌫", "cha2op ⌫⌫ ", "chafop ⌫⌫ ", "chào "),
+        ("từ viết tắt, ⌫, gạch chữ d", "HD ⌫9 ", "HD ⌫D ", "HĐ "),
+        ("từ tiếng Anh, ⌫, thêm chữ", "user ⌫s ", "user ⌫s ", "users "),
+    ]
+
+    /// Mọi loại ô: gõ một chuỗi phím ("⌫": phím xoá), trả về chữ cuối cùng.
+    static let fields: [(name: String, type: (InputMethod, String) -> String)] = [
+        ("ô văn bản Cocoa", { m, keys in
+            let f = Field()
+            f.options.method = m
+            for k in keys { if k == "⌫" { f.backspace() } else { f.type(String(k)) } }
+            return f.text
+        }),
+        ("terminal (kitty, WezTerm, Rex, Muxy)", { m, keys in shell(.inline, m, keys) }),
+        ("terminal, không ký tự mồi", { m, keys in shell(.inlineBare, m, keys) }),
+        ("terminal trong ứng dụng Electron", { m, keys in shell(.inlineKeyed, m, keys) }),
+        ("Ghostty", { m, keys in ghostty(m, keys, gap: 0.09) }),
+        ("Ghostty, gõ nhanh hơn lần gửi", { m, keys in ghostty(m, keys, gap: 0.001) }),
+        ("iTerm2", { m, keys in
+            let t = ScreenTerminal()
+            t.options.method = m
+            for k in keys { t.press(k) }
+            return t.line
+        }),
+        ("iTerm2, shell in lại chậm", { m, keys in
+            let t = ScreenTerminal()
+            t.options.method = m
+            for (i, k) in keys.enumerated() { t.press(k, echoes: i % 3 == 2) }
+            t.echo()
+            return t.line
+        }),
+        ("Terminal của Apple (tự xử lý ⌫, không đưa cho bộ gõ)", { m, keys in apple(m, keys, echoes: { _ in true }) }),
+        ("Terminal của Apple, shell in lại chậm", { m, keys in apple(m, keys, echoes: { $0 % 3 == 2 }) }),
+        ("RustCord (đường phím)", { m, keys in KeyApp.typed(keys.replacingOccurrences(of: "⌫", with: "\u{8}"), method: m) }),
+        ("Java (JetBrains Runtime)", { m, keys in java(true, m, keys) }),
+        ("Java (JDK gốc, có trợ thủ)", { m, keys in java(false, m, keys) }),
+    ]
+
+    private static func shell(_ style: TerminalStyle, _ m: InputMethod, _ keys: String) -> String {
+        let t = Shell()
+        t.style = style
+        t.options.method = m
+        for k in keys { if k == "⌫" { t.backspace() } else { t.type(String(k)) } }
+        return t.text
+    }
+    /// ⌫ tới thẳng shell; bộ gõ chỉ biết có bấy nhiêu lần nhấn (`KeyWatch.unseenBackspaces`), lúc phím kế tiếp tới.
+    private static func apple(_ m: InputMethod, _ keys: String, echoes: (Int) -> Bool) -> String {
+        let t = ScreenTerminal()
+        t.options.method = m
+        var unseen = 0
+        for (i, k) in keys.enumerated() {
+            if k == "⌫" {
+                t.insertText("\u{7f}")
+                if echoes(i) { t.echo() }
+                t.tick(120)
+                unseen += 1
+                continue
+            }
+            let known = unseen == 0 || t.session.deletedUnseen(unseen, t, options: t.options)
+            unseen = 0
+            t.type(String(k), echoes: echoes(i), gap: known ? .none : .bypassed)
+        }
+        t.echo()
+        return t.line
+    }
+    private static func ghostty(_ m: InputMethod, _ keys: String, gap: Double) -> String {
+        let t = GhosttySim()
+        t.options.method = m
+        for k in keys { t.press(k == "⌫" ? .backspace : .char(k), gap: gap) }
+        t.wait(1)
+        return t.text
+    }
+    private static func java(_ jbr: Bool, _ m: InputMethod, _ keys: String) -> String {
+        let f = JavaDirectField(jbr: jbr, m)
+        f.type(keys.replacingOccurrences(of: "⌫", with: "<"))
+        return f.text
+    }
+
+    func testEveryEditingActionInEveryField() {
+        for field in Self.fields {
+            for row in Self.rows {
+                for (method, keys) in [(InputMethod.vni, row.1), (.telex, row.2)] {
+                    XCTAssertEqual(field.type(method, keys), row.3, "\(field.name) · \(row.0) · \(method) \(keys)")
+                }
+            }
+        }
+    }
+}
