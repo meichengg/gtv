@@ -593,7 +593,7 @@ final class SwallowedKeysWatchTests: XCTestCase {
 /// đi thẳng thì trang gửi ký tự của phím cho ứng dụng trong terminal; chuỗi bộ gõ chèn dài hơn một ký tự tới trang dưới
 /// dạng chữ (mã phím 229), một ký tự thì trang chỉ thấy keydown của chính phím đó; lần thay có vùng: chữ mới tới trang nếu vùng bắt đầu ở
 /// 0 / 1 (xem `Session.webLine`), không xoá gì, rồi keydown của phím. Phần nối với phiên gõ làm đúng như `InputController`.
-private final class WtermPage: TextClient {
+final class WtermPage: TextClient {
     let session = Session()
     var options = EngineOptions()
     /// Bật theo dõi (Helium); tắt: đường ô web như 1.15.4.
@@ -747,9 +747,20 @@ private final class WtermPage: TextClient {
     func webTerminal(typedBefore: Bool, atWordStart: Bool) -> Bool? {
         guard watching else { return false }
         if atWordStart { return watch.plausible || hidden ? nil : false }
-        let answer = watch.verdict(typedBefore: typedBefore, caretUnmoved: unmoved || hidden)
+        var answer = watch.verdict(typedBefore: typedBefore, caretUnmoved: unmoved || hidden)
+        if lands, answer != true, typedBefore, plain.isEmpty, watch.landable {
+            let landed = watch.landed(caret: cache.caret, next: cache.anchor)
+            cache.caret = cache.anchor
+            if let landed { answer = landed }
+        }
         if answer == nil { undecidedEdits += 1 }
         return answer
+    }
+    /// Như `ClientAdapter.landingSwallowed`: hỏi được chỗ chữ kế tiếp sẽ được chèn.
+    var lands = false
+    var webSwallowsNow: Bool { lands && watching && watch.provenNow }
+    var webHoldsText: Bool {
+        !watching || watch.keepsText || !(watch.plausible || watch.keepsSome || watch.hasOwnMarks || watch.proven || watch.drawsItself)
     }
     func webMayEatKeys(typedBefore: Bool) -> Bool { watching && !watch.keepsText && (watch.plausible || hidden || !typedBefore) }
     /// Trình duyệt không có chỗ con trỏ cho ô (`ClientAdapter.swallowCaretHidden`).
@@ -761,14 +772,22 @@ private final class WtermPage: TextClient {
     var webSwallowProven: Bool { watching && !Self.noFirstKey && watch.proven }
     private static let noFirstKey = ProcessInfo.processInfo.environment["GTV_NO_FIRSTKEY"] != nil
 
+    /// Số ký tự của dòng lệnh đứng sau con trỏ.
+    private var right = 0
     private func app(_ s: String) {
+        if s == "\u{1b}[D" || s == "\u{1b}[C" {
+            right = s == "\u{1b}[D" ? min(right + 1, line.count) : max(right - 1, 0)
+            return
+        }
         for u in s.unicodeScalars {
+            let at = line.index(line.endIndex, offsetBy: -right)
             switch u {
-            case "\u{7f}": if !line.isEmpty { line.removeLast() }
+            case "\u{7f}": if at > line.startIndex { line.remove(at: line.index(before: at)) }
             case "\r":
                 lines.append(line)
                 line = ""
-            default: line.append(Character(u))
+                right = 0
+            default: line.insert(Character(u), at: at)
             }
         }
         shown.append(line)
@@ -785,7 +804,7 @@ private final class WtermPage: TextClient {
     }
 
     /// Một phím: `bytes` là thứ trang gửi cho ứng dụng khi tự xử lý phím đó.
-    private func key(_ k: Key, bytes: String, keepsFocus: Bool = false, ms: Double) {
+    private func key(_ k: Key, bytes: String, keepsFocus: Bool = false, arrow: Bool = false, ms: Double) {
         tick(ms)
         session.webTerminalStrict = watching
         var style: TerminalStyle?
@@ -864,7 +883,7 @@ private final class WtermPage: TextClient {
         let typed = printable ? bytes : nil
         let text = plain + (handled ? "" : typed ?? "")
         let inserted = text.isEmpty ? nil : text
-        watch.keyEnded(inserted: inserted, parts: parts + (handled ? [] : [typed ?? ""]), keepsFocus: keepsFocus, transparent: !ranged.isEmpty || (handled && typed != nil),
+        watch.keyEnded(inserted: inserted, parts: parts + (handled ? [] : [typed ?? ""]), keepsFocus: keepsFocus, transparent: !ranged.isEmpty || (handled && typed != nil) || arrow,
                        enter: bytes == "\r")
         if inserted != nil || !ranged.isEmpty, session.webRepairPending {
             // Như InputController: rào sau ký tự vừa gõ, rồi xem lại bộ đệm — có bằng chứng thì sửa từ ngay.
@@ -892,6 +911,8 @@ private final class WtermPage: TextClient {
             case "⌫": key(.backspace, bytes: "\u{7f}", keepsFocus: true, ms: ms)
             case "⏎": key(.char("\r"), bytes: "\r", keepsFocus: true, ms: ms)
             case "⇥": key(.char("\t"), bytes: "\t", ms: ms)
+            case "←": key(.char(Session.leftArrow), bytes: "\u{1b}[D", arrow: true, ms: ms)
+            case "→": key(.char(Session.rightArrow), bytes: "\u{1b}[C", arrow: true, ms: ms)
             case "⎘": paste("dán", ms: ms)
             case "☞": clicked = true                    // tới giờ bộ gõ mới biết có cú click (nó đã xảy ra từ trước)
             default: key(.char(k), bytes: String(k), ms: ms)
