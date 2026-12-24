@@ -231,6 +231,29 @@ final class ModeGuardTests: XCTestCase {
         XCTAssertTrue(tap(shiftDown: 10.8, shiftUp: 10.9, cmdUp: 11, letters: [10.2], heldSince: false), "đối chứng: cách cũ")
     }
 
+    /// Bảng chuyển ứng dụng nuốt luôn phím Tab (BetterCmdTab), máy đang được điều khiển từ xa: bộ đếm của hệ thống nói không phím nào xen vào. Máy người dùng, 24/12/2026 22:33:49 (1.15.7):
+    /// ⌘ giữ sẵn 992 ms, rồi ⌘⇧ 387 ms, thả ra là sang Royal TSX — chế độ nhảy sang tiếng Anh và nằm đó hai mươi phút.
+    func testSwitcherThatEatsTabIsNotTheHotkey() {
+        let panel = "pro.bettercmdtab.BetterCmdTab", target = "com.lemonmojo.RoyalTSX.App"
+        XCTAssertTrue(ChordProof.endsSwitch(lead: 0.992, from: panel, to: panel))
+        // Mọi cú ⌘⇧ khác trong nhật ký của máy ấy, và người bấm chậm.
+        for ms in [2, 3, 6, 12, 13, 15, 16, 17, 18, 19, 20, 23, 24, 25, 26, 27, 28, 29, 30, 33, 48, 120, 250, 390] {
+            XCTAssertFalse(ChordProof.endsSwitch(lead: Double(ms) / 1000, from: target, to: target), "\(ms) ms")
+        }
+        // ⌘⇧ nhấn cùng lúc, Tab bị nuốt, ứng dụng đã đổi trước khi lần nhả tới bộ gõ.
+        XCTAssertTrue(ChordProof.endsSwitch(lead: 0.02, from: panel, to: target))
+        XCTAssertTrue(ChordProof.endsSwitch(lead: nil, from: panel, to: target))
+        // Lần giữ bắt đầu bằng ⇧, hay không biết ứng dụng nào: không nói gì.
+        XCTAssertFalse(ChordProof.endsSwitch(lead: nil, from: target, to: target))
+        XCTAssertFalse(ChordProof.endsSwitch(lead: 0.02, from: "", to: target))
+        // Đổi sau lúc nhả: chưa gõ phím nào mà tới ứng dụng khác — kể cả về lại đúng ứng dụng vừa rời, vì tổ hợp được nhấn ở bảng chuyển ứng dụng.
+        for back in [target, "app.zen-browser.zen"] {
+            var u = UnusedToggle()
+            u.toggledToEnglish(at: 100, in: panel, .unknown)
+            XCTAssertTrue(u.arrived(in: back, at: 100.4))
+        }
+    }
+
     /// Ứng dụng đang bận không giao lần nhấn lại ⌘ cho bộ gõ: thấy nó ở trạng thái phím bổ trợ của hệ thống.
     func testRetrySeenOnlyByTheSystem() {
         var log = PressLog()
