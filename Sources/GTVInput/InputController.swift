@@ -1838,12 +1838,13 @@ final class GTVInputController: IMKInputController {
                             DebugLog.mode("phím tắt đổi Anh/Việt (\(bundleID); \(Hotkey.tapShape(armed: armed, released: stamp)))")
                             commit(client)
                             // Chọn chế độ ngoài lúc đang xử lý sự kiện phím.
-                            DispatchQueue.main.async { Modes.shared.tappedClean(receivedAt: received) }
+                            let lead = Hotkey.lead(to: armed)
+                            DispatchQueue.main.async { Modes.shared.tappedClean(receivedAt: received, lead: lead) }
                         case .unknown:
                             let quick = stamp - armed <= Hotkey.quickTap
                             DebugLog.mode("phím tắt đổi Anh/Việt, chờ đối chiếu bộ đếm phím (\(bundleID); \(Hotkey.tapShape(armed: armed, released: stamp)))")
                             if quick { commit(client) }
-                            Modes.shared.tapped(Hotkey.proof(releasedAt: stamp, armed: armed), receivedAt: received, quick: quick)
+                            Modes.shared.tapped(Hotkey.proof(releasedAt: stamp, armed: armed), receivedAt: received, quick: quick, lead: Hotkey.lead(to: armed))
                         case .dirty:
                             break
                         }

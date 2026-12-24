@@ -465,7 +465,12 @@ final class Modes {
     }
 
     /// Vừa nhấn đủ tổ hợp phím tắt (chưa phím nào khác kịp xen vào).
-    func chordPressed() { chordPasteboard = NSPasteboard.general.changeCount }
+    func chordPressed() {
+        chordPasteboard = NSPasteboard.general.changeCount
+        chordApp = currentApp
+    }
+    /// Ứng dụng nhận phím lúc đủ tổ hợp phím tắt: tới lúc nhả (hay ngay sau đó) mà đã là ứng dụng khác thì đó là một cú chuyển ứng dụng.
+    private var chordApp = ""
 
     /// Phím bổ trợ chính của phím tắt (⌘ của ⌘⇧) được nhấn một mình lúc `t` (`Hotkey.time(of:)`: giờ của sự kiện — tính lúc nhận thì
     /// ⌘ mà ứng dụng đang bận giao muộn 1,3 giây trông như một lần nhấn khác, quá hạn: IME Lab 50974261200). Sự kiện tới sau lúc
@@ -486,7 +491,8 @@ final class Modes {
     }
 
     /// Phím tắt vừa đổi sang tiếng Anh ở `app`: từ đây xem nó có phải một cú chuyển ứng dụng bấm hụt không (`undoSlip`).
-    private func watchForSlip(in app: String, _ certainty: UnusedToggle.Certainty) {
+    private func watchForSlip(_ certainty: UnusedToggle.Certainty) {
+        let app = chordApp.isEmpty ? currentApp : chordApp
         unused.toggledToEnglish(at: Self.now, in: app, certainty)
         LiveInput.shared.keep(for: UnusedToggle.retryWindow + 1.5)      // (ứng dụng đang rời bận: chuyển xong muộn cả giây)
     }
@@ -507,23 +513,31 @@ final class Modes {
         if !waiting { set(true) }
     }
 
-    /// Phím tắt vừa được nhấn rồi nhả trơn, chắc chắn. `received`: lúc bộ gõ nhận tổ hợp đủ phím.
-    func tappedClean(receivedAt received: TimeInterval) {
+    /// Phím tắt vừa được nhấn rồi nhả trơn, chắc chắn. `received`: lúc bộ gõ nhận tổ hợp đủ phím. `lead`: `ChordProof.endsSwitch`.
+    func tappedClean(receivedAt received: TimeInterval, lead: Double?) {
         pendingTap = nil
         chordArmedAt = received
+        // (⌘ đã được giữ một lúc rồi ⇧ mới tới: vẫn đổi, nhưng chưa gõ phím nào mà sang ứng dụng khác thì đó là một cú chuyển ứng dụng.)
+        cleanTap = lead.map { $0 > ChordProof.slowestTap } ?? false ? .unknown : .certain
         toggle(byHotkey: true)
+        cleanTap = .certain
     }
+    private var cleanTap = UnusedToggle.Certainty.certain
 
     /// Phím tắt vừa được nhấn rồi nhả mà chưa biết có phím chữ nào xen vào không (`Hotkey.tap` trả lời "không biết"). `quick`: nhấn rồi
     /// nhả rất nhanh — đổi ngay. Không thì chờ: phím kế tiếp được gõ là đổi (người dùng đã gõ tiếp), không thì đợi mốc công bố
     /// bộ đếm. Có phím xen vào (⌘⇧C, ⌘⇧4…) thì không phải phím tắt: không đổi gì, hay đổi lại.
-    func tapped(_ proof: ChordProof, receivedAt received: TimeInterval, quick: Bool) {
+    func tapped(_ proof: ChordProof, receivedAt received: TimeInterval, quick: Bool, lead: Double?) {
+        if vietnamese, ChordProof.endsSwitch(lead: lead, from: chordApp, to: currentApp) {
+            DebugLog.mode("tổ hợp phím tắt nhả ra lúc đang chuyển ứng dụng (\(chordApp) → \(currentApp), phím đầu giữ sẵn \(lead.map { "\(Int($0 * 1000)) ms" } ?? "?")): không phải lần đổi Anh/Việt")
+            return
+        }
         tapSerial += 1
         chordArmedAt = received
         let serial = tapSerial
         pendingTap = PendingTap(proof: proof, serial: serial, pasteboard: chordPasteboard, fromVietnamese: vietnamese)
         LiveInput.shared.keep(for: proof.readAt - Self.now + 0.3)       // đọc bộ đếm ở mốc đó
-        if vietnamese { watchForSlip(in: currentApp, .unknown) }
+        if vietnamese { watchForSlip(.unknown) }
         if quick {
             // Chọn chế độ ngoài lúc đang xử lý sự kiện phím.
             DispatchQueue.main.async { [weak self] in
@@ -683,7 +697,7 @@ final class Modes {
         contest.reset()
         let guarded = byHotkey && vietnamese
         // (Phím tắt chờ đối chiếu: đã ghi từ lúc nhả phím — `tapped`.)
-        if guarded, pendingTap == nil { watchForSlip(in: app, .certain) }
+        if guarded, pendingTap == nil { watchForSlip(cleanTap) }
         set(!vietnamese, keepsUnused: guarded)
     }
 

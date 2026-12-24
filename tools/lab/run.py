@@ -3678,6 +3678,12 @@ def run_slip_modes(term, check, switch_then):
     for i in range(2):
         sh([DRV, "-", "20", "{CMDTAB:SHIFT}"]); check(f"cmdtab-shift-keeps-vi-{i + 1}", "vi")
         to_vi()
+    # Bảng chuyển ứng dụng nuốt phím Tab (BetterCmdTab, máy người dùng 24/12/2026 22:33): ⌘ giữ sẵn gần một giây, chạm ⇧, thả ra là sang ứng dụng khác.
+    for i in range(2):
+        sh([DRV, "-", "20", "{SWITCHBACK}"]); sh(["open", "-a", textedit]); check(f"switcher-back-keeps-vi-{i + 1}", "vi")
+        to_vi()
+        sh([DRV, "-", "20", "{SWITCHBACK}"]); sh(["open", "-a", term[1]]); check(f"switcher-back-again-keeps-vi-{i + 1}", "vi")
+        to_vi()
     # Công cụ giữ bộ gõ (như LockIME): đổi sang tiếng Anh ngay sau khi chuyển ứng dụng, lúc GTV đang giữ chế độ của mình —
     # GTV phải nhường, không giành nhau mãi.
     for app, bid in ((textedit, "com.apple.TextEdit"), (term[1], term[0])):
