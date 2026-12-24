@@ -172,6 +172,32 @@ private struct Checks {
 }
 
 final class SignalsTests: XCTestCase {
+    /// Rex, Muxy tự lặp ⌫ mà không báo bộ gõ: chỉ khi ⌫ chắc chắn đã được nhả trước lúc bắt đầu lặp thì mới biết nó xoá đúng một ký tự.
+    func testBackspaceHeldLongEnoughToRepeat() {
+        func log(press: Double, release: Double, until: Double) -> PressLog {
+            var p = PressLog()
+            var t = 9.9
+            while t < until {
+                p.sample(at: t, held: t >= press && t < release ? [51] : [], button: false, flags: 0)
+                t += 0.008
+            }
+            return p
+        }
+        let tap = log(press: 10, release: 10.09, until: 11)
+        XCTAssertEqual(tap.repeated(51, pressedAt: 9.998, delay: 0.25), false)
+        let held = log(press: 10, release: 10.4, until: 11)
+        XCTAssertEqual(held.repeated(51, pressedAt: 9.998, delay: 0.25), true)
+        // Còn đang giữ, phím khác, hay lần nhấn không thấy: không biết.
+        XCTAssertNil(log(press: 10, release: 12, until: 10.5).repeated(51, pressedAt: 9.998, delay: 0.25))
+        XCTAssertNil(tap.repeated(117, pressedAt: 9.998, delay: 0.25))
+        XCTAssertNil(tap.repeated(51, pressedAt: 10.6, delay: 0.25))
+        // Hai lần nhấn liền nhau: chỉ nói về lần sau.
+        var twice = log(press: 10, release: 10.09, until: 10.3)
+        for i in 0..<20 { twice.sample(at: 10.3 + Double(i) * 0.008, held: i < 8 ? [51] : [], button: false, flags: 0) }
+        XCTAssertEqual(twice.repeated(51, pressedAt: 10.299, delay: 0.25), false)
+        XCTAssertNil(twice.repeated(51, pressedAt: 9.998, delay: 0.25))
+    }
+
     /// Chỉ ⌃, fn / 🌐 và Caps Lock là phím đổi bộ gõ; ⌘ ⌥ ⇧ thì không (⌘Tab, ⌥⌫, chữ hoa…).
     func testSourceKeyPressesOnlyCountInputSwitchingKeys() {
         var p = PressLog()
@@ -661,6 +687,51 @@ final class SignalsTests: XCTestCase {
         order = p.order(keyAt: 1.200, maxDelivery: 0.068, burst: false)
         XCTAssertEqual(order.taken.map(\.key), [48])
         XCTAssertFalse(order.uncertain)
+    }
+
+    /// Máy hay ứng dụng khựng: phím ứng dụng vẫn đưa cho bộ gõ thì chỉ là đang trên đường, dù đã đọc thấy nó được nhấn từ lâu.
+    func testKeysOnTheirWay() {
+        var p = PressLog()
+        p.sample(at: 1.0, held: [], button: false, flags: 0)
+        p.sample(at: 1.02, held: [51], button: false, flags: 0)                 // ⌫ bấm sau "cu", lúc ứng dụng đang khựng
+        p.sample(at: 1.06, held: [], button: false, flags: 0)
+        var q = p
+        XCTAssertEqual(p.order(keyAt: 1.05, maxDelivery: 0.068, burst: false, arriving: [51, 123, 124]).taken, [])
+        XCTAssertFalse(p.order(keyAt: 1.3, maxDelivery: 0.068, burst: false, arriving: [51, 123, 124]).uncertain)
+        p.keyReceived(51, at: 1.301, isRepeat: false)
+        XCTAssertTrue(p.pending.isEmpty)
+        // Terminal không đưa ⌫ cho bộ gõ: như trước, nó đã đi vòng.
+        XCTAssertEqual(q.order(keyAt: 1.3, maxDelivery: 0.068, burst: false).taken.map(\.key), [51])
+        // ⇧⏎ (xuống dòng trong Claude Code): ứng dụng giữ riêng, dù ⏎ thường thì tới bộ gõ.
+        var r = PressLog()
+        r.sample(at: 2.0, held: [], button: false, flags: 1 << 17)
+        r.sample(at: 2.01, held: [36], button: false, flags: 1 << 17)
+        r.sample(at: 2.05, held: [], button: false, flags: 0)
+        XCTAssertEqual(r.order(keyAt: 2.3, maxDelivery: 0.068, burst: false, arriving: [36, 51]).taken.map(\.key), [36])
+    }
+
+    /// Khoảng hở giữa các lần đọc: dài bao nhiêu, và có gì vừa được nhấn trong đó không.
+    func testSamplingHoles() {
+        var p = PressLog()
+        for i in 0...10 { p.sample(at: 1 + Double(i) * 0.008, held: [], button: false, flags: 0) }
+        XCTAssertEqual(p.hole(since: 1.02).length, 0)
+        p.sample(at: 1.23, held: [], button: false, flags: 0)                   // khựng 150 ms
+        XCTAssertTrue(abs(p.hole(since: 1.02).length - 0.15) < 0.001)
+        XCTAssertFalse(p.hole(since: 1.02).pressed)
+        XCTAssertEqual(p.hole(since: 1.23).length, 0)
+        p.sample(at: 1.24, held: [], button: false, flags: 0)
+        p.sample(at: 1.34, held: [123], button: false, flags: 0)                // ← nhấn trong lúc khựng
+        XCTAssertTrue(p.hole(since: 1.235).pressed)
+        XCTAssertFalse(p.hole(since: 1.235, arriving: [123]).pressed)
+        XCTAssertTrue(abs(p.hole(since: 1.02).length - 0.15) < 0.001)       // khoảng dài nhất kể từ lúc đó
+        p.sample(at: 1.45, held: [], button: true, flags: 0)
+        XCTAssertTrue(p.hole(since: 1.34, arriving: [123]).pressed)
+        XCTAssertEqual(PressLog().hole(since: 1).length, .infinity)
+        // Bộ gõ mới bắt đầu đọc sau phím trước: không biết gì về quãng trước đó.
+        var q = PressLog()
+        q.sample(at: 5, held: [], button: false, flags: 0)
+        q.sample(at: 5.008, held: [], button: false, flags: 0)
+        XCTAssertGreaterThan(q.hole(since: 3).length, 2)
     }
 
     /// macOS 27: bộ đếm click chỉ được công bố mỗi 0,5 s (thời điểm làm tròn xuống). Click làm ô nhận focus thường chỉ được
