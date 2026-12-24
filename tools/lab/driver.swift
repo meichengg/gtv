@@ -3,7 +3,7 @@
 // Phím đặc biệt: {BS} {RET} {TAB} {ESC} {LEFT} {RIGHT} {UP} {DOWN} {CA} {CE} {CU} {CX} {CQ}=Ctrl+\ {CMDN} {OPTBS} {CMDBS} {CTRLBT}=Ctrl+`
 // Lệnh: {WAIT<ms>}  {IS:vi} {IS:en} {IS:abc} (chọn input source)  {MS:<ms>} (đổi khoảng cách giữa 2 phím)
 //       {TAPCMD} (nhấn-nhả ⌘ một mình: bắt đầu một ⌘Tab)  {CMDTAB:SHIFT} (giữ ⌘, bấm Tab, chạm ⇧, rồi nhả ⌘ — chuyển ứng dụng
-//       rồi lùi một bước)  {CMDTAB} (giữ ⌘, bấm Tab, nhả ⌘)
+//       rồi lùi một bước)  {CMDTAB} (giữ ⌘, bấm Tab, nhả ⌘)  {SWITCHBACK} (như CMDTAB:SHIFT ở bảng chuyển ứng dụng nuốt phím Tab)
 //       {CMDSHIFT:<phím>} (phím tắt của ứng dụng: giữ ⌘, ⇧, bấm phím, nhả hết — như bàn phím thật, đủ mọi lần đổi phím bổ trợ)
 //       {TOGGLE} (nhấn-nhả ⌘⇧)  {TOGGLE:<ms>} (như trên, giữ đủ hai phím bấy lâu)  {TAPCTRL} (nhấn-nhả ⌃: người dùng đổi bộ gõ, như ⌃Space)  {TAPSHIFT} (nhấn-nhả ⇧: không phải thao tác chọn bộ gõ)
 //       {BUSYFRONT} (ứng dụng phía trước treo 1,2 giây: phím bấm lúc đó không tới bộ gõ)
@@ -295,6 +295,23 @@ func commandTab(shift: Bool) {
     usleep(300_000)
 }
 
+/// Đi lùi một bước trong bảng chuyển ứng dụng loại nuốt phím Tab (BetterCmdTab): ⌘ giữ sẵn gần một giây, chạm ⇧, nhả hết — hệ thống không đếm phím nào. Đúng nhịp của cú làm chế độ
+/// nhảy trên máy người dùng (24/12/2026: 992 ms, rồi 387 ms).
+func switchBack() {
+    check()
+    let steps: [(CGKeyCode, Bool, CGEventFlags, useconds_t)] = [
+        (55, true, .maskCommand, 960_000), (56, true, [.maskCommand, .maskShift], 350_000),
+        (56, false, .maskCommand, 30_000), (55, false, [], 30_000),
+    ]
+    for (code, down, flags, pause) in steps {
+        guard let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { continue }
+        e.type = .flagsChanged
+        e.flags = flags
+        e.post(tap: tapLocation)
+        usleep(pause)
+    }
+}
+
 /// Nhấn rồi nhả Shift (phím bổ trợ, không gõ ra chữ): như người dùng vừa thao tác.
 func tapShift() { tapModifier(56, .maskShift) }
 
@@ -334,6 +351,7 @@ while let c = s.first {
         if name == "TAPSHIFT" { tapShift(); continue }
         if name == "TAPCTRL" { tapControl(); continue }
         if name == "TAPCMD" { tapModifier(55, .maskCommand); continue }
+        if name == "SWITCHBACK" { switchBack(); continue }
         if name == "CMDTAB" || name == "CMDTAB:SHIFT" { commandTab(shift: name.hasSuffix("SHIFT")); continue }
         // Ứng dụng phía trước bận 1,2 giây (không giao phím nào cho bộ gõ), như khi nó đang nạp trang / dựng giao diện.
         if name == "BUSYFRONT" {
