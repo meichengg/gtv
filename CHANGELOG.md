@@ -4,6 +4,74 @@ Mỗi phiên bản là một mục `## <phiên bản> — <ngày>`. Nội dung c
 note trên trang GitHub Releases (workflow `Release`). Phiên bản phải khớp `MARKETING_VERSION` trong
 `project.yml`.
 
+## 1.15.8 — 2026-12-24
+
+**Tóm tắt.** Chế độ Tiếng Việt không còn tự nhảy sang English: chốt chặn của 1.15.7 có thể tự tắt mà không ai biết. Bộ gõ tự nhận từ đứng ngay trước con
+trỏ, dù con trỏ tới đó bằng cách nào: gõ `lớn`, dấu cách, ←, `2` ra `lờn`, ở ô thường, ô web lẫn terminal. `cụ` trong VS Code không còn nằm
+`cu5`. Máy lag, CPU cao, trang web chậm vẫn ra dấu. Từ đầu tiên ở fx.sh không còn khựng. ⌫ rồi đổi dấu đúng cả trong terminal. Tern gõ được dấu.
+
+### Mới
+- **Sửa dấu cho từ đứng trước con trỏ, ở đâu cũng vậy.** Trước đây GTV chỉ sửa được từ vừa gõ liền tay: lùi con trỏ về một từ rồi gõ phím dấu là ra con số.
+  Nay nó tự đọc từ đứng ngay trước con trỏ khi con trỏ được dời bằng mũi tên, ⌥← ⌘←, Home / End, chuột, hay khi quay lại từ ứng dụng khác.
+  Trong terminal không đọc được chữ trên màn hình thì GTV nhớ dòng lệnh đang gõ và đi theo từng lần ← → ⌫ của nó. Chữ gõ thêm mà không hợp với từ cũ thì là
+  từ mới (`chào` + `ba5n` ra `chàobạn`), từ không phải tiếng Việt thì để nguyên.
+- **Tern gõ được dấu**, không gạch chân, ở terminal, ở khung soạn tệp và trong vim. Trước đây chỉ phím dấu đầu tiên ăn, các phím sau hiện nguyên con số. Tern không
+  nhận kiểu "ký tự xoá kèm chữ" như các terminal khác (nó coi là dán mã lạ và bật hộp hỏi), chỉ cho thay đúng đoạn vừa được chèn. GTV có cách gõ riêng cho nó, vẫn
+  là InputMethodKit thuần; lệnh vim gõ ở chế độ V không bị đụng tới. Còn một giới hạn của chính Tern: trong terminal, ngay sau ⌫ thì chữ gõ từ trước không sửa
+  được nữa — xoá tới nguyên âm rồi gõ lại thì đúng.
+
+### Sửa lỗi
+- **Chế độ tự nhảy từ Tiếng Việt sang English, dù 1.15.7 đã có chốt chặn.** Nhật ký trên máy người dùng: ba lần trong một phút rưỡi, lần nào cũng là một cú ⌘⇧
+  chừng 0,15 giây ở Zen rồi ⌘Tab chưa tới 0,7 giây sau — chép địa chỉ trang bằng ⌘⇧C rồi sang terminal dán. Có hai chỗ hở, đều do 1.15.7:
+  - *Chốt chặn tự tắt vĩnh viễn.* Nó coi việc bấm lại phím tắt rồi gõ liền 15 phím ở tiếng Anh là "muốn tiếng Anh thật" và thôi canh từ đó. Gõ lệnh trong terminal
+    sau một cú bấm hụt nữa cũng y như vậy. Nay nó không bao giờ tự tắt; máy nào đã bị tắt thì được bật lại.
+  - *Phím C bị tính nhầm.* Khi điều khiển máy từ xa, GTV đếm số phím để biết có phím nào xen vào giữa ⌘⇧ không, và cho qua một phím nếu ⌘ được nhấn lại ngay sau
+    đó. ⌘⇧C rồi ⌘Tab liền tay thì phím được cho qua lại chính là C. Nay chỉ phím Tab đọc thấy được mới được cho qua; còn một phím không rõ
+    của lần nào thì giữ tiếng Việt. Bộ nhớ tạm vừa đổi trong lúc giữ ⌘⇧ cũng cho biết đó là một lệnh chép (GTV chỉ xem số lần đổi, không đọc
+    nội dung).
+- **`cụ` trong VS Code hiện `cu5` tới khi gõ thêm một phím.** Vài ô của VS Code (khung chat, bảng của tiện ích) không cho biết con trỏ ở đâu trên màn hình, giống ô
+  nhập ẩn của terminal, nên phím dấu đầu tiên bị giữ nguyên văn và chỉ được xem lại ở phím sau. Nay các chữ vừa gõ nằm đúng thứ tự trong ô đã đủ để biết
+  đó là ô thường, và từ đang nằm nguyên văn được xem lại ngay chứ không chờ phím kế tiếp.
+- **Máy lag, CPU cao thì mất dấu.** Trang trả lời chậm bao nhiêu thì GTV chờ bấy nhiêu, không tính cả lúc chính nó làm trang phải chờ. Từ nào vẫn phải nằm nguyên văn
+  thì được sửa lại ngay khi tay nghỉ và trang đã báo đủ, kể cả khi trang vừa tự xoá ô giữa chừng. Trong terminal, một lần khựng ngắn không còn làm
+  bỏ từ đang gõ, và dừng tay tới một phút vẫn sửa tiếp được. Trang đứng hình cả giây ngay lúc gõ từ đầu, hay máy chủ in chữ về trễ (ssh xa): dòng lệnh vẫn được chữa
+  lại đúng. fx.sh ở Firefox, Zen, LibreWolf trên máy quá tải: từ gõ sau → hay ⏎ cũng ra dấu, dù trang vẽ chậm tới mức chưa cho biết ô ấy là terminal.
+- **Safari, Dorion và mọi ô gõ thẳng: máy khựng một nhịp là mất dấu cả đoạn.** Lỗi có ở mọi bản trước. Máy khựng 0,2 giây rồi các phím tới dồn một cục, GTV thấy con trỏ chưa
+  nhích nên để từ đó nguyên phím, và chừng nào còn gõ liền tay thì các từ sau cũng nguyên phím theo (mô phỏng: khựng 0,2–0,8 giây từng lúc thì một phần ba tới một nửa số từ mất dấu).
+  Nay GTV nhớ các phím ấy và sửa lại cả đoạn ngay khi ô cho thấy đủ mọi chữ đã gõ, thường là vài chục mili giây sau, kể cả khi có ⌫ sửa lỗi gõ nhầm xen giữa. Chỉ sửa khi chữ trước
+  con trỏ đúng từng ký tự là các phím đã gõ. Bấm ⏎ ngay sau một từ như thế thì tin nhắn chờ từ ấy được sửa xong (nhiều nhất 0,08 giây) rồi mới gửi.
+- **Phím tới dồn một cục ở terminal của VS Code, code-server…** (ứng dụng vừa đứng hình) làm chữ nằm nguyên phím hay lộn thứ tự: `đẳng` ra `dẳng`, `tường` ra `tuờng`. xterm.js đọc chữ bộ gõ đưa muộn
+  hơn phím thường, có khi tới tận khung hình sau, nên chữ của phím kế tiếp vượt lên trước. Nay giữa một cục như vậy mọi phím đi thẳng cho đúng thứ tự, hết cục thì GTV sửa cả đoạn trong một lần, kể cả khi có
+  ⌫ xen giữa. Gõ bình thường thì chữ vẫn ra dấu ngay ở phím dấu. Terminal đọc đúng thứ tự (fx.sh) không cần tới cách này.
+- **Lần sửa dấu đầu tiên sau khi mở trình duyệt mất hẳn, ở terminal xterm.js trong trang web** (code-server, ttyd…): `chào` ra `chao`, chừng một phần sáu số lần mở, ở mọi bản
+  trước. Đường gửi chữ của trình duyệt lúc ấy còn nguội, chữ tới trang chậm hơn thường vài mili giây, đúng lúc xterm.js đã đọc xong. Nay GTV làm nóng đường ấy ngay trong phím đó.
+- **Từ đầu tiên chỉ có một chữ hoa cộng phím dấu, trong terminal của VS Code**: `À`, `Ạ`, `Đ` rồi ⏎ từng được gửi đi nguyên phím (`A2`, `A5`, `D9`), `Ở` nằm nguyên `O73`. Nay ra đúng,
+  kể cả khi gõ nhầm rồi ⌫. (Bấm phím dấu xong mà dừng tay thì con số còn đó tới phím kế tiếp, ở terminal lẫn ô chat của tiện ích: hai loại ô ấy lúc đó trông y hệt nhau.)
+- **Telex: từ mở đầu bằng `w` trong terminal của trang web và của VS Code.** `whoami` từng mất chữ `w`; `wget` gõ nhầm rồi ⌫ từng ra `wwggưwgget`.
+- **`đẳng` ra `d9ẳng`, `ba ba` ra `bâ b`** khi gõ ngay sau ←, → hay ⌫ lúc máy khựng: ô báo con trỏ lùi lại, GTV tưởng người dùng vừa dời con trỏ và đọc lại từ ở chỗ đó.
+- **Từ đầu tiên chỉ có một chữ cái cộng phím dấu** (`ừ`, `ở`, `ạ`) sau khi click vào terminal trong trang web: gõ nhanh hay chậm đều đúng. 1.15.7 ra `aạ5` ở nhịp gõ thường.
+- **Gõ tiếp ngay sau ⏎ trong terminal của trang web** (fx.sh, code-server…), cả ở Firefox, Zen, LibreWolf lẫn Helium, Chrome, Brave: từ đầu của dòng mới không còn nằm nguyên phím.
+- **Quay lại sửa một từ đã gõ xong.** `bàn`, ⌫, `c1` ra `bác` dù vừa nghỉ tay, vừa gõ dấu cách, vừa click hay vừa dùng mũi tên. Ở mọi ô nhiều dòng (và ô chat của
+  Discord), từ đầu tiên của dòng cũng vậy: `lớn`, ⌫, ⌫, `2` trước đây ra `lớ2` ở mọi dòng trừ dòng đầu.
+- **Gõ nhầm một chữ giữa `ươ` rồi ⌫ gõ tiếp** (`truwot`, ⌫, `wsc`; `ngu7oi72`), hay gõ mỗi nguyên âm một phím móc mà phím thứ hai tới muộn, từng làm cả từ hiện ra phím thô. Lỗi
+  này có ở mọi ứng dụng.
+- **Khung chat của VS Code đang có sẵn chữ**: click vào cuối một từ giữa câu rồi bấm phím dấu, hay ⌫ rồi bấm phím dấu, đều đổi dấu từ ấy.
+- **Từ viết hoa gõ ngay sau ⏎, ⎋ hay một phím tắt trong terminal của trang web**: `Đây`, `Ở`, `Ừ` từng ra `DĐ9ây`, `OƠ7Ở3`.
+- **Ô chat vừa gửi tin xong, chữ đầu của tin sau bị mất dấu, mất hẳn hoặc lặp lại chữ cũ** (`cụ`, gửi, `cu5` ra `cu5cu5`; có ở mọi bản trước). Trang tự xoá trắng ô
+  mà trình duyệt nhân Chromium không báo cho bộ gõ, nên GTV sửa theo chỗ của tin cũ. Nay nó nhận ra nhờ con trỏ trên màn hình đã về đầu ô, kể cả khi từ còn đang
+  gõ dở; chưa chắc thì để chữ hiện nguyên rồi sửa sau, không bao giờ nuốt phím.
+- **Từ đầu tiên ở fx.sh khựng rồi mới ra chữ** (1.15.7). Phím dấu đầu tiên phải chờ trang chứng tỏ nó là terminal. Nay không phải chờ nữa: ở Helium, Chrome, Brave GTV hỏi
+  được ngay trong phím ấy, ở Firefox, Zen, LibreWolf thì lần sửa đầu được gửi theo cách đúng cho cả hai khả năng.
+- **⌫ rồi đổi dấu trong terminal.** `chào`, dấu cách, ⌫, `1` ra `cháo`; ⌫ lùi qua cả từ sau về từ trước rồi đổi dấu cũng đúng. iTerm2 và Terminal của Apple tự xử lý
+  ⌫ / mũi tên; máy nghẽn làm GTV đếm thiếu lần nhấn thì nó theo con trỏ thật trên màn hình.
+- **Terminal vẽ trong trang web.** Gõ nhầm chữ đầu, ⌫, rồi gõ lại một từ ngắn (`a1`, `d9`) từng ra `aá1`, `dđ9`. Click vào terminal đã có sẵn dòng lệnh (code-server,
+  ttyd… ở Helium, Chrome, Brave) rồi gõ ngay thì từ đầu từng nằm nguyên số. Nay cả hai đều ra dấu ngay.
+- Giữ phím ← hay ⌫ để lùi về một từ cũ trong iTerm2 và Terminal của Apple rồi đổi dấu: GTV theo con trỏ thật nên biết đã lùi bao nhiêu, kể cả khi máy chậm làm lỡ một lần nhấn.
+- Terminal của Orca: lùi bằng ← hay ⌫ về từ trước rồi đổi dấu.
+- Ô thường của Firefox, Zen, LibreWolf trên trang cực chậm: ký tự xoá của một lần sửa đi nhầm chỗ luôn được dọn, dù trang mấy giây sau mới xử lý tới.
+- Xoá dấu cách rồi gõ dính một từ khác: `chào`, ⌫, `ba5n` ra `chàobạn` ở mọi ô (ô thường trước đây ra `chaòba5n`).
+- Discord trong Firefox, Zen, LibreWolf: từ đầu của tin nhắn đúng cả khi trang chậm vài phím; gõ dồn phím dấu rồi ⌫ không còn ra thừa chữ.
+
 ## 1.15.7 — 2026-12-23
 
 **Tóm tắt.** Gõ được dấu, không gạch chân, ở terminal của VS Code / Cursor và mọi terminal trong trang web, trên mọi trình duyệt nhân
