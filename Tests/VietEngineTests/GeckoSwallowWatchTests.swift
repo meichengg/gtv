@@ -629,7 +629,7 @@ final class GeckoSwallowWatchTests: XCTestCase {
 /// `swallow`: trang kiểu fx.sh — phím thường và chữ chốt được gửi cho ứng dụng trong terminal (ký tự xoá xoá một ký tự), ô
 /// nhập không bao giờ giữ gì ngoài chữ đang soạn. Không thì là ô thường giữ chữ.
 /// Phần nối bộ theo dõi với phiên gõ làm đúng như `InputController`.
-private final class GeckoPage: TextClient {
+final class GeckoPage: TextClient {
     let session = Session()
     var options = EngineOptions()
     var swallow: Bool
@@ -857,6 +857,7 @@ private final class GeckoPage: TextClient {
         }
     }
     func replaceText(location: Int, length: Int, with t: String) {
+        if bothWays, watching { watch.replaced(at: location, length: length, with: t) }
         if watch.probing { editsWhileComposing += 1 }
         commitProbeBeforeEdit()
         let twice = keydownCarries(t)
@@ -887,6 +888,35 @@ private final class GeckoPage: TextClient {
         order += 1
         timers.append((now + delay, order, work))
     }
+    /// Như `ClientAdapter`: lần sửa lúc chưa biết ô là gì được gửi cho đúng ở cả hai khả năng, không soạn hộ chữ cái nào.
+    var bothWays = false
+    var webFitsBoth: Bool {
+        bothWays && watching && inKey && !composedInKey && plainInKey.isEmpty && !rangedInKey && !watch.lettersSeen
+            && (watch.looksEmpty || watch.maybeXterm)
+    }
+    var webNeverShown: Bool { bothWays && watching && !watch.lettersSeen && (watch.looksEmpty || watch.maybeXterm) }
+    var webOwesText: Bool { bothWays && watching && watch.owesText }
+    var webWiped: Bool { bothWays && watching && watch.wiped }
+    var webSwallowsNow: Bool { bothWays && watching && watch.swallowed && !composedInKey }
+    var webReportsAll: Bool { true }
+    var webHoldsText: Bool { !watching || watch.lettersSeen || !(watch.looksEmpty || watch.maybeXterm || watch.keepsSome || watch.latched) }
+    var webLikelyTerminal: Bool { bothWays && watching && watch.likely }
+    func replaceBothWays(location: Int, length: Int, marks: String, with t: String) {
+        watch.replacedBothWays(at: location, length: length, marks: marks, with: t)
+        rangedInKey = true
+        sendsInKey += 1
+        keydownDone = true
+        deliver { self.typeAsKeys(marks + t) }
+        let extra = length + marks.utf16.count, end = location + t.utf16.count
+        deliver {
+            guard !self.swallow else { return }
+            let lo = min(location, self.units.count)
+            self.units.removeSubrange(lo..<min(lo + extra, self.units.count))
+            self.caret = min(end, self.units.count)
+            self.changed()
+        }
+        wSel = end
+    }
     func webTerminal(typedBefore: Bool, atWordStart: Bool) -> Bool? {
         guard watching else { return false }
         let open = watch.swallowed || watch.likely
@@ -915,14 +945,18 @@ private final class GeckoPage: TextClient {
         }
     }
 
+    /// Số ký tự của dòng lệnh đứng sau con trỏ.
+    private var right = 0
     private func app(_ s: String) {
         for u in s.unicodeScalars {
+            let at = line.index(line.endIndex, offsetBy: -right)
             switch u {
-            case "\u{7f}": if !line.isEmpty { line.removeLast() }
+            case "\u{7f}": if at > line.startIndex { line.remove(at: line.index(before: at)) }
             case "\r":
                 lines.append(line)
                 line = ""
-            default: line.append(Character(u))
+                right = 0
+            default: line.insert(Character(u), at: at)
             }
         }
         shown.append(line)
@@ -1162,6 +1196,8 @@ private final class GeckoPage: TextClient {
 
     enum Stroke {
         case char(Character), backspace, enter, tab, arrow
+        /// ← / → tới bộ gõ như ký tự (như `InputController`), và dời con trỏ.
+        case move(left: Bool)
     }
 
     private func key(_ stroke: Stroke, ms: Double) {
@@ -1190,8 +1226,10 @@ private final class GeckoPage: TextClient {
                     let f: (empty: Bool, ahead: Bool?) = (h ?? "").isEmpty ? field : (false, nil)
                     if let verdict = watch.read(head: h, empty: !(h ?? "").isEmpty || f.empty, caretAhead: f.ahead) { note(verdict) } else { watch.readsEnded(now: now) }
                 }
-                let ownAlone = watch.echoOwn.map { self.head == $0 } ?? false
-                let f = field
+                // (Như `InputController.beginGeckoSwallowKey`: chữ trong ô có đúng là thứ xterm.js giữ lại không, trước mọi câu hỏi khác.)
+                let xterm = bothWays && looksLikeXterm()
+                let ownAlone = !xterm && watch.echoOwn != nil && (self.head.map(watch.echoes) ?? false)
+                let f: (empty: Bool, ahead: Bool?) = xterm ? (true, false) : field
                 let pending = placePending
                 placePending = false
                 if watch.keyBegan(cacheEmpty: f.empty, ownAlone: ownAlone, caretAhead: f.ahead, now: now) == .swallow {
@@ -1199,6 +1237,7 @@ private final class GeckoPage: TextClient {
                 } else if pending, watch.swallowed, learns {
                     eager = true
                 }
+                if xterm { watch.typesIntoXterm() }
             }
             if debug {
                 print("phím \(stroke) @\(Int((now - 30) * 1000)) ms: va chạm \(collision), bộ đệm \(String(decoding: cUnits, as: UTF16.self).debugDescription) con trỏ trình duyệt \(widgetSelection().location), rỗng \(field.empty) sau đầu ô \(String(describing: field.ahead)); nuốt \(watch.swallowed) trông rỗng \(watch.looksEmpty) nhiều phần \(watch.likely); chờ kết luận \(session.webWordAwaitsVerdict); dòng \(line.debugDescription)")
@@ -1247,6 +1286,9 @@ private final class GeckoPage: TextClient {
         case .arrow:
             handled = session.handle(.other, self, options: options, forceMarked: false, legacy: "\u{1b}[C", web: true,
                                      webTerminalStyle: style)
+        case let .move(left):
+            handled = session.handle(.char(left ? Session.leftArrow : Session.rightArrow), self, options: options, forceMarked: false,
+                                     legacy: left ? "\u{1b}[D" : "\u{1b}[C", web: true, webTerminalStyle: style)
         }
         inKey = false
         cancelledInKey = false
@@ -1260,7 +1302,7 @@ private final class GeckoPage: TextClient {
                 deliver(key: true) { self.commit(typed) }
             } else if watching, !sent, !session.webTerminal, case let .char(ch) = stroke, ch.isLetter || ch == " ",
                       String(ch).utf16.count == 1, watch.looksEmpty,
-                      let dwell = watch.probeWanted(String(ch), eager: eager, asked: asked, now: now) {
+                      let dwell = watch.probeWanted(String(ch), eager: eager, asked: asked, bothWays: bothWays && (session.webTrustsPlace || watch.likely), now: now) {
                 // Lần dò: bộ gõ soạn chính ký tự này rồi chốt lại khi trang báo nó về (lâu nhất `dwell`).
                 compose(String(ch))
                 pollProbe(cap: dwell, step: 0, epoch: epoch)
@@ -1296,6 +1338,13 @@ private final class GeckoPage: TextClient {
                         if self.swallow { self.app("\t") } else { self.changed() }
                     case .arrow:
                         break               // → ở cuối dòng: không đổi gì
+                    case let .move(left):
+                        if self.swallow {
+                            self.right = left ? min(self.right + 1, self.line.count) : max(self.right - 1, 0)
+                        } else {
+                            self.caret = left ? max(0, self.caret - 1) : min(self.units.count, self.caret + 1)
+                            self.changed()
+                        }
                     }
                 }
             }
@@ -1309,11 +1358,28 @@ private final class GeckoPage: TextClient {
                 case .backspace: self.app("\u{7f}")
                 case .enter: self.app("\r")
                 case .tab: self.app("\t")
-                case .arrow: break
+                case .arrow, .move: break
                 }
             }
         }
         guard watching else { return }
+        if bothWays {
+            // Như `InputController.noteGeckoSwallowKey`.
+            if !plainInKey.isEmpty { watch.received(plainInKey, composed: collision || rangedInKey) }
+            if let typed {
+                // (Chữ cái được soạn hộ, hay ký tự của phím vừa chốt chữ cái ấy, là chữ của bộ gõ.)
+                if !handled { watch.received(typed, composed: composedInKey || !plainInKey.isEmpty || rangedInKey) }
+            } else if case .backspace = stroke {
+                if !handled { watch.backspaced() }
+            } else if case .enter = stroke {
+                if !handled { watch.lineEnded() }
+            } else if !sent {
+                var arrow = false
+                if case .arrow = stroke { arrow = true }
+                if case .move = stroke { arrow = true }
+                watch.changedOtherwise(moves: arrow)
+            }
+        }
         let kind: GeckoSwallowWatch.KeyKind
         if rangedInKey {
             kind = .keepsFocus
@@ -1334,19 +1400,28 @@ private final class GeckoPage: TextClient {
         var emptier = kind == .lineEnd
         switch stroke {
         case .backspace, .tab, .enter: emptier = true
-        case .arrow: emptier = false
+        case .arrow, .move: emptier = false
         case .char: break
         }
-        watch.keyEnded(kind, letter: letter, asked: asked, emptier: emptier, now: now)
+        watch.keyEnded(kind, letter: letter, held: bothWays && handled && typed != nil && plainInKey.isEmpty && !rangedInKey, asked: asked, emptier: emptier, now: now)
     }
 
+    private func looksLikeXterm() -> Bool {
+        let sel = selectedRange()
+        return watch.looksLikeXterm(caret: sel?.length == 0 ? sel?.location : nil, now: now) { self.imk($0, $1) }
+    }
+
+    /// "→" dời con trỏ; false: như các bài cũ (→ ở cuối dòng, một phím không biết tác dụng).
+    var movesCaret = false
     func type(_ keys: String, ms: Double = 90) {
         for k in keys {
             switch k {
             case "⌫": key(.backspace, ms: ms)
             case "⏎": key(.enter, ms: ms)
             case "⇥": key(.tab, ms: ms)
-            case "→": key(.arrow, ms: ms)
+            case "→": key(movesCaret ? .move(left: false) : .arrow, ms: ms)
+            case "←": key(.move(left: true), ms: ms)
+            case "⎋": key(.arrow, ms: ms)             // một phím không ra chữ, không đổi gì trong ô
             default: key(.char(k), ms: ms)
             }
         }
@@ -1366,6 +1441,16 @@ private final class GeckoPage: TextClient {
     }
 
     func pause(_ ms: Double) { tick(to: now + ms / 1000) }
+    /// Trang đứng hình từ lúc này: mọi thứ gửi tới nó xếp hàng.
+    func freeze(_ seconds: Double) { busyUntil = max(now, busyUntil) + seconds }
+    /// Script của trang xoá trắng ô (tin nhắn vừa gửi bằng nút bấm…); bộ gõ không được gắn lại.
+    /// `leaving`: trình soạn có định dạng còn một dấu xuống dòng trong ô "rỗng", đứng sau con trỏ.
+    func wipe(leaving rest: String = "") {
+        units = Array(rest.utf16)
+        caret = 0
+        selLen = 0
+        changed()
+    }
     func finish() { tick(to: now + 0.5) }
 
     /// Người dùng click / dời chuột trong trang (bộ gõ không bị gắn lại).
@@ -1407,6 +1492,30 @@ private final class GeckoPage: TextClient {
 
 /// Gõ vào trang kiểu fx.sh và vào ô thường trong Gecko, qua phiên gõ thật.
 final class GeckoWebPageTerminalTests: XCTestCase {
+    /// Firefox, Zen, LibreWolf: gõ nhầm rồi ⌫ lúc chưa biết ô là gì. Ở Gecko lần sửa đúng cả hai khả năng đi cùng được với ⌫ của ứng dụng — phải đi đường ấy, thay kiểu
+    /// ô thường thì terminal in thêm chữ.
+    func testMistypedWordWhereTheFieldIsUndecided() {
+        let cases: [(InputMethod, String, String)] = [
+            (.telex, "Awb⌫n ", "Ăn "), (.telex, "Uwhb⌫⌫ng ", "Ưng "), (.vni, "O7b⌫i ", "Ơi "), (.vni, "O73b⌫", "Ở"), (.vni, "A5g⌫", "Ạ"), (.vni, "a5g⌫", "ạ"),
+            (.vni, "o7k⌫i ", "ơi "), (.telex, "uwq⌫ng ", "ưng "), (.vni, "d9ak⌫6u ", "đâu "), (.telex, "ddeb⌫en ", "đên ")]
+        var bad: [String] = []
+        for (method, keys, want) in cases {
+            for ms in [45.0, 70, 90, 150, 200] {
+                for lag in [0.002, 0.009, 0.02, 0.04] {
+                    for swallow in [true, false] {
+                        let page = GeckoPage(method, swallow: swallow, lag: lag)
+                        page.bothWays = true
+                        page.type(keys, ms: ms)
+                        page.finish()
+                        let got = swallow ? page.line : String(decoding: page.units, as: UTF16.self)
+                        if got != want { bad.append("\(swallow ? "terminal" : "ô thường") \(keys) \(ms) \(lag): \(got)") }
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(bad, [])
+    }
+
     private func hasControl(_ s: String) -> Bool { s.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7f || $0 == "\u{200B}" } }
 
     /// Mọi thứ bộ gõ từng soạn vào trang chỉ là chính chữ cái của phím đang gõ.
@@ -2487,10 +2596,18 @@ final class GeckoXtermTests: XCTestCase {
         XCTAssertTrue(watch.keepsSome)
         text = ""
         key("a", stays: "")
+        // (Gõ liền tay mà ô còn trống thì có thể chỉ là trang đang bận, chưa tới lượt chữ ấy — lâu tới 100 ms một phím: chưa nói lên gì.)
+        for _ in 0..<3 {
+            key("a\u{7f}\u{7f}à", stays: "")
+            key("o", stays: "")
+        }
+        XCTAssertTrue(watch.keepsSome, "trang bận")
         key("a\u{7f}\u{7f}à", stays: "")
+        now += 0.3
         key("o", stays: "")
         XCTAssertTrue(watch.keepsSome, "một lần có thể chỉ là trang vừa xoá ô")
         key("o\u{7f}\u{7f}ồ", stays: "")
+        now += 0.3
         key("n", stays: "")
         XCTAssertFalse(watch.keepsSome)
         // Giờ thì chữ nằm lại: xét lại.
@@ -2628,6 +2745,35 @@ final class GeckoXtermTests: XCTestCase {
                 XCTAssertFalse(key(String(c), stays: ""), "chậm \(lag) phím, ở phím \(i)")
             }
             XCTAssertFalse(watch.keepsSome)
+        }
+    }
+
+    /// Ô thường, từ đầu viết hoa, trang chậm ngang nhịp gõ: chữ thường gõ mãi chưa thấy trong ô là vì trang chậm, không phải vì ô nuốt nó. Từng có luật đoán
+    /// theo thời gian ở đây: "Cần xe kẹo" ra "Cần xex⌦⌦…ần xe keo5⌦⌦⌦ẹo", ký tự xoá nằm lại trong ô (người rà độc lập tìm ra, 2026-12-23).
+    func testMissingLettersOnASlowPageAreNotProof() {
+        for step in [0.06, 0.11, 0.2, 0.6] {
+            for lag in 2...6 {
+                setUp()
+                // Các trạng thái ô thường đi qua khi gõ "Ca6n2 xe keo5 "; trang báo muộn `lag` trạng thái.
+                var states = [""]
+                func press(_ send: () -> Void, _ after: String) {
+                    now += step
+                    text = states[max(0, states.count - 1 - lag)]
+                    let xterm = look()
+                    watch.keyBegan(cacheEmpty: xterm || text.isEmpty, now: now)
+                    XCTAssertFalse(xterm || watch.swallowed || watch.keepsSome, "nhịp \(step), chậm \(lag), ô đang cho thấy \(text.debugDescription)")
+                    send()
+                    states.append(after)
+                    now += 0.03
+                    _ = look()
+                }
+                press({ watch.received("C", composed: false) }, "C")
+                press({ watch.received("a", composed: false) }, "Ca")
+                press({ watch.replacedBothWays(at: 1, length: 1, marks: "x\u{7f}\u{7f}", with: "â") }, "Câ")
+                press({ watch.received("n", composed: false) }, "Cân")
+                press({ watch.replaced(at: 1, length: 2, with: "ần") }, "Cần")
+                for c in " xe keo" { press({ watch.received(String(c), composed: false) }, states.last! + String(c)) }
+            }
         }
     }
 
