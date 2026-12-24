@@ -63,7 +63,19 @@ GUARDS = [
     ("GTV không bao giờ chết giữa chừng: phím chen vào lúc nó đang hỏi trình duyệt (2026-12-22)",
      [("gtv", "never-died")], 10),
     ("Terminal của Orca: gõ kiểu terminal, ô ghi chú gõ như ô thường",
-     [("orca*", "*")], 40),
+     [("orca*", "*")], 39),                # một lượt đủ: 34 + 3 + 4 hàng, trừ hàng chỉ ghi và giới hạn đã khai báo
+    ("Con trỏ lùi về một từ cũ rồi gõ dấu: \"lớn\", dấu cách, ←, 2 ra \"lớn2\" (2026-12-23)",
+     [("*", "caret-*"), ("*forms*", "forms-caret-*"), ("*", "fish-left-*")], 120),
+    ("Từ kết thúc bằng phím dấu nằm lại nguyên văn: \"cu5\" trong VS Code (2026-12-23)",
+     [("*", "last-*"), ("*", "vni-last-*"), ("*forms*", "forms-last-*")], 120),
+    ("⌫ lùi về từ trước rồi đổi dấu, kể cả trong terminal (2026-12-23)",
+     [("*", "vni-bs-words*"), ("*", "telex-bs-words*")], 24),
+    ("Tern: dấu, ⌫, khung soạn tệp, lệnh vim gõ ở chế độ V (2026-12-23)",
+     [("tern*", "*")], 37),                # một lượt đủ: 48 hàng, trừ hàng chỉ ghi và giới hạn đã khai báo
+    ("VS Code: từ đầu viết hoa sau khi focus vào terminal hay ô chat, kể cả gõ nhầm rồi ⌫ (tự tìm ra trước khi phát hành, 2026-12-24)",
+     [("vscodeterm*", "*-cap-*"), ("vscodeui*", "ui-cap*")], 20),
+    ("Ứng dụng khựng rồi phím tới dồn cục ở Safari và ô trong trang: dấu của cả đoạn mất, \"máy lag thì gõ dấu lại không được\" (2026-12-23)",
+     [("safari*", "*burst*"), ("*forms*", "forms-burst*")], 20),
 ]
 
 
@@ -86,27 +98,17 @@ KNOWN_LIMITS = [
     ("zenxterm*", "wterm-back-*", "xterm.js ở Gecko: quay lại terminal thì từ đầu được sửa lại một lần (chữ cuối cùng đúng)"),
     ("librewolfxterm*", "wterm-back-*", "xterm.js ở Gecko: quay lại terminal thì từ đầu được sửa lại một lần (chữ cuối cùng đúng)"),
     # Lượt đối chứng 1.15.6 (y1o-forms) cũng vậy.
-    ("firefoxforms", "forms-full-retype", "ô đã đầy (maxlength), gõ tiếp rồi ⌫: từ gõ lại còn chữ thô — có từ trước"),
-    ("zenforms", "forms-full-retype", "ô đã đầy (maxlength), gõ tiếp rồi ⌫: từ gõ lại còn chữ thô — có từ trước"),
-    ("safariforms", "forms-full-retype", "ô đã đầy (maxlength), gõ tiếp rồi ⌫: từ gõ lại còn chữ thô — có từ trước"),
-    # Lượt đối chứng 1.15.6 (c-safari, y1o-forms): trượt cả `vni-burst` lẫn `telex-burst`, bản này không trượt thêm hàng nào.
-    ("safariforms", "forms-burst-*", "Safari khựng hơn một giây rồi nhận phím dồn cục: có khi còn chữ thô — có từ trước"),
-    ("safari", "*-burst", "Safari khựng hơn một giây rồi nhận phím dồn cục: có khi còn chữ thô — có từ trước"),
-    ("safari·coarse", "*-burst", "Safari khựng hơn một giây rồi nhận phím dồn cục: có khi còn chữ thô — có từ trước"),
-    ("safarislate*", "*-burst", "Safari khựng hơn một giây rồi nhận phím dồn cục: có khi còn chữ thô — có từ trước"),
-    ("safarice*", "*-burst", "Safari khựng hơn một giây rồi nhận phím dồn cục: có khi còn chữ thô — có từ trước"),
-    # Trang của bài xoá trắng ô bằng script rồi khựng ngay: Chromium không báo cho bộ gõ là ô đã trống, mọi lần sửa đi theo chỗ cũ. Lượt đối
-    # chứng 1.15.6 (y1o-forms) ra đúng chữ ấy.
-    ("chromeforms", "forms-burst-first", "ô vừa bị script xoá trắng mà trình duyệt không báo, trang khựng: mất phím dấu của từ đầu — có từ trước"),
-    ("heliumforms", "forms-burst-first", "ô vừa bị script xoá trắng mà trình duyệt không báo, trang khựng: mất phím dấu của từ đầu — có từ trước"),
-    ("braveforms", "forms-burst-first", "ô vừa bị script xoá trắng mà trình duyệt không báo, trang khựng: mất phím dấu của từ đầu — có từ trước"),
-    # xterm.js bỏ chuỗi sửa đi cùng ⌫, mà sau ⌫ thì dòng lệnh không còn theo dõi được. Trước 1.15.7 terminal này chưa bao giờ gõ được dấu.
-    ("heliumxterm*", "wterm-burst-backspace", "xterm.js ở nhân Chromium: ứng dụng khựng rồi nhận dồn cụm phím có ⌫ — từ đó nằm nguyên văn"),
-    ("chromexterm*", "wterm-burst-backspace", "xterm.js ở nhân Chromium: ứng dụng khựng rồi nhận dồn cụm phím có ⌫ — từ đó nằm nguyên văn"),
-    ("bravexterm*", "wterm-burst-backspace", "xterm.js ở nhân Chromium: ứng dụng khựng rồi nhận dồn cụm phím có ⌫ — từ đó nằm nguyên văn"),
+    ("firefoxforms*", "forms-full-retype", "ô đã đầy (maxlength), gõ tiếp rồi ⌫: từ gõ lại còn chữ thô — có từ trước"),
+    ("zenforms*", "forms-full-retype", "ô đã đầy (maxlength), gõ tiếp rồi ⌫: từ gõ lại còn chữ thô — có từ trước"),
+    ("safariforms*", "forms-full-retype", "ô đã đầy (maxlength), gõ tiếp rồi ⌫: từ gõ lại còn chữ thô — có từ trước"),
+    ("librewolfforms*", "forms-full-retype", "ô đã đầy (maxlength), gõ tiếp rồi ⌫: từ gõ lại còn chữ thô — có từ trước"),
     # Hàng này gõ "cha2o" không kèm dấu cách: Safari soạn từng từ ở terminal trong trang, từ chưa kết thúc thì chưa tới terminal.
     ("terminal", "*-typo", "Terminal của Apple tự xử lý ⌫, không đưa phím đó cho bộ gõ — có từ trước"),
     ("terminal·coarse", "*-typo", "Terminal của Apple tự xử lý ⌫, không đưa phím đó cho bộ gõ — có từ trước"),
+    # Bộ gõ đếm các lần nhấn ấy bằng trạng thái phím, và đối chiếu với màn hình. Máy ảo chậm: đếm sót một lần mà màn hình chưa in lại xong thì không
+    # đoán, phím dấu nằm nguyên văn (cùng một bài lúc đỗ lúc trượt: k1-nat đỗ, k3-nat trượt).
+    ("terminal*", "*-bs-words", "Terminal của Apple tự xử lý ⌫, ←, →: máy chậm thì có lúc đếm sót, phím dấu nằm nguyên văn"),
+    ("terminal*", "fish-left-right", "Terminal của Apple tự xử lý ⌫, ←, →: máy chậm thì có lúc đếm sót, phím dấu nằm nguyên văn"),
     ("librewolfxterm*", "wterm-cold-telex-w-first", "LibreWolf che mã phím của bộ gõ: xterm.js, dòng bắt đầu bằng w kiểu Telex trông như ô thường"),
     ("safariwterm", "wterm-user", "Safari: terminal trong trang được soạn từng từ, chữ tới terminal khi hết từ"),
     # macOS 27 đổi sang bàn phím U.S. khi ô mật khẩu của Safari được focus và chỉ trả bộ gõ lại lúc rời trang: nó chỉ cho bộ gõ nằm trong
@@ -115,9 +117,35 @@ KNOWN_LIMITS = [
     # Chromium không gắn lại bộ gõ khi trang tự nhảy focus sang ô kế tiếp: hai chữ giống nhau gõ liền (Telex "aa", "dd")
     # rơi vào hai ô một ký tự nhưng bộ gõ vẫn coi là một từ. Lượt đối chứng tắt mọi phần theo dõi cho đúng kết quả này
     # (`h-reg-off`, `g-reg-off`), các lượt từ `fin-helium` trở về trước cũng vậy — không phải thứ bản này làm hỏng.
+    # Tern chỉ cho sửa trong lần chèn gần nhất. Khung terminal của nó tự xử lý ⌫ rồi quên lần chèn ấy: phím dấu gõ ngay sau ⌫ cho chữ gõ từ trước thì nằm nguyên văn. Lùi
+    # bằng mũi tên về một từ mà phần phải sửa dài hơn lần chèn gần nhất ("lớn x", lùi về "lớn") cũng vậy. Chữ không bao giờ sai chỗ. (Terminal khác thì được.)
+    ("tern*", "fish-left-tone", "Tern: phần phải sửa dài hơn lần chèn gần nhất, phím dấu nằm nguyên văn"),
+    ("tern*", "fish-left-telex", "Tern: phần phải sửa dài hơn lần chèn gần nhất, phím dấu nằm nguyên văn"),
+    ("tern*", "fish-left-right", "Tern: phần phải sửa dài hơn lần chèn gần nhất, phím dấu nằm nguyên văn"),
+    ("tern*", "fish-left-many", "Tern: lùi mấy từ liền tay về một từ dài hơn lần chèn gần nhất, phím dấu nằm nguyên văn"),
+    ("tern*", "fish-left-plain", "Tern: lùi mấy từ liền tay về một từ dài hơn lần chèn gần nhất, phím dấu nằm nguyên văn"),
+    ("tern*", "fish-left-bs", "Tern: sau ⌫ không sửa được chữ gõ từ trước, phím dấu nằm nguyên văn"),
+    ("tern*", "*-bs-words*", "Tern: sau ⌫ không sửa được chữ gõ từ trước, phím dấu nằm nguyên văn"),
+    ("tern*", "vni-typo", "Tern: sau ⌫ không sửa được chữ gõ từ trước (đổi dấu \"hỏ\" thành \"học\")"),
+    ("swingattach*", "caret-left-fast", "Java: ô chưa kịp dời con trỏ theo ← lúc phím dấu tới, phím dấu nằm nguyên văn (không đoán chỗ)"),
+    ("swingattach*", "caret-left-many", "Java: ô chưa kịp dời con trỏ theo ← lúc phím dấu tới, phím dấu nằm nguyên văn (không đoán chỗ)"),
+    ("swingattach*", "last-cmdbs-again", "Ô chữ của Java Swing không có ⌘⌫: chữ cũ còn nguyên, từ mới vẫn đúng dấu"),
+    ("orca*", "vni-last-stall", "Orca: ứng dụng khựng đúng lúc gõ từ cuối — từ ấy nằm nguyên văn tới phím kế tiếp"),
+    ("tern*", "telex-typo", "Tern: sau ⌫ không sửa được chữ gõ từ trước (dấu của \"hoàn\" ở lại chữ a: \"hoà\")"),
+    # Ô chữ trong webview của VS Code không cho biết con trỏ ở đâu, và khi trong ô mới có đúng một chữ hoa thì nó trả lời y như terminal của VS Code. Sửa kiểu nào cũng là rác ở
+    # loại kia: chữ số nằm lại tới phím kế tiếp ("D9" rồi "Đi"). 1.15.7 cũng vậy.
+    ("vscodeui-*", "last-cap-d9", "VS Code, ô không cho biết con trỏ: từ đầu chỉ gồm một chữ hoa và phím dấu, rồi dừng tay — phím kế tiếp mới ra dấu"),
     ("helium*adv*", "adv-telex",
      "Telex gõ hai chữ giống nhau liền nhau vào ô một ký tự tự nhảy ô ở Chromium — có từ trước 1.15.4, chưa sửa"),
 ]
+
+
+# Chưa bao giờ mở được trên máy lab (cần card đồ hoạ thật): không chấm được, và phải nói ra như thế.
+NEVER_OPENS = ("kitty", "wezterm")
+
+
+def never_opened(r):
+    return (r.get("terminal") or "").split("·")[0] in NEVER_OPENS and not r.get("final") and "ABORT" in str(r.get("error"))
 
 
 def known_limit(r):
@@ -173,6 +201,10 @@ def main():
     if len(sys.argv) < 2:
         sys.exit(__doc__)
     rows = load(sys.argv[1:])
+    absent = [r for r in rows if never_opened(r)]
+    rows = [r for r in rows if not never_opened(r)]
+    if absent:
+        print(f"(không mở được trên máy lab, KHÔNG chấm được: {', '.join(sorted({r['terminal'].split('·')[0] for r in absent}))})")
     bad = 0
     for title, patterns, minimum in GUARDS:
         hit = [r for r in rows if r.get("expect") is not None and r.get("test") not in (None, "-")
