@@ -12,33 +12,50 @@
 ///
 /// Chỉ chiều Việt → Anh: chiều kia bấm hụt thì chữ vẫn gõ được, còn ở đây người dùng gõ ra số / chữ không dấu ở ứng dụng kế
 /// tiếp mà không biết vì sao. Người thật sự muốn "đổi sang tiếng Anh rồi chuyển ứng dụng ngay" thì bấm lại phím tắt ở ứng dụng
-/// kia rồi gõ — một lần duy nhất: thấy vậy (`keyTyped` trả về true) là GTV thôi dùng quy tắc này cho người đó. Chỉ bấm lại
-/// thôi thì chưa đủ: cũng có thể là một cú bấm hụt nữa (máy người dùng: hai cú cách nhau 16 giây).
+/// kia.
+///
+/// Quy tắc này không bao giờ tự tắt. 1.15.7 thôi dùng nó vĩnh viễn sau một lần thấy bấm lại phím tắt rồi gõ liền 15 phím ở tiếng Anh, coi là "muốn
+/// tiếng Anh thật". Gõ lệnh trong terminal sau một cú bấm hụt nữa cũng y như vậy: trên máy người dùng nó đã tắt từ lúc nào không biết, và chế độ lại
+/// nhảy (23/12/2026: ba lần, đều là ⌘⇧ trong Zen rồi ⌘Tab sang Rex sau chưa tới nửa giây).
 public struct UnusedToggle {
     /// Phím bổ trợ được nhấn lại trong bấy nhiêu giây kể từ lúc phím tắt có tác dụng (đo được: 0,4 – 0,7).
     public static let retryWindow = 1.2
     /// Lần chuyển ứng dụng phải tới trong bấy nhiêu giây kể từ lần nhấn đó: bảng chuyển ứng dụng có thể được giữ mở một lúc.
     public static let switchWindow = 8.0
-    /// Bấm lại phím tắt trong bấy nhiêu giây kể từ lúc GTV quay về tiếng Việt…
-    public static let regretWindow = 15.0
-    /// … rồi gõ bấy nhiêu phím mà không đổi về tiếng Việt: người dùng muốn tiếng Anh thật. (Người gõ nhầm ở tiếng Anh nhận ra
-    /// sau một hai từ.)
-    public static let regretKeys = 15
 
-    private var toggled: (at: Double, app: String)?
+    /// Biết chắc tới đâu rằng lần nhấn phím tắt là nhấn rồi nhả trơn.
+    public enum Certainty: Sendable {
+        /// Bàn phím thật: đồng hồ HID ghi từng phím.
+        case certain
+        /// Điều khiển từ xa: bộ đếm của hệ thống nói không có phím nào xen vào.
+        case counted
+        /// Không biết, hay chưa biết.
+        case unknown
+
+        /// Chưa gõ phím nào mà sang ứng dụng khác trong bấy nhiêu giây kể từ lúc nhả thì không phải lần đổi chế độ, dù không thấy phím bổ trợ được nhấn
+        /// lại: chưa ai kịp nhìn chế độ mới. (Càng không chắc thì càng rộng: ⌘⇧C chép địa chỉ trang rồi bấm sang cửa sổ khác bằng chuột cũng là nó.)
+        public var switchesWithin: Double {
+            switch self {
+            case .certain: return 0
+            case .counted: return 1.2
+            case .unknown: return 20
+            }
+        }
+    }
+
+    private var toggled: (at: Double, app: String, certainty: Certainty)?
     private var retriedAt: Double?
-    private var undoneAt: Double?
-    private var keysAfterRegret: Int?
 
     public init() {}
 
     /// Phím tắt vừa đổi sang tiếng Anh, ở ứng dụng `app`.
-    public mutating func toggledToEnglish(at t: Double, in app: String) {
-        toggled = (t, app)
+    public mutating func toggledToEnglish(at t: Double, in app: String, _ certainty: Certainty = .certain) {
+        toggled = (t, app, certainty)
         retriedAt = nil
-        if let undoneAt, t - undoneAt <= Self.regretWindow { keysAfterRegret = 0 }
-        undoneAt = nil
     }
+
+    /// Bộ đếm của hệ thống vừa cho biết lần nhấn ấy là nhấn trơn.
+    public mutating func confirmed() { toggled?.certainty = .counted }
 
     /// Lúc phím tắt có tác dụng, khi còn chờ xem phím bổ trợ có được nhấn lại không; nil: không chờ gì.
     public var awaitingRetry: Double? { retriedAt == nil ? toggled?.at : nil }
@@ -46,7 +63,7 @@ public struct UnusedToggle {
     /// Phím bổ trợ của phím tắt (không tính ⇧) vừa được nhấn lại, một mình.
     public mutating func modifierPressed(at t: Double) {
         guard let toggled, retriedAt == nil else { return }
-        if t - toggled.at <= Self.retryWindow, t >= toggled.at { retriedAt = t } else { self.toggled = nil }
+        if t - toggled.at <= Self.retryWindow, t >= toggled.at { retriedAt = t } else if toggled.certainty == .certain { self.toggled = nil }
     }
 
     /// Phím bổ trợ đã được nhấn lại và chưa biết có chuyển ứng dụng không (bảng chuyển ứng dụng còn đang mở).
@@ -55,21 +72,13 @@ public struct UnusedToggle {
         return t - retriedAt <= Self.switchWindow
     }
 
-    /// Có phím được gõ: lần đổi chế độ vừa rồi đã được dùng. Trả về true nếu người dùng đã cho thấy họ muốn tiếng Anh thật
-    /// sau khi GTV tưởng là bấm hụt: thôi dùng quy tắc này.
-    public mutating func keyTyped() -> Bool {
-        toggled = nil
-        retriedAt = nil
-        guard let n = keysAfterRegret else { return false }
-        keysAfterRegret = n + 1 < Self.regretKeys ? n + 1 : nil
-        return n + 1 >= Self.regretKeys
-    }
+    /// Có phím được gõ: lần đổi chế độ vừa rồi đã được dùng.
+    public mutating func keyTyped() { modeChanged() }
 
     /// Chế độ vừa đổi vì bất kỳ lý do gì (gọi trước `toggledToEnglish`).
     public mutating func modeChanged() {
         toggled = nil
         retriedAt = nil
-        keysAfterRegret = nil
     }
 
     /// Ứng dụng nhận phím vừa thành `app`. Trả về true nếu lần đổi chế độ kia là một cú chuyển ứng dụng bấm hụt: GTV quay về
@@ -77,9 +86,8 @@ public struct UnusedToggle {
     public mutating func arrived(in app: String, at t: Double) -> Bool {
         guard let toggled, app != toggled.app else { return false }
         let slipped = retriedAt.map { t - $0 <= Self.switchWindow && t >= $0 } ?? false
-        self.toggled = nil
-        retriedAt = nil
-        if slipped { undoneAt = t }
+            || (t >= toggled.at && t - toggled.at < toggled.certainty.switchesWithin)
+        modeChanged()
         return slipped
     }
 }
@@ -158,8 +166,9 @@ public struct ModifierHold {
 ///
 /// Giữa mốc ngay trước lúc phím bổ trợ đầu tiên được nhấn và mốc đầu tiên sau lúc nhả hết: số phím hệ thống đếm, trừ số phím bộ
 /// gõ nhận trong khoảng đó, là số phím nó không thấy. Khoảng đó rộng hơn lần giữ (tới 0,5 giây mỗi bên): có dịp cho một phím
-/// không thấy nằm NGOÀI lần giữ (vừa ⌘V xong, vừa đổi ứng dụng, đã nhấn lại ⌘) thì cho qua một phím — thà bỏ sót một lần nhảy
-/// chế độ còn hơn huỷ lần đổi thật.
+/// không thấy nằm ngay TRƯỚC lần giữ (vừa ⌘V xong, vừa đổi ứng dụng) thì cho qua một phím. Nằm SAU nó (đã nhấn lại ⌘) thì chỉ cho qua phím đặc
+/// biệt đọc thấy được (Tab của ⌘Tab); còn một phím không rõ của lần nào thì nói là không rõ (`Verdict.unclear`). Tới 1.15.7 nó cũng được cho qua:
+/// ⌘⇧C rồi ⌘Tab ngay thì chữ C được tính là của lần nhấn ⌘ sau, và chế độ nhảy sang tiếng Anh.
 public struct ChordProof: Equatable, Sendable {
     public static let quantum = 0.5
     /// Đọc bộ đếm sau mốc bấy nhiêu giây: phím bấm ngay trước mốc cũng kịp tới bộ gõ.
@@ -191,18 +200,39 @@ public struct ChordProof: Equatable, Sendable {
 
     /// `published`: bộ đếm công bố ở một mốc (`PressLog.published`); `received`: thời điểm các keyDown (không tính phím lặp) bộ gõ
     /// đã nhận; `modifierAfter`: ⌘ / ⌃ / ⌥ đã được nhấn lại trước mốc `due`; `lastKeyDown`: giờ của phím cuối cùng hệ thống ghi
-    /// nhận (làm tròn xuống mốc). true: không phím nào xen vào — đúng là phím tắt; nil: không biết.
-    public func clean(published: (Double) -> UInt32?, received: [Double], modifierAfter: Bool, lastKeyDown: Double? = nil) -> Bool? {
+    /// nhận (làm tròn xuống mốc); `specialsAfter`: số phím đặc biệt (Tab, ⏎, mũi tên…) đọc thấy được nhấn từ lúc nhả hết tới mốc `due`. Kèm số phím hệ
+    /// thống đếm được (nil: không có bộ đếm ở mốc trước lần giữ) và số phím bộ gõ nhận — cho nhật ký.
+    public func judge(published: (Double) -> UInt32?, received: [Double], modifierAfter: Bool, specialsAfter: Int = 0, lastKeyDown: Double? = nil)
+        -> (verdict: Verdict, counted: Int?, seen: Int) {
         let start = Self.mark(before: heldSince)
         // Bộ gõ chỉ bắt đầu đọc bộ đếm khi nhận phím bổ trợ đầu tiên: nhấn ngay trước một mốc thì mốc đó là mốc đầu tiên đọc
         // được. Chưa phím nào kịp xen vào trong khoảng bỏ sót đó.
         let from = [start, start + Self.quantum].first { $0 <= heldSince + Self.edge && published($0) != nil }
         guard let from, let before = published(from), let after = published(due) else {
-            return lastKeyDown.flatMap { clean(lastKeyDown: $0, received: received) }
+            switch lastKeyDown.flatMap({ clean(lastKeyDown: $0, received: received) }) {
+            case true?: return (.clean, nil, 0)
+            case false?: return (.dirty, nil, 0)
+            case nil: return (.unknown, nil, 0)
+            }
         }
         let counted = Int(after &- before)
         let seen = received.filter { $0 > from && $0 <= due + Self.edge }.count
-        return counted - seen - (maybeBefore && from == start ? 1 : 0) - (modifierAfter ? 1 : 0) <= 0
+        let unseen = counted - seen - (maybeBefore && from == start ? 1 : 0)
+        guard unseen > 0 else { return (.clean, counted, seen) }
+        guard modifierAfter else { return (.dirty, counted, seen) }
+        let left = unseen - specialsAfter
+        return (left <= 0 ? .clean : left == 1 ? .unclear : .dirty, counted, seen)
+    }
+
+    public enum Verdict: Equatable, Sendable {
+        /// Không phím nào xen vào: đúng là phím tắt.
+        case clean
+        /// Có phím xen vào.
+        case dirty
+        /// Có một phím không biết của lần giữ này hay của lần nhấn ⌘ ngay sau nó.
+        case unclear
+        /// Không có số liệu.
+        case unknown
     }
 
     /// Không có bộ đếm ở mốc trước lần giữ: ứng dụng giao phím muộn, lúc bộ gõ nhận phím bổ trợ đầu tiên thì mốc đó đã qua. Giờ của
