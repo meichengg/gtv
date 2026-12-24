@@ -112,6 +112,11 @@ jobs:
           curl -sfL --retry 6 --retry-all-errors --retry-delay 15 https://github.com/muxy-app/muxy/releases/download/v2.3.0/Muxy-2.3.0-arm64.dmg -o "$RUNNER_TEMP/muxy.dmg" && {
             m="$(mktemp -d)"; hdiutil attach -nobrowse -quiet -mountpoint "$m" "$RUNNER_TEMP/muxy.dmg" && cp -R "$m"/*.app /Applications/ && hdiutil detach -quiet "$m"; } || true
           fi
+          if want tern; then
+          # Tern (Stencil, mã nguồn đóng, tự vẽ): đúng bản người dùng đang dùng. Script cài chính thức tự kiểm chữ ký bản phát hành.
+          curl -fsSL --retry 6 --retry-all-errors --retry-delay 15 https://stencil.so/tern.sh -o "$RUNNER_TEMP/tern.sh" \
+            && sh "$RUNNER_TEMP/tern.sh" --version "${TERN_VERSION:-1.0.2}" || echo "::warning::không cài được Tern"
+          fi
           if want herdr; then
           # Herdr (GPUI + libghostty-vt) và herdr-core (chạy các terminal; cài sẵn để app mở thẳng cửa sổ chính)
           brew install --cask herdr-app >/dev/null || echo "::warning::không cài được Herdr"
@@ -132,7 +137,7 @@ jobs:
             defaults read "/Applications/Visual Studio Code.app/Contents/Info.plist" CFBundleShortVersionString || true ;;
           esac
           # Bỏ cờ quarantine để lần mở đầu không bị Gatekeeper hỏi (hộp thoại chặn cả lab)
-          for a in /Applications/iTerm.app /Applications/Ghostty.app /Applications/kitty.app /Applications/WezTerm.app "/Applications/Rex Beta.app" /Applications/Rex.app /Applications/Muxy.app /Applications/Herdr.app /Applications/Orca.app "/Applications/Visual Studio Code.app"; do
+          for a in /Applications/iTerm.app /Applications/Ghostty.app /Applications/kitty.app /Applications/WezTerm.app "/Applications/Rex Beta.app" /Applications/Rex.app /Applications/Muxy.app /Applications/Tern.app /Applications/Herdr.app /Applications/Orca.app "/Applications/Visual Studio Code.app"; do
             [ -d "$a" ] && xattr -dr com.apple.quarantine "$a" 2>/dev/null || true
           done
           ls -d /Applications/*.app | grep -iE "ghostty|iterm|kitty|wezterm|rex|muxy|herdr" || true
