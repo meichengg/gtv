@@ -38,8 +38,14 @@ final class LiveInput {
     /// Hạn đọc cho một lần giữ phím bổ trợ của phím tắt mà chưa đủ tổ hợp (`trackHold`).
     private var holdUntil = 0.0
     private var timer: DispatchSourceTimer?
-    /// Timer đang chạy ở `hidInterval`.
-    private var fast = false
+    /// Chu kỳ timer đang chạy.
+    private var pace = 0.0
+    /// Phím terminal gần nhất đã lâu hơn `terminalBrisk` giây: đọc thưa lại (`idleInterval`) — chỉ còn để biết có click hay phím đi vòng nào không,
+    /// cho từ đang gõ dở (hay từ đứng trước con trỏ) sửa tiếp được sau khi dừng tay.
+    private var terminalBriskUntil = 0.0
+    private static let terminalBrisk = 5.0
+    /// Ngắn hơn lần nhấn nhanh nhất của một phím, và hơn `PressLog.maxGap`.
+    private static let idleInterval = 0.04
     private var activity: NSObjectProtocol?
     private let hid: io_service_t = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOHIDSystem"))
     /// Lúc nhấn tổ hợp phím tắt đổi chế độ (`trackHID`): phím bổ trợ đang giữ, và lúc WindowServer thấy lần đổi phím bổ trợ
@@ -71,14 +77,18 @@ final class LiveInput {
         defer { lock.unlock() }
         until = max(until, ProcessInfo.processInfo.systemUptime + seconds)
         startLocked()
+        paceLocked()
     }
 
     /// Phím terminal: đọc liên tục ít nhất `seconds` giây nữa — hạn riêng, hết khi rời ô nhập liệu (`endTerminal`).
     func keepTerminal(for seconds: Double) {
         lock.lock()
         defer { lock.unlock() }
-        terminalUntil = max(terminalUntil, ProcessInfo.processInfo.systemUptime + seconds)
+        let now = ProcessInfo.processInfo.systemUptime
+        terminalUntil = max(terminalUntil, now + seconds)
+        terminalBriskUntil = now + Self.terminalBrisk
         startLocked()
+        paceLocked()
     }
 
     /// Rút hạn đọc cho phím terminal về tối đa `seconds` giây nữa (ô không còn gì cần theo dõi lâu hơn).
@@ -104,39 +114,39 @@ final class LiveInput {
         let t = DispatchSource.makeTimerSource(flags: .strict, queue: queue)
         t.setEventHandler { [weak self] in self?.tick() }
         timer = t
-        fast = ProcessInfo.processInfo.systemUptime < hidUntil
-        scheduleLocked(t)
+        pace = 0
+        paceLocked()
         // Bộ gõ là tiến trình nền: không để hệ thống giãn timer (App Nap) lúc đang cần đọc đều.
         activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
                                                          reason: "GTV: theo dõi phím đặc biệt và click lúc gõ")
         t.resume()
     }
 
-    private func scheduleLocked(_ t: DispatchSourceTimer) {
-        let interval = fast ? Self.hidInterval : Self.interval
+    /// Đặt lại chu kỳ đọc theo việc đang cần.
+    private func paceLocked() {
+        guard let t = timer else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let interval = now < hidUntil ? Self.hidInterval
+            : now < max(until, holdUntil, min(terminalUntil, terminalBriskUntil)) ? Self.interval : Self.idleInterval
+        guard interval != pace else { return }
+        pace = interval
         t.schedule(deadline: .now() + interval, repeating: interval,
-                   leeway: fast ? .microseconds(500) : .milliseconds(1))
+                   leeway: interval == Self.hidInterval ? .microseconds(500) : .milliseconds(1))
     }
 
     /// Luồng đọc.
     private func tick() {
         lock.lock()
         defer { lock.unlock() }
-        guard let t = timer else { return }
+        guard timer != nil else { return }
         sampleLocked()
-        let now = ProcessInfo.processInfo.systemUptime
-        if now >= max(until, terminalUntil, hidUntil, holdUntil) {
-            stopLocked()
-        } else if fast && now >= hidUntil {
-            fast = false
-            scheduleLocked(t)
-        }
+        if ProcessInfo.processInfo.systemUptime >= max(until, terminalUntil, hidUntil, holdUntil) { stopLocked() } else { paceLocked() }
     }
 
     private func stopLocked() {
         timer?.cancel()
         timer = nil
-        fast = false
+        pace = 0
         if let activity {
             DispatchQueue.main.async { ProcessInfo.processInfo.endActivity(activity) }
         }
@@ -152,10 +162,7 @@ final class LiveInput {
         let now = ProcessInfo.processInfo.systemUptime
         hidUntil = now + seconds
         startLocked()
-        if !fast, let t = timer {
-            fast = true
-            scheduleLocked(t)
-        }
+        paceLocked()
         let changedAt = ProcessInfo.processInfo.systemUptime
             - CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .flagsChanged)
         armFlags = (_log.lastFlags ?? 0, changedAt)
@@ -182,6 +189,7 @@ final class LiveInput {
         defer { lock.unlock() }
         holdUntil = ProcessInfo.processInfo.systemUptime + seconds
         if timer == nil { startLocked() } else { sampleLocked() }
+        paceLocked()
         _log.startHold()
         if let event = readHID() { _log.noteHID(event) }
     }
