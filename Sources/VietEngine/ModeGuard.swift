@@ -191,6 +191,18 @@ public struct ChordProof: Equatable, Sendable {
         maybeBefore = lastUnseenChance >= Self.mark(before: heldSince) - Self.edge
     }
 
+    /// Phím bổ trợ chính (⌘ của ⌘⇧) được giữ một mình lâu hơn thế rồi ⇧ mới tới thì nhiều phần là đang đi lùi trong một bảng chuyển ứng dụng. (Máy người dùng, 24/12/2026: cú
+    /// ⌘⇧ nào cũng 2–48 ms; cú làm chế độ nhảy sang tiếng Anh là 992 ms, thả ra ở BetterCmdTab.)
+    public static let slowestTap = 0.4
+
+    /// Đang tiếng Việt mà không cách nào biết chắc có phím nào xen vào không (điều khiển từ xa; bảng chuyển ứng dụng loại BetterCmdTab lại nuốt luôn phím Tab, nên bộ đếm của hệ thống
+    /// cũng nói là không): lần nhấn vừa nhả là đuôi của một cú chuyển ứng dụng, không phải phím tắt. `lead`: phím bổ trợ chính được giữ một mình bao lâu trước lúc đủ tổ hợp (nil:
+    /// lần giữ bắt đầu bằng ⇧). `from`, `to`: ứng dụng nhận phím lúc đủ tổ hợp và lúc nhả.
+    public static func endsSwitch(lead: Double?, from: String, to: String) -> Bool {
+        if let lead, lead > slowestTap { return true }
+        return !from.isEmpty && !to.isEmpty && from != to
+    }
+
     /// Mốc công bố gần nhất trước `t`.
     public static func mark(before t: Double) -> Double { (t / quantum).rounded(.down) * quantum }
 

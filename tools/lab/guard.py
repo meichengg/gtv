@@ -39,7 +39,7 @@ GUARDS = [
      [("*adv*", "adv-*"), ("*upper*", "upper-*")], 75),       # một lượt mỗi trình duyệt: 5 × (10 + 6 hàng được chấm)
     ("Chế độ tự nhảy sang English khi chuyển ứng dụng nếu không có LockIME (2026-12-22): ⌘⇧+chữ, ⌘Tab bấm hụt thành ⌘⇧",
      [("modes*", "cmdshift-letter-*"), ("modes*", "slip-*"), ("modes*", "cmdtab-*"), ("modes*", "locker-*"),
-      ("modes*", "slow-tap-*"), ("modes*", "toggle-*"), ("modes*", "hotkey-*")], 80),      # một lượt, hai kiểu bộ đếm: 88 hàng
+      ("modes*", "slow-tap-*"), ("modes*", "toggle-*"), ("modes*", "hotkey-*"), ("modes*", "switcher-*")], 80),      # một lượt, hai kiểu bộ đếm: 88 hàng
     ("Rời terminal trong trang web rồi quay lại: từ đầu tiên đúng ngay, không có rác trên dòng lệnh (tự tìm ra 2026-12-18)",
      [("*wterm*", "wterm-back-*"), ("*fx*", "wterm-back-*")], 20),
     ("Terminal xterm.js trong trang (code-server, ttyd…) ở trình duyệt nhân Chromium (tự tìm ra 2026-12-22)",

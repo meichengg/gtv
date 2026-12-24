@@ -51,6 +51,12 @@ enum Hotkey {
         commandDowns.contains { $0 > t && $0 <= end }
     }
 
+    /// Phím bổ trợ chính của lần giữ này được giữ MỘT MÌNH bao lâu tính tới lúc đủ tổ hợp (`armed`); nil: lần giữ bắt đầu bằng ⇧, hay không rõ.
+    static func lead(to armed: Double) -> Double? {
+        guard let since = hold.since, commandDowns.last == since else { return nil }
+        return armed - since
+    }
+
     /// Tổ hợp vừa nhả lúc `t` mà chưa chắc là nhấn trơn: thứ cần để đối chiếu với bộ đếm hệ thống.
     static func proof(releasedAt t: Double, armed: Double) -> ChordProof {
         ChordProof(heldSince: hold.since ?? armed, releasedAt: t, lastUnseenChance: unseenBeforeHold)

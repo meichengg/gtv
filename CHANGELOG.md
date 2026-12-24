@@ -4,6 +4,16 @@ Mỗi phiên bản là một mục `## <phiên bản> — <ngày>`. Nội dung c
 note trên trang GitHub Releases (workflow `Release`). Phiên bản phải khớp `MARKETING_VERSION` trong
 `project.yml`.
 
+## 1.15.9 — 2026-12-25
+
+**Tóm tắt.** Thêm một đường làm chế độ tự nhảy sang English đã bị chặn: đi lùi trong bảng chuyển ứng dụng (BetterCmdTab…) khi máy đang được điều khiển từ xa.
+
+### Sửa lỗi
+- **Chuyển ứng dụng bằng BetterCmdTab mà chế độ nhảy sang English.** Nhật ký trên máy người dùng: ⌘ giữ sẵn gần một giây, chạm ⇧ để lùi lại một ứng dụng, thả ra. Bảng chuyển ứng dụng ấy nuốt
+  luôn phím Tab nên bộ đếm của hệ thống cũng nói không có phím nào xen vào, và GTV tưởng đó là phím tắt ⌘⇧. Nay lúc đang gõ tiếng Việt mà không có cách nào biết chắc, một cú ⌘⇧ có
+  ⌘ đã được giữ một mình quá 0,4 giây, hay thả ra ở một ứng dụng khác với lúc nhấn, không được tính là phím tắt (phím tắt thật: hai phím cách nhau 2–48 ms). Với bàn phím thật thì cú
+  bấm chậm như vậy vẫn đổi chế độ, chỉ được đổi lại nếu chưa gõ phím nào đã sang ứng dụng khác.
+
 ## 1.15.8 — 2026-12-25
 
 **Tóm tắt.** Chế độ Tiếng Việt không còn tự nhảy sang English: chốt chặn của 1.15.7 có thể tự tắt mà không ai biết. Bộ gõ tự nhận từ đứng ngay trước con
