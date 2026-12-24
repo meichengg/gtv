@@ -232,6 +232,8 @@ final class Settings {
         // Kaku: bản fork của WezTerm (cùng lớp cửa sổ macOS, đọc mã nguồn tw93/Kaku). Iruka: SwiftTerm — insertText ghi nguyên
         // chuỗi xuống shell (bản cũ báo con trỏ NSNotFound, bản mới là chỉ số ô màn hình: xem `InputController.refineKind`).
         "fun.tw93.kaku", "dorienherremans.com.Iruka",
+        // Tern (đo trên app thật, IME Lab 51301521943): cách gõ riêng, `TerminalStyle.lastInsert`; khung soạn tệp và ô nhập của nó nhận chữ cùng một kiểu.
+        "so.stencil.tern",
     ]
 
     /// Tiến trình của macOS chỉ có ô mật khẩu: màn hình khoá, hộp thoại xin quyền quản trị, hộp thoại Touch ID / mật khẩu. macOS 27
@@ -286,7 +288,8 @@ final class Settings {
     static let ghosttyLikeTerminals: Set<String> = ["com.mitchellh.ghostty"]
 
     static func defaultTerminalStyle(for bundleID: String) -> TerminalStyle {
-        ghosttyLikeTerminals.contains(bundleID) ? .deferred : .inline
+        if bundleID == "so.stencil.tern" { return .lastInsert }
+        return ghosttyLikeTerminals.contains(bundleID) ? .deferred : .inline
     }
 
     func toggleMarked(for bundleID: String) {
