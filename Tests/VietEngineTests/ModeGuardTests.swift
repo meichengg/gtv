@@ -28,7 +28,7 @@ final class ModeGuardTests: XCTestCase {
             return u
         }
         var typed = toggled()
-        XCTAssertFalse(typed.keyTyped())
+        typed.keyTyped()
         typed.modifierPressed(at: 100.4)
         XCTAssertFalse(typed.arrived(in: "B", at: 100.6))
         var clicked = toggled()
@@ -54,39 +54,59 @@ final class ModeGuardTests: XCTestCase {
         XCTAssertTrue(twice.arrived(in: "B", at: 104))
     }
 
-    /// Người muốn tiếng Anh thật bấm lại phím tắt rồi gõ: thôi dùng quy tắc. Bấm lại mà lại chuyển ứng dụng ngay (cú hụt thứ
-    /// hai), hay gõ vài phím rồi đổi về tiếng Việt, thì vẫn dùng.
-    func testRegret() {
-        func slip(_ u: inout UnusedToggle, at t: Double) -> Bool {
-            u.modeChanged()
-            u.toggledToEnglish(at: t, in: "A")
-            u.modifierPressed(at: t + 0.4)
-            defer { u.modeChanged() }
-            return u.arrived(in: "B", at: t + 0.6)
+    /// Điều khiển từ xa: không biết chắc lần nhấn có trơn không (⌘⇧C chép địa chỉ trang trông như ⌘⇧). Chưa gõ phím nào mà sang ứng dụng khác thì không
+    /// phải lần đổi chế độ, dù bộ gõ không thấy ⌘ được nhấn lại — đúng ba lần nhảy chế độ ngày 23/12/2026 trên máy người dùng (tới bảng chuyển ứng dụng
+    /// sau 0,63 / 0,43 / 0,38 giây).
+    func testUnsureToggleBeforeAppSwitchIsASlip() {
+        func toggled() -> UnusedToggle {
+            var u = UnusedToggle()
+            u.toggledToEnglish(at: 100, in: "app.zen-browser.zen", .unknown)
+            return u
         }
-        var u = UnusedToggle()
-        XCTAssertTrue(slip(&u, at: 100))
-        u.modeChanged()
-        u.toggledToEnglish(at: 103, in: "B")
-        for _ in 1..<UnusedToggle.regretKeys { XCTAssertFalse(u.keyTyped()) }
-        XCTAssertTrue(u.keyTyped())
-        XCTAssertFalse(u.keyTyped(), "báo một lần")
-        var again = UnusedToggle()
-        XCTAssertTrue(slip(&again, at: 100))
-        XCTAssertTrue(slip(&again, at: 110), "cú hụt thứ hai vẫn được nhận ra")
-        for _ in 0..<40 { XCTAssertFalse(again.keyTyped(), "đang ở tiếng Việt") }
-        var noticed = UnusedToggle()
-        XCTAssertTrue(slip(&noticed, at: 100))
-        noticed.modeChanged()
-        noticed.toggledToEnglish(at: 105, in: "B")
-        for _ in 0..<7 { XCTAssertFalse(noticed.keyTyped()) }
-        noticed.modeChanged()                                    // nhận ra, đổi về tiếng Việt
-        for _ in 0..<40 { XCTAssertFalse(noticed.keyTyped()) }
-        var late = UnusedToggle()
-        XCTAssertTrue(slip(&late, at: 100))
-        late.modeChanged()
-        late.toggledToEnglish(at: 100.6 + UnusedToggle.regretWindow + 1, in: "B")
-        for _ in 0..<40 { XCTAssertFalse(late.keyTyped()) }
+        for arrive in [0.1, 0.38, 0.43, 0.63, 2, 6, 19.5] {
+            var u = toggled()
+            XCTAssertFalse(u.arrived(in: "app.zen-browser.zen", at: 100 + arrive / 2), "gắn lại vào ô của chính ứng dụng đó")
+            XCTAssertTrue(u.arrived(in: "pro.bettercmdtab.BetterCmdTab", at: 100 + arrive), "\(arrive)")
+            XCTAssertFalse(u.arrived(in: "com.superlogical.rex", at: 101 + arrive), "chỉ một lần")
+        }
+        // ⌘ nhấn lại muộn hơn `retryWindow` cũng vậy.
+        var late = toggled()
+        late.modifierPressed(at: 104)
+        XCTAssertTrue(late.arrived(in: "com.superlogical.rex", at: 104.4))
+        // Đã gõ ở tiếng Anh, đã đổi chế độ vì lý do khác, hay đã lâu: lần đổi thật.
+        var typed = toggled()
+        typed.keyTyped()
+        XCTAssertFalse(typed.arrived(in: "com.superlogical.rex", at: 101))
+        var changed = toggled()
+        changed.modeChanged()
+        XCTAssertFalse(changed.arrived(in: "com.superlogical.rex", at: 101))
+        var old = toggled()
+        XCTAssertFalse(old.arrived(in: "com.superlogical.rex", at: 121))
+        // Bộ đếm của hệ thống nói là nhấn trơn: chỉ còn là bấm hụt nếu sang ứng dụng khác ngay.
+        for (arrive, slip) in [(0.38, true), (0.63, true), (1.1, true), (1.5, false), (4, false)] {
+            var counted = toggled()
+            counted.confirmed()
+            XCTAssertEqual(counted.arrived(in: "com.superlogical.rex", at: 100 + arrive), slip, "\(arrive)")
+        }
+    }
+
+    /// Quy tắc không bao giờ tự tắt: bấm hụt, lại bấm hụt rồi gõ cả câu lệnh ở tiếng Anh (1.15.7 tới đây là thôi dùng nó vĩnh viễn), lần sau vẫn được
+    /// nhận ra.
+    func testGuardNeverTurnsItselfOff() {
+        for sure in [UnusedToggle.Certainty.certain, .counted, .unknown] {
+            var u = UnusedToggle()
+            var t = 100.0
+            for _ in 0..<6 {
+                u.modeChanged()
+                u.toggledToEnglish(at: t, in: "app.zen-browser.zen", sure)
+                u.modifierPressed(at: t + 0.4)
+                XCTAssertTrue(u.arrived(in: "pro.bettercmdtab.BetterCmdTab", at: t + 0.6), "\(sure) \(t)")
+                u.modeChanged()
+                u.toggledToEnglish(at: t + 5, in: "com.superlogical.rex", sure)
+                for _ in 0..<60 { u.keyTyped() }
+                t += 30
+            }
+        }
     }
 
     // MARK: Giành chế độ với công cụ khác
@@ -251,6 +271,9 @@ final class ModeGuardTests: XCTestCase {
         var events: [Double] { (keys.flatMap { [$0.t, $0.t + 0.06] } + [firstDown, secondDown, firstUp, lastUp]).sorted() }
         /// Lần nhấn lại ⌘ sau khi nhả; lúc gần nhất trước đó một phím có thể đã đi vòng.
         var nextCommand: Double?
+        /// Tab của lần nhấn ⌘ ấy (bộ gõ không nhận; hệ thống đếm). `tabSampled`: đọc thấy nó ở trạng thái phím — bảng chuyển ứng dụng nuốt thì không.
+        var tab: Double?
+        var tabSampled = true
         var unseenChance = -Double.infinity
         /// Ứng dụng đang bận giao mọi sự kiện muộn bấy nhiêu giây. `byDelivery`: tính theo lúc bộ gõ nhận, như trước 1.15.7.
         var late = 0.0
@@ -261,7 +284,7 @@ final class ModeGuardTests: XCTestCase {
         }
         func count(_ t: Double) -> UInt32 {
             let mark = ChordProof.mark(before: t - publishLag)
-            return 1000 + UInt32(keys.filter { $0.t <= mark }.count)
+            return 1000 + UInt32(keys.filter { $0.t <= mark }.count + (tab.map { $0 <= mark ? 1 : 0 } ?? 0))
         }
         func hid(_ t: Double) -> Double {
             let past = events.filter { $0 <= t }
@@ -270,10 +293,13 @@ final class ModeGuardTests: XCTestCase {
             for e in past where e - tick >= 5 { tick = e }
             return tick
         }
-        /// (kết luận ngay lúc nhả, kết luận theo bộ đếm).
-        func run() -> (now: PressLog.TapVerdict, later: Bool?) {
+        /// (kết luận ngay lúc nhả, kết luận theo bộ đếm — cũng dưới dạng có / không / không biết).
+        func run() -> (now: PressLog.TapVerdict, later: Bool?, verdict: ChordProof.Verdict) {
             var log = PressLog()
-            func read(_ t: Double) { log.sample(at: t, held: [], button: false, flags: flags(t), keyDownCount: count(t)) }
+            func read(_ t: Double) {
+                let tabHeld = tabSampled && (tab.map { t >= $0 && t < $0 + 0.06 } ?? false)
+                log.sample(at: t, held: tabHeld ? [48] : [], button: false, flags: flags(t), keyDownCount: count(t))
+            }
             let start = firstDown + 0.002 + late, arm = secondDown + 0.003 + late, end = lastUp + 0.003 + late
             let lag = byDelivery ? 0 : late
             read(start); log.startHold(); log.noteHID(hid(start))
@@ -292,8 +318,10 @@ final class ModeGuardTests: XCTestCase {
             let after = nextCommand.map { $0 > end - lag && $0 <= proof.due } ?? false
             // Giờ của phím cuối cùng hệ thống ghi nhận: công bố ở mốc, làm tròn xuống mốc.
             let last = keys.map(\.t).filter { $0 <= ChordProof.mark(before: t - publishLag) }.max().map(ChordProof.mark)
-            return (now, proof.clean(published: log.published, received: received, modifierAfter: after,
-                                     lastKeyDown: byDelivery ? nil : last ?? 1))
+            let verdict = proof.judge(published: log.published, received: received, modifierAfter: after,
+                                      specialsAfter: log.specialPresses(after: proof.releasedAt, before: proof.due),
+                                      lastKeyDown: byDelivery ? nil : last ?? 1).verdict
+            return (now, verdict == .clean ? true : verdict == .dirty ? false : nil, verdict)
         }
     }
 
@@ -313,6 +341,36 @@ final class ModeGuardTests: XCTestCase {
                 XCTAssertEqual(dead.later, false, label)
                 d.hidLive = true
                 XCTAssertEqual(d.run().now, .dirty, label)
+            }
+        }
+    }
+
+    /// ⌘⇧C rồi ⌘Tab liền tay (máy người dùng 23/12/2026: ⌘Tab tới 0,2 – 0,5 giây sau khi nhả ⌘⇧): ở mọi chỗ so với mốc không bao giờ là "nhấn trơn".
+    /// Tới 1.15.7 chữ C được tính là của lần nhấn ⌘ sau. ⌘⇧ thật rồi ⌘Tab ngay thì vẫn là nhấn trơn khi đọc thấy phím Tab.
+    func testCopyLinkThenSwitchAtOnce() {
+        for offset in stride(from: 0.0, to: 0.5, by: 0.02) {
+            for command in [0.12, 0.2, 0.3, 0.4] {
+                for tab in [0.05, 0.12, 0.28] {
+                    for sampled in [true, false] {
+                        for letter in [true, false] {
+                            var d = Desk()
+                            (d.firstDown, d.secondDown) = (10 + offset, 10.017 + offset)
+                            (d.firstUp, d.lastUp) = (d.secondDown + 0.13, d.secondDown + 0.14)
+                            d.keys = letter ? [(d.secondDown + 0.05, false)] : []
+                            d.nextCommand = d.lastUp + command
+                            d.tab = d.lastUp + command + tab
+                            d.tabSampled = sampled
+                            let r = d.run(), label = "lệch mốc \(offset), ⌘ sau \(command), Tab sau \(tab), đọc thấy Tab \(sampled)"
+                            if letter {
+                                XCTAssertNotEqual(r.verdict, .clean, label)
+                            } else if sampled, abs((d.tab! / 0.5).rounded() * 0.5 - d.tab!) > 0.01 {
+                                XCTAssertEqual(r.verdict, .clean, label)           // (Tab đúng lúc mốc: trước hay sau nó thì không biết)
+                            } else {
+                                XCTAssertNotEqual(r.verdict, .dirty, label)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -420,7 +478,8 @@ final class ModeGuardTests: XCTestCase {
             then.keys = [(then.lastUp + 0.2, false)]
             then.unseenChance = -.infinity
             then.nextCommand = then.lastUp + 0.1
-            XCTAssertEqual(then.run().later, true, "rồi ⌘V ngay, lệch mốc \(offset)")
+            // (V trước mốc: trông y như ⌘⇧C rồi ⌘Tab — không rõ, không phải "có phím xen vào".)
+            XCTAssertNotEqual(then.run().verdict, .dirty, "rồi ⌘V ngay, lệch mốc \(offset)")
             // Đối chứng: không có dịp nào cho một phím ngoài lần giữ thì phím không thấy chỉ có thể nằm trong nó.
             pasted.unseenChance = -.infinity
             if offset > 0.21 { XCTAssertEqual(pasted.run().later, false, "lệch mốc \(offset)") }
@@ -430,11 +489,11 @@ final class ModeGuardTests: XCTestCase {
     /// Không đọc được bộ đếm ở mốc nào (bộ gõ bị khựng): không kết luận.
     func testMissingCountsGiveNoAnswer() {
         let proof = ChordProof(heldSince: 10.1, releasedAt: 10.3)
-        XCTAssertNil(proof.clean(published: { _ in nil }, received: [], modifierAfter: false))
-        XCTAssertNil(proof.clean(published: { $0 < 10.2 ? 5 : nil }, received: [], modifierAfter: false))
+        XCTAssertEqual(proof.judge(published: { _ in nil }, received: [], modifierAfter: false).verdict, .unknown)
+        XCTAssertEqual(proof.judge(published: { $0 < 10.2 ? 5 : nil }, received: [], modifierAfter: false).verdict, .unknown)
         XCTAssertEqual(proof.due, 10.5)
         // Bộ đếm 32 bit quay vòng.
-        XCTAssertEqual(proof.clean(published: { $0 < 10.2 ? UInt32.max : 1 }, received: [10.2, 10.4], modifierAfter: false), true)
-        XCTAssertEqual(proof.clean(published: { $0 < 10.2 ? UInt32.max : 1 }, received: [10.2], modifierAfter: false), false)
+        XCTAssertEqual(proof.judge(published: { $0 < 10.2 ? UInt32.max : 1 }, received: [10.2, 10.4], modifierAfter: false).verdict, .clean)
+        XCTAssertEqual(proof.judge(published: { $0 < 10.2 ? UInt32.max : 1 }, received: [10.2], modifierAfter: false).verdict, .dirty)
     }
 }
