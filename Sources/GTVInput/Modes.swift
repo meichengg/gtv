@@ -68,12 +68,6 @@ final class Modes {
     /// Phím tắt vừa đổi Việt → Anh mà chưa gõ phím nào từ đó (`UnusedToggle`): chuyển ứng dụng ngay sau đó thì đấy là ⌘Tab
     /// bấm hụt thành ⌘⇧, quay về tiếng Việt.
     private var unused = UnusedToggle()
-    /// Quy tắc trên có đang dùng không: tắt hẳn khi người dùng đã một lần bấm lại phím tắt rồi gõ tiếp ở tiếng Anh ngay sau khi
-    /// GTV quay về tiếng Việt (họ muốn tiếng Anh thật).
-    private static var slipGuard: Bool {
-        get { UserDefaults.standard.object(forKey: "hotkeySlipGuard") as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: "hotkeySlipGuard") }
-    }
     /// Lần nhấn phím tắt chưa chắc là nhấn trơn (macOS 27, phím tới từ điều khiển từ xa: chưa biết có phím chữ nào xen vào không), chờ đối chiếu bộ đếm hệ
     /// thống. `applied`: chế độ đã được đổi (nhấn rất nhanh, hay người dùng đã gõ tiếp) — `change`: số lần đổi chế độ lúc đó.
     private struct PendingTap {
@@ -82,10 +76,17 @@ final class Modes {
         var applied = false
         var change = 0
         var clean: Bool?
+        /// Số lần bộ nhớ tạm đã đổi, lúc nhấn đủ tổ hợp.
+        var pasteboard = 0
+        /// Chế độ lúc nhấn là tiếng Việt: lần nhấn này đổi sang tiếng Anh.
+        var fromVietnamese = true
     }
     private var pendingTap: PendingTap?
     /// Lúc bộ gõ nhận tổ hợp đủ phím của lần nhấn phím tắt gần nhất.
     private var chordArmedAt: TimeInterval = 0
+    /// Số lần bộ nhớ tạm đã đổi (không đọc gì trong đó) lúc nhấn đủ tổ hợp: đổi thêm ngay sau đó thì ứng dụng vừa chạy một lệnh chép — ⌘⇧C, không phải
+    /// phím tắt đổi chế độ.
+    private var chordPasteboard = 0
     private var tapSerial = 0
     private var modeChanges = 0
     /// Công cụ khác đang giành chế độ với GTV (`ModeContest`).
@@ -460,10 +461,11 @@ final class Modes {
         if plain, let p = pendingTap, !p.applied {
             if Self.now >= p.proof.readAt { checkTap(p.serial) } else { applyPendingTap() }
         }
-        guard unused.keyTyped() else { return }
-        DebugLog.mode("người dùng bấm lại phím tắt rồi gõ ở en: thôi coi phím tắt trước lúc chuyển ứng dụng là bấm hụt")
-        Self.slipGuard = false
+        unused.keyTyped()
     }
+
+    /// Vừa nhấn đủ tổ hợp phím tắt (chưa phím nào khác kịp xen vào).
+    func chordPressed() { chordPasteboard = NSPasteboard.general.changeCount }
 
     /// Phím bổ trợ chính của phím tắt (⌘ của ⌘⇧) được nhấn một mình lúc `t` (`Hotkey.time(of:)`: giờ của sự kiện — tính lúc nhận thì
     /// ⌘ mà ứng dụng đang bận giao muộn 1,3 giây trông như một lần nhấn khác, quá hạn: IME Lab 50974261200). Sự kiện tới sau lúc
@@ -484,8 +486,8 @@ final class Modes {
     }
 
     /// Phím tắt vừa đổi sang tiếng Anh ở `app`: từ đây xem nó có phải một cú chuyển ứng dụng bấm hụt không (`undoSlip`).
-    private func watchForSlip(in app: String) {
-        unused.toggledToEnglish(at: Self.now, in: app)
+    private func watchForSlip(in app: String, _ certainty: UnusedToggle.Certainty) {
+        unused.toggledToEnglish(at: Self.now, in: app, certainty)
         LiveInput.shared.keep(for: UnusedToggle.retryWindow + 1.5)      // (ứng dụng đang rời bận: chuyển xong muộn cả giây)
     }
 
@@ -519,9 +521,9 @@ final class Modes {
         tapSerial += 1
         chordArmedAt = received
         let serial = tapSerial
-        pendingTap = PendingTap(proof: proof, serial: serial)
+        pendingTap = PendingTap(proof: proof, serial: serial, pasteboard: chordPasteboard, fromVietnamese: vietnamese)
         LiveInput.shared.keep(for: proof.readAt - Self.now + 0.3)       // đọc bộ đếm ở mốc đó
-        if vietnamese, Self.slipGuard { watchForSlip(in: currentApp) }
+        if vietnamese { watchForSlip(in: currentApp, .unknown) }
         if quick {
             // Chọn chế độ ngoài lúc đang xử lý sự kiện phím.
             DispatchQueue.main.async { [weak self] in
@@ -554,11 +556,24 @@ final class Modes {
             let after = Hotkey.commandPressed(after: p.proof.releasedAt, before: p.proof.due)
             let received = KeyWatch.shared.receivedKeys
             let last = Self.now - CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown)
-            // (Không biết — bộ gõ bị khựng, hay ứng dụng giao muộn mà quanh đó có gõ chữ: coi là phím tắt thật.)
-            p.clean = LiveInput.shared.withLog {
-                p.proof.clean(published: $0.published, received: received, modifierAfter: after, lastKeyDown: last)
-            } ?? true
+            let found = LiveInput.shared.withLog {
+                p.proof.judge(published: $0.published, received: received, modifierAfter: after,
+                              specialsAfter: $0.specialPresses(after: p.proof.releasedAt, before: p.proof.due), lastKeyDown: last)
+            }
+            // Bộ nhớ tạm vừa đổi: ứng dụng đã chạy một lệnh chép (⌘⇧C) — dù bộ đếm không thấy phím nào.
+            let copied = NSPasteboard.general.changeCount != p.pasteboard
+            switch copied ? .dirty : found.verdict {
+            case .clean:
+                p.clean = true
+                unused.confirmed()
+            case .dirty: p.clean = false
+            // Không rõ phím ấy của lần nào: ở lại (hay về) tiếng Việt. Chữ gõ ra số ở ứng dụng kế tiếp mà không biết vì sao thì tệ hơn phải bấm lại phím tắt.
+            case .unclear: p.clean = !p.fromVietnamese || p.applied
+            // Bộ gõ bị khựng, hay ứng dụng giao muộn mà quanh đó có gõ chữ: coi là phím tắt thật.
+            case .unknown: p.clean = true
+            }
             pendingTap = p
+            DebugLog.mode("đối chiếu phím tắt: hệ thống đếm \(found.counted.map(String.init) ?? "?") phím, bộ gõ nhận \(found.seen)\(after ? ", ⌘ đã nhấn lại" : "")\(copied ? ", vừa có lệnh chép" : "") → \(found.verdict)")
         }
         let clean = p.clean ?? true
         if clean, !p.applied, unused.retrying(at: Self.now) {
@@ -666,9 +681,9 @@ final class Modes {
         if sound, Settings.shared.playSwitchSound { NSSound.beep() }
         DebugLog.mode("toggle -> \(vietnamese ? "en" : "vi")")
         contest.reset()
-        let guarded = byHotkey && vietnamese && Self.slipGuard
+        let guarded = byHotkey && vietnamese
         // (Phím tắt chờ đối chiếu: đã ghi từ lúc nhả phím — `tapped`.)
-        if guarded, pendingTap == nil { watchForSlip(in: app) }
+        if guarded, pendingTap == nil { watchForSlip(in: app, .certain) }
         set(!vietnamese, keepsUnused: guarded)
     }
 
