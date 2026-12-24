@@ -52,6 +52,8 @@ enum VTable {
         return map
     }()
 
+    static func isVowel(_ ch: Character) -> Bool { ch != "đ" && ch != "Đ" && decompose[ch] != nil }
+
     @inline(__always)
     static func row(_ base: UInt8, _ mark: Mark) -> Int? {
         switch base {
