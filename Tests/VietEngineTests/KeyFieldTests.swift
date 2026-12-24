@@ -4,7 +4,7 @@ import XCTest
 /// Ứng dụng winit giả cho đường phím: một hàng đợi sự kiện như của ứng dụng thật. Phím của người dùng vào cuối hàng đợi lúc
 /// bấm; ứng dụng lấy từng phím ra, hỏi bộ gõ (bộ gõ thấy phím đúng lúc đó, và các phím nó gửi vào cuối hàng đợi lúc đó), rồi
 /// tự xử lý phím: chữ thì chèn, ⌫ thì xoá. Bộ gõ không nuốt được phím nào và không thay được chữ đã có.
-private final class KeyApp {
+final class KeyApp {
     enum Event {
         case user(Key, KeyField.RawEffect)
         /// ⌥⌫ của người dùng (xoá cả từ).
@@ -19,6 +19,8 @@ private final class KeyApp {
     var options = EngineOptions()
     var queue: [Event] = []
     var text: [Unicode.Scalar] = []
+    /// Chữ sau con trỏ (ký tự sát con trỏ ở cuối mảng).
+    var tail: [Unicode.Scalar] = []
     /// Số phím của lần gửi gần nhất còn ở cuối hàng đợi: phím người dùng bấm đúng lúc bộ gõ đang gửi có thể xen vào giữa chúng.
     var lastBatch = 0
     var posts = 0
@@ -86,6 +88,8 @@ private final class KeyApp {
             event = .user(.backspace, .backspace)
         } else if ch == "\r" {
             event = .user(.char(ch), .unknown)
+        } else if ch == Session.leftArrow || ch == Session.rightArrow {
+            event = .user(.char(ch), ch == Session.leftArrow ? .left : .right)
         } else {
             event = .user(.char(ch), .text(String(ch)))
         }
@@ -163,6 +167,8 @@ private final class KeyApp {
             case let .text(t): text += Array(t.unicodeScalars)
             case .backspace: if text.isEmpty { underflow = true } else { text.removeLast() }
             case let .delete(n): text.removeLast(min(n, text.count))
+            case .left: if let last = text.popLast() { tail.append(last) }
+            case .right: if let next = tail.popLast() { text.append(next) }
             case .unknown: text.removeAll()
             }
         case .ownBackspace:
@@ -214,7 +220,7 @@ private final class KeyApp {
             app.press(ch)
             app.drain()
         }
-        return app.string
+        return app.string + String(String.UnicodeScalarView(app.tail.reversed()))
     }
 }
 
@@ -722,21 +728,24 @@ final class KeyFieldTests: XCTestCase {
         XCTAssertFalse(f.settle())
     }
 
-    /// macOS 27, đường phím: bộ gõ bị khựng vài chục mili giây giữa hai phím gõ liền tay không phải lý do bỏ từ.
+    /// macOS 27: bộ gõ bị khựng vài chục tới vài trăm mili giây (CPU bận) giữa hai phím không phải lý do bỏ từ.
     func testCoverageRule() {
-        // Terminal (phím đặc biệt đi vòng bộ gõ): khoảng hở nào cũng tính.
-        XCTAssertTrue(CoverageRule.counts(uncovered: true, everyKeyArrives: false, sinceLastKey: 0.1))
-        XCTAssertTrue(CoverageRule.counts(uncovered: true, everyKeyArrives: false, sinceLastKey: 6))
-        // Đường phím: người dùng báo "cần" ra "ca62n" — phím dấu cách phím trước 175 ms.
-        XCTAssertFalse(CoverageRule.counts(uncovered: true, everyKeyArrives: true, sinceLastKey: 0.175))
-        XCTAssertFalse(CoverageRule.counts(uncovered: true, everyKeyArrives: true, sinceLastKey: 0.01))
-        // Ngừng gõ rồi gõ lại (đã ngừng đọc, hay khựng giữa một lần dừng tay): vẫn tính.
-        XCTAssertFalse(CoverageRule.counts(uncovered: true, everyKeyArrives: true, sinceLastKey: 0.3))
-        XCTAssertTrue(CoverageRule.counts(uncovered: true, everyKeyArrives: true, sinceLastKey: 0.35))
-        XCTAssertTrue(CoverageRule.counts(uncovered: true, everyKeyArrives: true, sinceLastKey: 7))
-        XCTAssertTrue(CoverageRule.counts(uncovered: true, everyKeyArrives: true, sinceLastKey: -1))     // thời điểm không dùng được
-        XCTAssertFalse(CoverageRule.counts(uncovered: false, everyKeyArrives: true, sinceLastKey: 7))
-        XCTAssertFalse(CoverageRule.counts(uncovered: false, everyKeyArrives: false, sinceLastKey: 7))
+        for every in [false, true] {
+            // Người dùng báo "cần" ra "ca62n" — phím dấu cách phím trước 175 ms, bộ gõ khựng giữa chừng.
+            XCTAssertFalse(CoverageRule.counts(hole: 0.1, everyKeyArrives: every, sinceLastKey: 0.175))
+            XCTAssertFalse(CoverageRule.counts(hole: 0.3, everyKeyArrives: every, sinceLastKey: 0.34))
+            // Gõ thong thả, khựng ngắn hơn một lần nhấn phím.
+            XCTAssertFalse(CoverageRule.counts(hole: 0.09, everyKeyArrives: every, sinceLastKey: 2))
+            // Đã thôi đọc vì lâu không gõ.
+            XCTAssertTrue(CoverageRule.counts(hole: 6, everyKeyArrives: every, sinceLastKey: 7))
+            // Cuối khoảng hở thấy một phím đi vòng hay nút chuột vừa được nhấn; thời điểm không dùng được.
+            XCTAssertTrue(CoverageRule.counts(hole: 0.1, pressed: true, everyKeyArrives: every, sinceLastKey: 0.175))
+            XCTAssertTrue(CoverageRule.counts(hole: 0.1, everyKeyArrives: every, sinceLastKey: -1))
+            XCTAssertFalse(CoverageRule.counts(hole: 0, everyKeyArrives: every, sinceLastKey: 7))
+        }
+        // Khựng dài lúc gõ thong thả: ứng dụng đưa mọi phím cho bộ gõ thì không có gì để lỡ; không thì có thể có một phím ← trong đó.
+        XCTAssertFalse(CoverageRule.counts(hole: 0.4, everyKeyArrives: true, sinceLastKey: 0.8))
+        XCTAssertTrue(CoverageRule.counts(hole: 0.4, everyKeyArrives: false, sinceLastKey: 0.8))
     }
 
     // MARK: - Gõ tiếp vào từ đang nằm trước con trỏ (Serein, 2026-12-09: "cấp23")
@@ -779,6 +788,32 @@ final class KeyFieldTests: XCTestCase {
         XCTAssertEqual(app.string, "đẳng cập ok ")
         XCTAssertEqual(app.holdsLeft, 0)
         XCTAssertFalse(app.underflow)
+    }
+
+    /// ← / → tới cuối một từ rồi gõ dấu (người dùng 2026-12-23: "lớn ", ←, 2 phải ra "lờn").
+    func testArrowsIntoWords() {
+        let l = String(Session.leftArrow), r = String(Session.rightArrow)
+        XCTAssertEqual(KeyApp.typed("lo71n \(l)2", method: .vni), "lờn ")
+        XCTAssertEqual(KeyApp.typed("lowns \(l)f", method: .telex), "lờn ")
+        XCTAssertEqual(KeyApp.typed("cha2o ba5n \(l)\(l)\(l)\(l)\(l)1", method: .vni), "cháo bạn ")
+        XCTAssertEqual(KeyApp.typed("chao ban\(l)\(l)\(l)\(l)2", method: .vni), "chào ban")
+        XCTAssertEqual(KeyApp.typed("lo71n x\(l)\(l)\(l)\(r)2", method: .vni), "lờn x")
+        XCTAssertEqual(KeyApp.typed("lo71n \(l)cha2o", method: .vni), "lớnchào ")
+        XCTAssertEqual(KeyApp.typed("lo71n \(l)\u{8}2", method: .vni), "lờ ")
+        XCTAssertEqual(KeyApp.typed("ba \(l)n5 ", method: .vni), "bạn  ")
+        // → ở cuối phần đang theo dõi: không biết sau con trỏ có gì — phím dấu là con số.
+        XCTAssertEqual(KeyApp.typed("lo71n\(r)2", method: .vni), "lớn2")
+        // Bốn phím bấm dồn lúc ứng dụng khựng: đúng, hay phím dấu nằm nguyên văn — không bao giờ sửa nhầm chỗ.
+        let app = KeyApp(method: .vni)
+        for ch in "lo71n " { app.press(ch); app.drain() }
+        app.press(Session.leftArrow)
+        app.press("2")
+        app.press(Session.rightArrow)
+        app.press("a")
+        app.drain()
+        XCTAssertFalse(app.underflow)
+        XCTAssertEqual(app.holdsLeft, 0)
+        XCTAssertTrue(["lờn a", "lớn2 a"].contains(app.string), app.string)
     }
 
     func testKnownWordBeforeCaret() {
