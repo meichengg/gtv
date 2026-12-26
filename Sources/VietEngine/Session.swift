@@ -9,6 +9,10 @@ public protocol TextClient: AnyObject {
     /// Trong lúc xử lý một phím: chèn `marks` + `text` ở con trỏ (cuối `length` đơn vị bắt đầu từ `location`), rồi bỏ `length` đơn vị ấy cùng `marks`
     /// ra khỏi ô — xem `Session.webReplace`.
     func replaceBothWays(location: Int, length: Int, marks: String, with text: String)
+    /// Ô chỉ phơi ra một ký tự trước con trỏ (`EditWindow`): xoá `count` ký tự đứng ngay trước con trỏ của tài liệu rồi chèn `text`. false: chưa chắc ô là loại ấy, chưa gửi gì.
+    func replaceInWindow(deleting count: Int, with text: String) -> Bool
+    /// … và lần sửa gửi trong một phím tới trang TRƯỚC chính phím đó (Gecko thì phát phím trước khi hỏi bộ gõ).
+    var windowEditsLeadKey: Bool { get }
     func setMarkedText(_ text: String)
     func insertText(_ text: String)
     /// Thay một đoạn bằng `text` qua marked text rồi chốt ngay (dùng cho ứng dụng Qt, xem `replace`).
@@ -182,6 +186,8 @@ public extension TextClient {
     var webAmbiguous: Bool { false }
     var webWasTerminal: Bool { false }
     var webLikelyTerminal: Bool { false }
+    func replaceInWindow(deleting count: Int, with text: String) -> Bool { false }
+    var windowEditsLeadKey: Bool { true }
     var webNeverShown: Bool { false }
     var webOwesText: Bool { false }
     var webWiped: Bool { false }
@@ -241,6 +247,8 @@ public enum TerminalStyle: String, CaseIterable, Sendable {
     /// Nên: mỗi lần sửa là một lần thay trong lần chèn ấy; và phần cuối của từ mà phím sau còn đổi được thì chèn lại cùng chữ vừa gõ thành một lần chèn,
     /// khi chắc chữ đang vào dòng (`InsertEvidence`).
     case lastInsert
+    /// Cho ô nhận chữ ẩn của Google Docs, Slides (`EditWindow`): thay từng ký tự một ngay trước con trỏ của tài liệu (`TextClient.replaceInWindow`).
+    case window
 }
 
 /// Nối Engine với một ô nhập liệu: quyết định cho phím đi qua, thay văn bản hay dùng marked text,
@@ -268,6 +276,8 @@ public final class Session {
     private var pendingSerial = 0
     /// Kiểu `.lastInsert`: phím đang xử lý đi đường này; chữ gõ ra có chắc đang vào dòng không; từ đang gõ đã được bộ gõ sửa một lần.
     private var lastInsertStyle = false
+    /// Kiểu `.window`: phím đang xử lý đi đường này. Con trỏ ô báo là của ký tự giữ chỗ, không phải của tài liệu.
+    private var windowStyle = false
     private var insertEvidence = InsertEvidence()
     private var insertOwned = false
     /// Chữ của lần chèn gần nhất, theo bộ gõ; rỗng: không biết, hay nó không còn đứng ngay trước con trỏ.
@@ -2354,6 +2364,7 @@ public final class Session {
         keyScreen = nil
         defer { keyScreen = nil }
         lastInsertStyle = style == .lastInsert
+        windowStyle = style == .window
         var gap = gap
         if lastInsertStyle {
             // Tern đếm lại từ 0 ở mỗi ⌫. Nó đã quên lần chèn vừa rồi mà bộ gõ không thấy ⌫ nào: có lần nhấn bị đọc sót, chữ trước phím này không còn như bộ gõ nghĩ.
@@ -2591,6 +2602,7 @@ public final class Session {
                 // Đã chắc: sửa cả từ trong một lần ghi, kể cả phím xoá này (như thể không có lúc chưa chắc).
                 _ = engine.backspace()
                 onLine = nil
+                if windowStyle { return windowBackspace(line, engine.displayed, client, style) }
                 if emit(line, engine.displayed, typed: "x", then: "", client, style) { return true }
                 onLine = String(String.UnicodeScalarView(line.unicodeScalars.dropLast()))
                 return false
@@ -2604,6 +2616,7 @@ public final class Session {
             if !unsure, case let .replace(_, new) = undone {
                 // Xoá làm từ đổi chỗ khác nữa: chữ gõ nhầm vừa mất thì phần còn lại lại là tiếng Việt ("tie61nj" ⌫ → "tiến"), dấu
                 // thanh về chỗ đúng ("hoàn" ⌫ → "hòa"). Sửa cả từ trong một lần ghi, kể cả phím xoá này — như ô thường.
+                if windowStyle { return windowBackspace(shown, new, client, style) }
                 if emit(shown, new, typed: "x", then: "", client, style) { return true }
                 onLine = String(String.UnicodeScalarView(shown.unicodeScalars.dropLast()))
                 return false
@@ -3114,7 +3127,7 @@ public final class Session {
     /// báo). Terminal chưa từng báo vị trí khác 0 thì sau `blindLimit` lần không hỏi nữa — câu trả lời luôn là không, mà mỗi lần
     /// hỏi là một lần chờ ứng dụng trong keyDown. Đã từng thấy con trỏ thật (iTerm2, Terminal.app) thì luôn hỏi.
     private func readCursor(_ client: TextClient) -> (location: Int, length: Int)? {
-        if webTerminal || lastInsertStyle {
+        if webTerminal || lastInsertStyle || windowStyle {
             // Tern: ô báo độ dài lần chèn gần nhất, không phải con trỏ.
             // Terminal xterm.js trong ô web: ô báo con trỏ của textarea ẩn (và chữ Chromium tự đoán), không phải màn hình.
             keyScreen = false
@@ -3233,6 +3246,10 @@ public final class Session {
         case .lastInsert:
             _ = emit(old, new, typed: "x", then: "", client, style)        // rồi phím đi thẳng, sau lần sửa
             return false
+        case .window:
+            // (Gecko đã đưa ⏎ cho trang rồi: sửa bây giờ là sửa vào dấu xuống dòng.)
+            if client.windowEditsLeadKey { _ = emit(old, new, typed: "x", then: "", client, style) }
+            return false
         case .inlineBare:
             client.insertText(dels + word + legacy)
         case .inline, .inlineKeyed, .deferred:
@@ -3328,6 +3345,15 @@ public final class Session {
         if engine.seed(word) { log?("đọc lại từ trên màn hình: \(word.debugDescription)") }
     }
 
+    /// ⌫ ở Google Docs làm từ đổi cả chỗ khác ("tie61nj", ⌫ ra "tiến"): trang luôn tự xoá một ký tự khi thấy phím ấy ở keydown, dù bộ gõ có giữ nó hay không. Chromium, WebKit: lần sửa tới
+    /// trước phím — sửa thành `new` cộng ký tự sắp bị xoá; Gecko: phím tới trước, ký tự ấy đã mất rồi.
+    private func windowBackspace(_ shown: String, _ new: String, _ client: TextClient, _ style: TerminalStyle) -> Bool {
+        let done = client.windowEditsLeadKey ? emit(shown, new + String(shown.suffix(1)), typed: "x", then: "", client, style)
+            : emit(String(shown.dropLast()), new, typed: "x", then: "", client, style)
+        if !done { onLine = String(shown.dropLast()) }
+        return false
+    }
+
     /// Đổi `old` (đang nằm cuối dòng lệnh) thành `new` + `suffix`: một lần ghi xuống shell. false (chỉ kiểu `.lastInsert`): ô không cho sửa xa tới đó, chưa gửi gì.
     @discardableResult
     private func emit(_ old: String, _ new: String, typed ch: Character, then suffix: String,
@@ -3354,6 +3380,8 @@ public final class Session {
             insertMoved = false
             client.replaceText(location: have - count, length: count, with: chunk)
             insertOwned = true
+        case .window:
+            return client.replaceInWindow(deleting: deletes, with: insert)
         case .inline:
             guard deletes > 0 else { client.insertText(insert); return true }
             // Ký tự mồi (bị xoá ngay): phím vừa gõ; khi hết từ thì không dùng dấu cách (fish mở abbreviation).
