@@ -1,112 +1,53 @@
 #!/usr/bin/env python3
-"""thu.py <trang> <trình duyệt>[,…] [bài…] — thử GTV Lab trên máy này, trong hồ sơ trình duyệt tạm, chỉ khi không ai đang dùng máy.
+"""thu.py <trình duyệt>[,…] <kiểu trang>[,…] [mẫu tên bài…]   |   thu.py app sdl3,tk,cherrytree [mẫu tên bài…] — các bài web của IME Lab, chạy ngay trên máy này với bộ gõ riêng "GTV Lab" (`ime.sh`).
 
-Chạm phím hay chuột là dừng ngay; xong (hay dừng) thì trả lại bộ gõ và ứng dụng đang ở trước lúc đầu, đóng mọi thứ đã mở."""
-import http.server, json, os, pathlib, queue, shutil, subprocess, sys, threading, time, urllib.parse
+Trình duyệt: zen librewolf firefox helium chrome brave (hồ sơ tạm, xoá sau khi xong). Kiểu trang: `PAGE_KINDS` của tools/lab/run.py, "-" là ô thường.
+Chỉ chạy khi không ai chạm máy đủ CHO giây (mặc định 60); chạm phím hay chuột là dừng ngay, trả lại bộ gõ và ứng dụng đang ở trước lúc đầu.
+XEM=1: in cả sự kiện trang nhận và nhật ký bộ gõ của bài trượt. MS=<ms>: ép nhịp gõ."""
+import fnmatch, json, os, pathlib, re, shlex, shutil, signal, subprocess, sys, tempfile, time
+sys.dont_write_bytecode = True
 HERE = pathlib.Path(__file__).resolve().parent
-PAGES = HERE.parent / "lab"
 WORK = pathlib.Path(os.environ.get("GTV_WORK", HERE.parent.parent / "build/local")) / "local/may"
 ID = "com.gtv.inputmethod.GTVLab"
 IS, DRV = str(WORK / "is"), str(WORK / "drv")
-LOG = pathlib.Path.home() / "Library/Logs/GTV-debug.log"
-BROWSERS = {
-    "zen": ("app.zen-browser.zen", "/Applications/Zen.app", "gecko"), "librewolf": ("net.librewolf.librewolf", "/Applications/LibreWolf.app", "gecko"),
-    "helium": ("net.imput.helium", "/Applications/Helium.app", "chromium"), "safari": ("com.apple.Safari", "/Applications/Safari.app", "safari"),
-}
-
-
-def sh(cmd, timeout=30, **kw):
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, **kw)
-
-
-def idle():
-    """Giây kể từ lần cuối có người chạm máy (cả điều khiển từ xa)."""
-    out = sh([str(WORK / "roi")]).stdout.split()
-    return min(float(x) for x in out[:1]) if out else 0
-
-
-class Server:
-    """Máy chủ của trang thử, cùng giao thức với `_Web` ở tools/lab/run.py: trang gửi chữ của nó (POST /t), hỏi lệnh (GET /cmd)."""
-
-    def __init__(self):
-        self.text, self.ready, self.synced, self.cmd, self.timeline, self.notes, self.events = None, None, None, "", [], [], []
-        me = self
-
-        class H(http.server.BaseHTTPRequestHandler):
-            def log_message(self, *a): pass
-            def _send(self, body, kind="text/plain"):
-                self.send_response(200); self.send_header("Content-Type", kind + "; charset=utf-8"); self.send_header("Content-Length", str(len(body)))
-                self.send_header("Cache-Control", "no-store"); self.end_headers(); self.wfile.write(body)
-            def do_GET(self):
-                p = urllib.parse.urlparse(self.path).path
-                if p == "/cmd":
-                    c, me.cmd = me.cmd, ""
-                    return self._send(c.encode())
-                f = PAGES / p.strip("/")
-                return self._send(f.read_bytes(), "text/html") if f.suffix == ".html" and f.is_file() else self._send(b"")
-            def do_POST(self):
-                body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode("utf-8", "replace"); p = self.path
-                if p == "/t": me.text = body
-                elif p == "/t?sync=1": me.synced = body
-                elif p == "/tl": me.timeline = json.loads(body)
-                elif p == "/note": me.notes.append(body)
-                elif p == "/ev": me.events += body.splitlines()
-                elif p == "/ready": me.ready = body
-                self._send(b"")
-        self.http = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H); self.port = self.http.server_port
-        threading.Thread(target=self.http.serve_forever, daemon=True).start()
-
-    def _wait(self, done, seconds):
-        end = time.time() + seconds
-        while not done() and time.time() < end: time.sleep(0.02)
-        return done()
-
-    def clear(self, text="", back=0):
-        self.text, self.notes, self.events = None, [], []
-        self.cmd = "clear:" + json.dumps({"text": text, "back": back}) if text else "clear"
-        return self._wait(lambda: self.text == text, 4)
-
-    def sync(self):
-        self.synced, self.cmd = None, "sync"
-        self._wait(lambda: self.synced is not None, 6)
-        return self.synced
-
-
-def launch(name, url):
-    bid, app, kind = BROWSERS[name]
-    prof = WORK / f"hs-{name}"
-    if kind == "safari": sh(["open", "-a", app, url]); return bid, None
-    shutil.rmtree(prof, ignore_errors=True); prof.mkdir(parents=True)
-    exe = next((pathlib.Path(app) / "Contents/MacOS").iterdir()) if name != "zen" else pathlib.Path(app) / "Contents/MacOS/zen"
-    if kind == "gecko":
-        prefs = {"browser.shell.checkDefaultBrowser": False, "browser.aboutwelcome.enabled": False, "browser.startup.homepage_override.mstone": "ignore", "datareporting.policy.dataSubmissionEnabled": False,
-                 "browser.tabs.warnOnClose": False, "app.update.auto": False, "browser.startup.page": 0, "zen.welcome-screen.seen": True, "toolkit.telemetry.enabled": False, "trailhead.firstrun.didSeeAboutWelcome": True, "browser.sessionstore.resume_from_crash": False}
-        (prof / "user.js").write_text("".join(f"user_pref({json.dumps(k)}, {json.dumps(v)});\n" for k, v in prefs.items()))
-        sh(["open", "-na", app, "--args", "-profile", str(prof), "-no-remote", "-new-instance", url])
-    else:
-        sh(["open", "-na", app, "--args", f"--user-data-dir={prof}", "--no-first-run", "--no-default-browser-check", "--disable-sync", "--new-window", url])
-    return bid, prof
-
-
-def pids(prof): return [int(p) for p in sh(["pgrep", "-f", str(prof)]).stdout.split()]
-
-
-def close(prof):
-    for sig in ("-TERM", "-KILL"):
-        for p in pids(prof): sh(["kill", sig, str(p)])
-        time.sleep(0.6 if sig == "-TERM" else 0.1)
-    shutil.rmtree(prof, ignore_errors=True)
-
-
-def front(): return sh(["lsappinfo", "info", "-only", "bundleid", sh(["lsappinfo", "front"]).stdout.strip()]).stdout.split('"')[-2:][0]
-
-
-def focus(prof, bid):
-    p = pids(prof)
-    if p: sh(["osascript", "-e", f'tell application "System Events" to set frontmost of (first process whose unix id is {min(p)}) to true'])
+sys.path.insert(0, str(HERE.parent / "lab"))
+import run as lab                           # chỉ dùng trang thử và bảng bài: các hàm đụng tới GTV đang cài hay tắt trình duyệt của người dùng thì không
+lab.DRV, lab.KEY_LOG = DRV, WORK / "keys.log"
+os.environ.update(DRIVER_GUARD="1", DRIVER_HOLD="70", GTV_ID=ID, DRIVER_KEYLOG=str(lab.KEY_LOG), DRIVER_WINDOWS=str(WORK / "cua-so"), LAB_BIN=str(WORK))
+sh = lab.sh
+WATCH = None
 
 
 class Stop(Exception): pass
+class Skip(Exception): pass                 # bài bấm đúp một phím bổ trợ: ở máy thật đó là phím tắt chung của ứng dụng khác (driver mã 8)
+
+
+def give_back_whatever_happens(source):
+    """Một tiến trình riêng canh lượt thử: lượt thử chết kiểu gì (hết giờ, kill -9) thì nó chọn lại bộ gõ của người dùng và đóng trình duyệt thử. (26/12/2026: `timeout` cắt một lượt giữa
+    chừng, máy người dùng nằm lại ở GTV Lab năm phút.) Xong bình thường thì `finally` của `main` xoá tệp dấu trước, và nó chỉ việc thoát."""
+    mark = WORK / "dang-thu"
+    try: os.write(os.open(mark, os.O_CREAT | os.O_EXCL | os.O_WRONLY), source.encode())       # (hai lượt cùng lúc: chỉ một lượt được chạy)
+    except FileExistsError: return None
+    q = shlex.quote
+    subprocess.Popen(["/bin/sh", "-c", f"while kill -0 {os.getpid()} 2>/dev/null; do sleep 0.3; done; [ -f {q(str(mark))} ] || exit 0; {q(IS)} select {q(source)}; pkill -TERM -f {q(str(WORK) + '/hs-')}; "
+                      f"sleep 2; {q(IS)} select {q(source)}; rm -rf {q(str(WORK))}/hs-*; pgrep -x GTVInput >/dev/null || open -g {q(str(pathlib.Path.home() / 'Library/Input Methods/GTVInput.app'))}; rm -f {q(str(mark))}"], start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return mark
+
+
+def check_user():
+    if WATCH and WATCH.poll() is not None: raise Stop("người dùng vừa chạm máy")
+
+
+def pause(seconds):
+    end = time.time() + seconds
+    while time.time() < end: check_user(); time.sleep(0.04)
+
+
+def drv(bid, keys, ms=45):
+    check_user()
+    r = sh([DRV, bid, str(ms), keys], timeout=90)
+    if r.returncode == 8: raise Skip
+    if r.returncode: raise Stop(f"driver mã {r.returncode}: {(r.stderr or r.stdout).strip()[-160:]}")
 
 
 def pick_lab():
@@ -117,77 +58,274 @@ def pick_lab():
     if sh([IS, "get"]).stdout.strip() != ID + ".vi": raise Stop("không chọn được GTV Lab")
 
 
-WATCH = None
+def launch(name, url):
+    path, bid = lab.BROWSERS[name]
+    prof = pathlib.Path(tempfile.mkdtemp(prefix=f"hs-{name}.", dir=WORK))
+    if name in lab.CHROMIUMS:
+        args = [f"--user-data-dir={prof}", "--no-first-run", "--no-default-browser-check", "--disable-sync", "--new-window", url]
+    else:
+        prefs = lab.FIREFOX_PREFS | ({"privacy.resistFingerprinting": False} if name == "librewolf" else {})
+        (prof / "user.js").write_text("".join(f"user_pref({json.dumps(k)}, {json.dumps(v)});\n" for k, v in prefs.items()))
+        args = ["-profile", str(prof), "-no-remote", "-new-instance", url]
+    sh(["open", "-na", path, "--args", *args])
+    return bid, prof
 
 
-def check_user():
-    if WATCH and WATCH.poll() is not None: raise Stop("người dùng vừa chạm máy")
+def pids(prof): return sorted(int(p) for p in sh(["pgrep", "-f", str(prof)]).stdout.split())
 
 
-def pause(seconds):
-    end = time.time() + seconds
-    while time.time() < end: check_user(); time.sleep(0.05)
+def close(prof):
+    for sig in ("-TERM", "-KILL"):
+        for p in pids(prof): sh(["kill", sig, str(p)])
+        time.sleep(0.5 if sig == "-TERM" else 0.1)
+    shutil.rmtree(prof, ignore_errors=True)
 
 
-def type_keys(bid, keys, ms):
-    check_user()
-    r = sh([DRV, bid, str(ms), keys], timeout=60, env=dict(os.environ, DRIVER_GUARD="1", DRIVER_HOLD="70", GTV_ID=ID, DRIVER_SOURCE="hid"))
-    if r.returncode: raise Stop(f"mã {r.returncode}: {r.stderr.strip()[-200:]}")
+def ask(web, cmd):
+    web.cmd = cmd
+    end = time.time() + 4
+    while web.cmd and time.time() < end: pause(0.03)
+
+
+def clear(web, out):
+    web.cmd = "clear"; end = time.time() + 6
+    while (web.cmd or lab.read_text(out) != "") and time.time() < end: pause(0.03)
+    pause(0.15)
+
+
+# --- Ứng dụng tự vẽ (không phải trình duyệt)
+def app_tests(app):
+    direct = lab.DELETE_RETYPE_TESTS + lab.LAST_TESTS + lab.CARET_TESTS
+    tests = lab.SELFDRAWN_TESTS + direct
+    return [t for t in tests if app == "cherrytree" or not re.search(r"\{(OPT|CMD|HOME|END|UP|DOWN)", t[2])]
+
+
+def gtk_app():
+    """Ô thử GTK 3 (`gtk_field.c`), chạy bằng bộ GTK của CherryTree trên máy này."""
+    lib = pathlib.Path("/Applications/CherryTree.app/Contents/Resources/lib")
+    home, exe = WORK / "gtk", WORK / "gtk/MacOS/gtk_field"
+    if not (lib / "libgtk-3.0.dylib").exists(): return None
+    src = HERE / "gtk_field.c"
+    if not exe.exists() or exe.stat().st_mtime < src.stat().st_mtime:
+        exe.parent.mkdir(parents=True, exist_ok=True)
+        if not (home / "Resources").exists(): (home / "Resources").symlink_to(lib.parent)          # (các thư viện ấy tìm nhau theo @executable_path/../Resources)
+        r = sh(["clang", "-O1", "-w", "-o", str(exe), str(src)] + [str(lib / f"lib{n}.dylib") for n in ("gtk-3.0", "gobject-2.0.0", "glib-2.0.0", "pango-1.0.0")], timeout=60)
+        if r.returncode: raise Stop("không dựng được ô GTK: " + r.stderr[-300:])
+    (home / "immodules.cache").write_text(f'"{lib}/gtk-3.0/3.0.0/immodules/im-quartz.so"\n"quartz" "Mac OS X Quartz" "gtk30" "" "ja:ko:zh:*"\n\n')
+    return [str(exe)]
+
+
+class App:
+    """Một ứng dụng thử: tiến trình riêng, xoá và đọc chữ qua tệp (`tools/lab/*_field.*`), hay CherryTree — bản CHÉP của ứng dụng trên máy này, thư mục nhà và tài liệu tạm."""
+    def __init__(self, app):
+        self.app, self.out = app, WORK / f"o-{app}.txt"
+        for suffix in ("", ".ready", ".clear"): pathlib.Path(str(self.out) + suffix).unlink(missing_ok=True)
+        if app == "cherrytree":
+            home = self.home = pathlib.Path(tempfile.mkdtemp(prefix="hs-ct.", dir=WORK)); self.out = home / "thu.ctd"
+            self.out.write_text('<?xml version="1.0" encoding="UTF-8"?>\n<cherrytree><node name="thu" unique_id="1" prog_lang="plain-text" tags="" readonly="0" custom_icon_id="0" is_bold="0" foreground="" ts_creation="1" ts_lastsave="1"><rich_text>x</rich_text></node></cherrytree>\n')
+            copy = home / "CherryTree.app"; sh(["cp", "-cR", "/Applications/CherryTree.app", str(copy)]) if sh(["df", "--output=target", str(home)]).returncode else None
+            if not copy.exists(): sh(["ditto", "/Applications/CherryTree.app", str(copy)], timeout=120)
+            env = {"HOME": str(home), "XDG_CONFIG_HOME": str(home / "c"), "XDG_DATA_HOME": str(home / "d"), "XDG_CACHE_HOME": str(home / "k"), "PATH": os.environ["PATH"], "TMPDIR": str(home)}
+            self.proc, self.bundle = subprocess.Popen([str(copy / "Contents/MacOS/CherryTree"), str(self.out)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL), "net.giuspen.CherryTree"
+        else:
+            self.home = None
+            cmd = gtk_app() if app.startswith("gtk") else lab.self_drawn_app(app)
+            if not cmd: raise Stop(f"không dựng được ứng dụng thử {app}")
+            env = os.environ | ({"GTK_IM_MODULE_FILE": str(WORK / "gtk/immodules.cache")} if app.startswith("gtk") else {})
+            self.proc = subprocess.Popen(cmd + [str(self.out)] + (["entry"] if app == "gtkentry" else []), env=env, stdout=subprocess.DEVNULL, stderr=open(WORK / "o-app.err", "w"))
+            self.bundle = "org.python.python" if app == "tk" else ""
+        self.bid = f"pid:{self.proc.pid}"
+
+    def wait(self):
+        ready, end = pathlib.Path(str(self.out) + ".ready"), time.time() + 60
+        while time.time() < end and not (ready.exists() if not self.home else front_pid() == self.proc.pid): pause(0.1)
+        pause(6 if self.home else 0.5)
+        sh(["osascript", "-e", f'tell application "System Events" to set frontmost of (first process whose unix id is {self.proc.pid}) to true'])
+        pause(0.6)
+        if self.home:
+            drv(self.bid, "{WIN:0.65,0.45}", 60); pause(0.8)
+            if os.environ.get("CHUP"): sh(["screencapture", "-x", "-o", "-l", str(window_of(self.proc.pid)), str(WORK / "cherrytree.png")])
+
+    def clear(self):
+        if self.home: drv(self.bid, "{CMDA}{WAIT200}{BS}{WAIT1700}", 60); return
+        if self.app.startswith("sdl"): drv(self.bid, "{TAB}", 60)               # (ô thử không báo con trỏ: phím này cho bộ gõ biết ô sắp khác đi, như ⏎ gửi tin ở ứng dụng thật)
+        pathlib.Path(str(self.out) + ".clear").write_text("1"); end = time.time() + 5
+        while (pathlib.Path(str(self.out) + ".clear").exists() or lab.read_text(self.out) != "") and time.time() < end: pause(0.03)
+
+    def text(self):
+        if self.home:
+            pause(1.7); drv(self.bid, "{CMDS}", 60); pause(0.8)
+            m = re.findall(r"<rich_text[^>]*>(.*?)</rich_text>", self.out.read_text(encoding="utf-8"), re.S)
+            import html; return html.unescape("".join(m))
+        return lab.read_text(self.out)
+
+    def close(self):
+        self.proc.terminate()
+        try: self.proc.wait(3)
+        except subprocess.TimeoutExpired: self.proc.kill()
+        if self.home: shutil.rmtree(self.home, ignore_errors=True)
+
+
+def window_of(pid):
+    """Số hiệu cửa sổ lớn nhất của tiến trình (để chụp đúng cửa sổ thử, không chụp gì khác trên màn hình)."""
+    code = f'import CoreGraphics; let l = CGWindowListCopyWindowInfo([.optionOnScreenOnly], 0) as! [[String: Any]]; let w = l.filter {{ $0["kCGWindowOwnerPID"] as? Int == {pid} }}.max {{ a, b in func s(_ x: [String: Any]) -> Double {{ let d = x["kCGWindowBounds"] as! [String: Double]; return d["Width"]! * d["Height"]! }}; return s(a) < s(b) }}; print(w?["kCGWindowNumber"] as? Int ?? 0)'
+    return sh(["swift", "-e", code], timeout=60).stdout.strip() or "0"
+
+
+def front_pid():
+    out = sh(["lsappinfo", "info", "-only", "pid", sh(["lsappinfo", "front"]).stdout.strip()]).stdout
+    return int((re.search(r"=\s*(\d+)", out) or [0, 0])[1])
+
+
+def one_app(a, t):
+    test, method, keys, want, ms = t[:5]
+    sh(["defaults", "write", ID, "method", "-int", "1" if method == "vni" else "0"]); sh(["notifyutil", "-p", "com.gtv.lab.reload"]); pick_lab(); pause(0.15)
+    a.clear(); pause(0.1); mark = lab.log_mark()
+    first, ret, rest = keys.partition("{RET}")
+    if ret and first: drv(a.bid, first, ms); must_hear(mark, a.bundle); keys = ret + rest
+    drv(a.bid, keys, ms); pause(0.6); must_hear(mark, a.bundle)
+    log = lab.log_since(mark).replace("\0", ""); got = a.text()
+    composed = sum("[soạn (marked)" in l for l in log.splitlines())
+    r = {"browser": a.app, "kind": "", "test": test, "final": got, "expect": want, "pass": want is None or (got == want and not composed)}
+    if composed: r["info"] = f"{composed} phím bị soạn từng từ (gạch chân)"
+    if not r["pass"] and os.environ.get("XEM"): r["log"] = [l.split(" ", 1)[-1][:200] for l in log.splitlines() if "phím " in l or "session" in l][:60]
+    return r
+
+
+def heard(mark, bid):
+    """Phím của bài có tới trình duyệt thử không — theo chính bộ gõ (nó ghi ứng dụng nào nhận từng phím); tới ứng dụng khác là dừng ngay."""
+    apps = re.findall(r"phím \d+ '.*?' (\S*) ?\[", lab.log_since(mark).replace("\0", ""))
+    for a in apps:
+        if a != bid: raise Stop(f"phím thử đang vào {a}")
+    return bool(apps)
+
+
+def must_hear(mark, bid):
+    end = time.time() + 2
+    while not heard(mark, bid):
+        if time.time() > end: raise Stop("trình duyệt thử không nhận được phím nào: có thứ khác đang giữ bàn phím")
+        pause(0.03)
+
+
+def one(bid, name, kind, web, out, ready, t):
+    """Một bài, theo đúng trình tự của `run_apps`."""
+    test, method, keys, want, ms = t[:5]
+    cold = keys.startswith("{COLD}"); keys = keys.removeprefix("{COLD}").removeprefix("{NOPLACE}")
+    sh(["defaults", "write", ID, "method", "-int", "1" if method == "vni" else "0"])
+    sh(["defaults", "write", ID, "labGeckoProof", "-string", "none"] if cold or t[2].startswith("{NOPLACE}") else ["defaults", "delete", ID, "labGeckoProof"])
+    sh(["notifyutil", "-p", "com.gtv.lab.reload"]); pick_lab(); pause(0.1)
+    if kind in ("slate", "wterm", "xterm", "wtermslow", "xtermslow") or kind.startswith("docs") or kind.removesuffix("slow") in lab.EDITORS: drv(bid, "{RIGHT}", 30); pause(0.1)
+    if kind.startswith("docsfresh"):
+        ready.unlink(missing_ok=True); web.cmd = "reload"; end = time.time() + 20
+        while not ready.exists() and time.time() < end: pause(0.05)
+        pause(0.6)
+    clear(web, out)
+    if cold and not kind.startswith("docsfresh"): ask(web, "blur"); pause(0.3); ask(web, "refocus"); pause(0.3)
+    web.notes = []; mark = lab.log_mark(); ev = pathlib.Path(str(out) + ".ev"); ev.unlink(missing_ok=True)
+    for i, part in enumerate(keys.split("{BACK}")):
+        if i: pause(0.5); ask(web, "blur"); pause(0.3); ask(web, "refocus"); pause(0.3)
+        for j, piece in enumerate(re.split(r"\{AT:(\w:\d+)\}", part)):
+            if j % 2: f, n = piece.split(":"); drv(bid, "{CLICK:%s,%s}" % web.spot(f, int(n)), 60); pause(0.25)
+            elif piece:
+                # ⏎ chỉ được bấm khi trang vừa nhận được phím: chữ thử mà rơi vào ô hỏi của ứng dụng khác thì ⏎ là gửi nó đi.
+                first, ret, rest = piece.partition("{RET}")
+                if ret and first and not heard(mark, bid):
+                    drv(bid, first, int(os.environ.get("MS", ms))); must_hear(mark, bid); piece = ret + rest
+                elif ret: must_hear(mark, bid)
+                drv(bid, piece, int(os.environ.get("MS", ms)))
+    pause(0.6)
+    must_hear(mark, bid)
+    got = web.sync(); log = lab.log_since(mark).replace("\0", "")
+    composed = sum("[soạn (marked)" in l for l in log.splitlines())
+    ok = want is None or (got == want and "\x7f" not in (got or "") and not web.notes and not composed)
+    r = {"browser": name, "kind": kind, "test": test, "final": got, "expect": want, "pass": ok, "raw_flash": log.count("tạm đi nguyên văn")}
+    if web.notes: r["info"] = "; ".join(web.notes[:3])
+    if composed: r["info"] = f"{composed} phím bị soạn từng từ (gạch chân)"
+    if not ok and os.environ.get("XEM"):
+        r["events"] = ev.read_text(encoding="utf-8").splitlines()[:60] if ev.exists() else []
+        r["log"] = [l.split(" ", 1)[-1][:200] for l in log.splitlines() if "phím " in l or "session" in l or "ô web" in l][:70]
+    return r
 
 
 def main():
-    page, names = sys.argv[1], sys.argv[2].split(",")
-    only = sys.argv[3:]
-    sys.path.insert(0, str(HERE)); sys.dont_write_bytecode = True; import bai
-    tests = [t for t in bai.TESTS[page.split("?")[0].split(".")[0]] if not only or t[0] in only]
-    need = float(os.environ.get("CHO", "75"))
-    if idle() < need: print(f"máy đang có người dùng ({idle():.0f} giây trước): chưa chạy"); return 3
-    source, app = sh([IS, "get"]).stdout.strip(), front()
     global WATCH
+    if len(sys.argv) < 3: print(__doc__); return 2
+    names, kinds, want = sys.argv[1].split(","), ["" if k == "-" else k for k in sys.argv[2].split(",")], sys.argv[3:]
+    if (HERE.parent / "lab/driver.swift").stat().st_mtime > pathlib.Path(DRV).stat().st_mtime: print("driver cũ hơn mã của nó (các chốt an toàn nằm ở đó): chạy ime.sh trước"); return 5
+    idle, need = int(sh([str(WORK / "roi")]).stdout or 0), int(os.environ.get("CHO", "60"))
+    if idle < need: print(f"máy đang có người dùng ({idle} giây trước): chưa chạy"); return 3
+    if (WORK / "dang-thu").exists(): print("lượt trước còn đang được dọn: chưa chạy"); return 6
+    source, app = sh([IS, "get"]).stdout.strip(), lab.front()
+    if source.startswith(ID): source = "com.gtv.inputmethod.GTV.vi"; sh([IS, "select", source])          # (không bao giờ coi bộ gõ thử là của người dùng)
+    signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(Stop("hết giờ")))
     WATCH = subprocess.Popen([DRV, "-", "0", ""], env=dict(os.environ, DRIVER_GUARD="watch"), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
     if WATCH.stdout.readline().strip() != "đang canh": print("không canh được người dùng: không chạy"); return 4
     sh(["osascript", "-e", 'display notification "Chạm phím hay chuột là dừng ngay." with title "GTV đang tự thử trong cửa sổ riêng"'])
-    bad = total = 0; prof = None
+    prof = web = None; rows = []; at = ""; start = time.time(); lab.KEY_LOG.unlink(missing_ok=True); mark = give_back_whatever_happens(source)
+    if not mark: WATCH.kill(); print("lượt khác vừa bắt đầu: chưa chạy"); return 6
     try:
         pick_lab()              # (trước khi mở trình duyệt: ô đang có focus không tự gắn sang bộ gõ mới chọn từ một tiến trình khác)
-        for name in names:
-            srv = Server(); bid, prof = launch(name, f"http://127.0.0.1:{srv.port}/{page}")
-            end = time.time() + 40
-            while not srv.ready and time.time() < end: pause(0.1)
-            if not srv.ready: print(f"{name}: trang không mở được"); close(prof) if prof else None; continue
-            pause(1.2); focus(prof, bid) if prof else None; pause(0.6)
-            print(f"== {name}: {srv.ready[:24]}… {srv.ready[-46:]}", flush=True)
-            for t in tests:
-                nm, method, keys, want, ms = t[:5]; text, back = (t[5], t[6]) if len(t) > 6 else ("", 0)
-                sh(["defaults", "write", ID, "method", "-int", "1" if method == "vni" else "0"]); sh(["notifyutil", "-p", "com.gtv.lab.reload"])
-                pick_lab()
-                type_keys(bid, "{RIGHT}", 30); pause(0.15)            # bài trước có thể dừng giữa một từ: phím mũi tên cho bộ gõ biết từ ấy đã hết, trước khi trang tự xoá
-                if "fresh" in page:                 # như trang vừa mở
-                    srv.ready, srv.cmd = None, "reload"
-                    while not srv.ready and time.time() < end + 60 * tests.index(t) + 60: pause(0.05)
-                    pause(0.5)
-                srv.clear(text, back)
-                pause(0.15)
-                type_keys(bid, keys, ms); pause(0.45)
-                got = srv.sync(); ok = got == want and not srv.notes; total += 1; bad += not ok
-                extra = "\n      trang: " + "\n             ".join(e[:180] for e in srv.events[-60:]) if srv.events and (not ok or os.environ.get("XEM")) else ""
-                print(f"  {'✓' if ok else '✗'} {nm:18} {got!r}" + ("" if got == want else f" — muốn {want!r}") + (f"  ({'; '.join(srv.notes[:3])})" if srv.notes else "") + extra, flush=True)
-            if prof: close(prof); prof = None
+        for name in kinds if names == ["app"] else []:
+            at = f"mở {name}"; tests = [t for t in app_tests(name) if not want or any(fnmatch.fnmatch(t[0], w) for w in want)]
+            prof = running = App(name); running.wait(); (WORK / "cua-so").unlink(missing_ok=True); mine = []
+            for n, t in enumerate(tests):
+                at = f"{name}, bài {t[0]} (thứ {n + 1}/{len(tests)})"
+                try: mine.append(one_app(running, t)); rows.append(mine[-1])
+                except Skip: print(f"   bỏ {t[0]}: bấm đúp phím bổ trợ")
+            running.close(); prof = None; at = ""
+            print(f"== {name}: {sum(r['pass'] for r in mine)}/{len(mine)}", flush=True)
+            for r in mine:
+                if r["pass"]: continue
+                print(f"   ✗ {r['test']:26} {r['final']!r} — muốn {r['expect']!r} {r.get('info', '')}")
+                for l in r.get("log", []): print("        ", l[:190])
+        for name in names if names != ["app"] else []:
+            for kind in kinds:
+                tests = [t for t in lab.web_tests(kind) if (not want or any(fnmatch.fnmatch(t[0], w) for w in want)) and not re.search(r"\{RAW|\{LATE|IMESTALL|\{FOCUS", t[2])
+                         and not (t[4] < 5 and "{BS}" in t[2])]          # (⌫ dồn 3 ms một phím ở trình duyệt: có ứng dụng nào đó trên máy phát lại phím, bộ canh tưởng là người dùng)
+                if not tests: continue
+                out, ready = WORK / "thu.txt", WORK / "thu.ready"; out.write_text(""); ready.unlink(missing_ok=True)
+                web = lab._Web(out, ready); bid, prof = launch(name, f"http://127.0.0.1:{web.port}/{lab.PAGE_KINDS[kind]}")
+                end = time.time() + 45
+                while not ready.exists() and time.time() < end: pause(0.1)
+                if not ready.exists(): print(f"{name}/{kind}: trang không mở được"); close(prof); prof = None; continue
+                pause(1.0)
+                if pids(prof): sh(["osascript", "-e", f'tell application "System Events" to set frontmost of (first process whose unix id is {pids(prof)[0]}) to true'])
+                (WORK / "cua-so").unlink(missing_ok=True)       # (từ đây, cửa sổ của ứng dụng khác mà hiện ra là dừng)
+                pause(0.5); drv(bid, "{ESC}", 40); pause(0.2); drv(bid, "khoi dong ", 45); pause(0.8)
+                mine = []
+                for n, t in enumerate(tests):
+                    at = f"{name} {kind or 'ô thường'}, bài {t[0]} (thứ {n + 1}/{len(tests)})"
+                    try: mine.append(one(bid, name, kind, web, out, ready, t)); rows.append(mine[-1])
+                    except Skip: print(f"   bỏ {t[0]}: bấm đúp phím bổ trợ")
+                at = ""
+                print(f"== {name} {kind or 'ô thường'}: {sum(r['pass'] for r in mine)}/{len(mine)}", flush=True)
+                for r in mine:
+                    if r["pass"]: continue
+                    print(f"   ✗ {r['test']:26} {r['final']!r} — muốn {r['expect']!r} {r.get('info', '')}")
+                    for l in r.get("events", []) + r.get("log", []): print("        ", l[:190])
+                close(prof); prof = None; web.close(); web = None
     except Stop as e:
-        print("DỪNG:", e)
+        print("DỪNG:", e, "— ở", at or "lúc mở trang")
+        for r in rows:
+            if not r["pass"]: print(f"   ✗ {r['browser']} {r['kind']} {r['test']:26} {r['final']!r} — muốn {r['expect']!r} {r.get('info', '')}")
     finally:
         sh([IS, "select", source])              # (trước hết: người dùng có thể đang gõ rồi)
         if WATCH.poll() is None: WATCH.kill()
-        if prof: close(prof)
-        sh([IS, "select", source]); print(f"trả lại bộ gõ: {sh([IS, 'get']).stdout.strip()}")
-        if app and app != front(): sh(["open", "-b", app])
+        if isinstance(prof, App): prof.close()
+        elif prof: close(prof)
+        sh(["defaults", "delete", ID, "labGeckoProof"]); sh([IS, "select", source])
+        for _ in range(8):
+            if sh([IS, "get"]).stdout.strip() == source: mark.unlink(missing_ok=True); break
+            time.sleep(0.25); sh([IS, "select", source])
+        if app and app != lab.front(): sh(["open", "-b", app])
         if source.startswith("com.gtv.inputmethod.GTV."):
             for _ in range(20):
                 if sh(["pgrep", "-x", "GTVInput"]).stdout.strip(): break
                 time.sleep(0.1)
             else: sh(["open", "-g", str(pathlib.Path.home() / "Library/Input Methods/GTVInput.app")])
-    print(f"{total - bad}/{total} đỗ")
-    return 1 if bad else 0
+    with open(WORK / "ket-qua.jsonl", "a", encoding="utf-8") as f: f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
+    print(f"{sum(r['pass'] for r in rows)}/{len(rows)} đỗ, {time.time() - start:.0f} giây; trả lại {sh([IS, 'get']).stdout.strip().rsplit('.', 2)[-2:]}")
+    return 0 if all(r["pass"] for r in rows) else 1
 
 
 if __name__ == "__main__": sys.exit(main())
