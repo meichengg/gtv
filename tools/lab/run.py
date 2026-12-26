@@ -3651,10 +3651,10 @@ def run_deaf():
                 time.sleep(0.6)
                 got = read_text(file)
                 lines = log_since(mark)
-                r.update({"final": got.split(" ")[-1] if got else got, "source": current_source(), "flips": lines.count("nhờ nó lật"), "again": lines.count("đã gắn lại")})
+                r.update({"final": got.split(" ")[-1] if got else got, "source": current_source(), "rejoined": lines.count("chọn lại để nó gắn")})
                 r["pass"] = r["final"] == "á" and r["source"].endswith(".vi")
                 if not r["pass"]:
-                    r["trace"] = [l.split(" ", 1)[-1][:160] for l in lines.splitlines() if re.search(r"phím \d|lật|gắn|setValue|bộ gõ đổi|Server", l)][:60]
+                    r["trace"] = [l.split(" ", 1)[-1][:160] for l in lines.splitlines() if re.search(r"phím \d|gắn|setValue|bộ gõ đổi|Server", l)][:60]
                     r["shot"] = shot(f"deaf-{way}-{i + 1}")
             except Exception as e:  # noqa: BLE001
                 r["error"] = str(e)
