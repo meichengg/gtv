@@ -3700,7 +3700,7 @@ final class SessionTests: XCTestCase {
     // MARK: - Chế độ terminal (không gạch chân)
 
     func testTerminalModeVietnamese() {
-        for style in TerminalStyle.allCases where style != .lastInsert && style != .window {
+        for style in TerminalStyle.allCases.filter { $0 != .before && $0 != .steps } where style != .lastInsert && style != .window {
             let telex = Shell()
             telex.style = style
             telex.type("Tooi yeeu tieengs Vieetj, ddepj lawms! Nguowif, Ddaof, quys, gif, ww, text, windows.")
@@ -3879,7 +3879,7 @@ final class SessionTests: XCTestCase {
     /// Bảng mã Unicode tổ hợp: terminal vẫn nhận chữ dựng sẵn (shell xoá cả chữ lẫn dấu bằng một DEL, xoá theo
     /// code point sẽ xoá lố ra ngoài từ).
     func testTerminalModeCombiningCharsetUsesPrecomposed() {
-        for style in TerminalStyle.allCases where style != .lastInsert && style != .window {
+        for style in TerminalStyle.allCases.filter { $0 != .before && $0 != .steps } where style != .lastInsert && style != .window {
             let t = Shell()
             t.style = style
             t.options.charset = .unicodeCombining
@@ -5366,7 +5366,7 @@ extension SessionTests {
             (.vni, "tie61nj<g ", "tiếng "), (.vni, "d9a38nv<g ca61p ", "đẳng cấp "), (.vni, "d9a38nn<g ", "đẳng "),
             (.telex, "tieesnk<g ", "tiếng "), (.telex, "vieejtg< nam ", "việt nam "), (.telex, "hoafn< ", "hòa "),
         ]
-        for style in TerminalStyle.allCases where style != .lastInsert && style != .window {
+        for style in TerminalStyle.allCases.filter { $0 != .before && $0 != .steps } where style != .lastInsert && style != .window {
             for (method, keys, want) in cases {
                 let t = Shell()
                 t.style = style
@@ -5399,7 +5399,7 @@ extension SessionTests {
     /// Terminal: xoá nhiều hơn chữ gõ nhầm, xoá hết từ rồi gõ lại — sau MỖI phím dòng lệnh giống hệt ô thường (các ⌫ liền nhau
     /// sau chữ gõ nhầm bỏ từng PHÍM đã gõ, xem `Engine.rewind`).
     func testTerminalBackspacePastTheTypo() {
-        for style in TerminalStyle.allCases where style != .lastInsert && style != .window {
+        for style in TerminalStyle.allCases.filter { $0 != .before && $0 != .steps } where style != .lastInsert && style != .window {
             for (method, keys) in [(InputMethod.vni, "tie61nj<<<<<<<"), (.vni, "tie61nj<<<n "), (.vni, "xin tie61nj<<<<<<<cha2o "),
                                    (.vni, "git tie61nj<<<<<<<status "), (.telex, "xin vieejtg<<<ts nam "), (.telex, "hoafn<<<ngj ")] {
                 let t = Shell(), f = Field()

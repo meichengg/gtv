@@ -4,6 +4,29 @@ Mỗi phiên bản là một mục `## <phiên bản> — <ngày>`. Nội dung c
 note trên trang GitHub Releases (workflow `Release`). Phiên bản phải khớp `MARKETING_VERSION` trong
 `project.yml`.
 
+## 1.17.0 — 2026-12-27
+
+**Tóm tắt.** Ứng dụng GTK, SDL 3, Tk và Emacs gõ thẳng, không còn gạch chân. Máy nghẽn, trang chậm vẫn ra dấu trong fx.sh ở Zen, Firefox, LibreWolf. Tern đổi dấu được sau ⌫ và khi lùi về từ cũ. Chữ "Đ" đầu câu trong ô chat của extension VS Code hiện ra ngay.
+
+### Mới
+- **Ứng dụng GTK (từ 3.24.24), SDL 3, Tk (từ 8.6.10) và Emacs gõ thẳng, không gạch chân**: CherryTree, GIMP 3, ô chat trong game, IDLE… Trước đây từ đang gõ phải được soạn, ứng dụng vẽ gạch chân cho nó. Mỗi bộ công cụ này
+  có một cách nhận chữ sửa riêng qua InputMethodKit; GTV nhận ra bộ nào từ chính thư viện của ứng dụng. Chúng không cho đọc chữ trong ô, nên GTV chỉ sửa chữ nó vừa thấy gõ ra và đối chiếu với con trỏ trên màn hình: ứng
+  dụng tự xoá ô hay đổi ô thì thôi. Đã đo với GTK 3.24.38, SDL 3 và Tk 9.1 trên macOS 27, mỗi loại 34 bài.
+- **Tern: đổi dấu được ngay sau ⌫ và khi lùi về một từ cũ**, và dấu gõ muộn ở từ đầu dòng ("lam2" ra "làm"), ở fish, zsh, bash, vim, Claude Code chạy trên máy này. Tern chỉ cho thay đoạn vừa chèn, nên trước đây các phím
+  dấu ấy nằm nguyên con số; qua ssh, tmux, hay ở chương trình khác thì vẫn vậy.
+
+### Sửa lỗi
+- **Máy nghẽn thì fx.sh ở Zen, Firefox, LibreWolf ra chữ thô.** Trang cần hơn 40 mili giây cho mỗi phím thì GTV không kịp nhận ra đó là terminal trước khi tay gõ tiếp. Nay nó giữ được bằng chứng qua ⏎ và qua lúc nghỉ, và tự dò
+  lại khi tay vừa ngừng một nhịp.
+- **Từ tiếng Anh gõ kiểu Telex rồi ⏎ trong terminal của trang, ở Firefox, Zen, LibreWolf**: "user" chạy thành "ủe". ⏎ tới trang trước mọi lần sửa, nên nay các từ ấy hiện đúng phím đã gõ ngay trong lúc gõ.
+- **Ô chat của extension trong VS Code: "Đ" đầu câu hiện "D9" cho tới phím kế tiếp.** Chrome không cho biết con trỏ của khung nhúng, và một chữ hoa thì terminal của VS Code cũng giữ lại, nên GTV phải đợi. Nay nó nhận ra khung nhúng.
+- **Orca:** ứng dụng khựng đúng lúc gõ từ cuối thì từ ấy nằm nguyên con số tới phím kế tiếp. Nay nó được sửa khi tay vừa nghỉ.
+- **Ô giới hạn số ký tự ở Firefox, Safari:** gõ tràn rồi ⌫ và gõ lại thì phím dấu nằm nguyên con số.
+
+### Giới hạn đã biết
+- Trang cần hơn 150 mili giây cho mỗi phím mà gõ nhanh hơn thế: chữ hiện thô, được sửa khi tay nghỉ.
+- Qt 5 và Qt 6.0 / 6.1, SDL 2, GTK 2, LibreOffice, Blender, Wine: bộ công cụ không cho sửa chữ đã gõ, từ đang gõ vẫn phải được soạn.
+
 ## 1.16.0 — 2026-12-26
 
 **Tóm tắt.** Google Docs và Google Slides gõ được dấu, không gạch chân. Có thêm *Khoá ở Tiếng Việt*: bật lên thì chế độ không bao giờ sang tiếng Anh nữa, dù bấm nhầm phím tắt hay vì ứng dụng, công cụ nào.
