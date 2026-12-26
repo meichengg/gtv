@@ -1,7 +1,7 @@
 // Ô chữ tối thiểu của một ứng dụng SDL 2 / SDL 3 (-DUSE_SDL3), cho IME Lab.
 //   sdl_field <file>: ghi nội dung ô ra <file> mỗi khi đổi; <file>.ready khi cửa sổ đã nhận phím; có <file>.clear thì xoá ô.
 // Làm như các ứng dụng SDL vẫn làm: chữ tới qua SDL_TEXTINPUT; đang soạn (SDL_TEXTEDITING khác rỗng) thì bỏ qua ⌫ / ⏎ — đó là phím
-// của bộ gõ. SDL bỏ qua vùng cần thay của insertText và không cho bộ gõ đọc chữ: chỉ gõ được bằng cách soạn từ.
+// của bộ gõ. SDL 2 bỏ qua vùng cần thay của insertText và không cho bộ gõ đọc chữ: chỉ gõ được bằng cách soạn từ. SDL 3 đổi lần chèn có vùng thay thành một phím ⌫ rồi chữ.
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
@@ -23,6 +23,7 @@
 #endif
 
 static char text[8192];
+static size_t caret;            // chỗ con trỏ (byte)
 static const char *out;
 
 static void save(void) {
@@ -35,11 +36,26 @@ static void save(void) {
     rename(tmp, out);
 }
 
-static void backspace(void) {
-    size_t n = strlen(text);
+static size_t before(size_t n) {
     while (n > 0 && ((unsigned char)text[n - 1] & 0xC0) == 0x80) n--;
-    if (n > 0) n--;
-    text[n] = 0;
+    return n > 0 ? n - 1 : 0;
+}
+static size_t after(size_t n) {
+    if (text[n]) n++;
+    while (((unsigned char)text[n] & 0xC0) == 0x80) n++;
+    return n;
+}
+static void backspace(void) {
+    size_t n = before(caret);
+    memmove(text + n, text + caret, strlen(text + caret) + 1);
+    caret = n;
+}
+static void put(const char *s) {
+    size_t n = strlen(s);
+    if (strlen(text) + n + 1 > sizeof text) return;
+    memmove(text + caret + n, text + caret, strlen(text + caret) + 1);
+    memcpy(text + caret, s, n);
+    caret += n;
 }
 
 int main(int argc, char **argv) {
@@ -67,16 +83,18 @@ int main(int argc, char **argv) {
             if (e.type == QUIT) return 0;
             if (e.type == TEXT_INPUT) {
                 composing = false;
-                strncat(text, e.text.text, sizeof text - strlen(text) - 1);
+                put(e.text.text);
                 save();
             } else if (e.type == TEXT_EDITING) {
                 composing = e.edit.text[0] != 0;
             } else if (e.type == KEY_DOWN && !composing) {
                 if (KEY(e) == SDLK_BACKSPACE) { backspace(); save(); }
-                else if (KEY(e) == SDLK_RETURN) { strncat(text, "\n", sizeof text - strlen(text) - 1); save(); }
+                else if (KEY(e) == SDLK_RETURN) { put("\n"); save(); }
+                else if (KEY(e) == SDLK_LEFT) caret = before(caret);
+                else if (KEY(e) == SDLK_RIGHT) caret = after(caret);
             }
         }
-        if (access(clear, F_OK) == 0) { text[0] = 0; save(); unlink(clear); }
+        if (access(clear, F_OK) == 0) { text[0] = 0; caret = 0; save(); unlink(clear); }
         if (!told && (Uint32)SDL_GetTicks() - start > 1200) {
             FILE *f = fopen(ready, "w");
             if (f) { fputs("ready", f); fclose(f); }

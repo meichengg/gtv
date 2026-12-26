@@ -373,6 +373,38 @@ public final class Engine {
         return (raw, .replace(old: text, new: raw))
     }
 
+    /// Từ mà hết NGAY lúc này thì được trả về các phím đã gõ, và gần như chắc là sẽ vậy: gõ thêm gì cũng không ra tiếng Việt ("way" đang hiện "ưay"), hay các phím ấy là một từ tiếng Anh
+    /// thường gặp ("user" đang hiện "ủe", còn có thể thành "uể"). Cho nơi không sửa được gì ở chính phím kết thúc từ (⏎ trong terminal của trang, ở Gecko): trả về luôn, không đợi hết từ.
+    public var endsRaw: Bool {
+        guard options.autoRestore, rawValid, !finished, raw != displayed else { return false }
+        let now = Engine()
+        now.become(self)
+        guard case let .replace(_, new) = now.finishWord().action, new == raw else { return false }
+        return !couldBecomeWord || Self.english.contains(raw.lowercased())
+    }
+
+    /// Thêm chữ, thêm dấu (các dấu đã đặt thì giữ) còn ra được một âm tiết không.
+    private var couldBecomeWord: Bool {
+        guard !literalOnly, isValid(strict: false) else { return false }
+        let p = parse()
+        guard p.vowelEnd > p.initEnd else { return true }
+        let fin = consonants(p.vowelEnd..<chars.count)
+        if foreignRime(p, ini: consonants(0..<p.initEnd), fin: fin) { return false }
+        let have = Array(vowelString(p.initEnd..<p.vowelEnd, marked: true)), base = Array(vowelString(p.initEnd..<p.vowelEnd, marked: false))
+        return VTable.clusters.contains { cluster, rule in
+            let full = Array(cluster), bare = Array(VTable.stripMarks(cluster))
+            guard fin.isEmpty ? full.count >= have.count : full.count == have.count && rule != .open else { return false }
+            return have.indices.allSatisfy { bare[$0] == base[$0] && (have[$0] == base[$0] || have[$0] == full[$0]) }
+        }
+    }
+
+    /// Các từ mà `couldBecomeWord` không loại được (u, i, y có thanh rồi tới e, o: "uể", "hiể", "yế"…). Không có những từ trùng với cách gõ thanh trước mũ của tiếng Việt ("ties" + "e").
+    private static let english: Set<String> = [
+        "use", "user", "users", "uses", "yes", "sure", "pure", "purse", "cure", "cures", "curse", "cursor", "cursors", "nurse", "nurses", "lure", "luxe", "muse", "ruse", "guest", "guests", "guru",
+        "gurus", "surfer", "buyer", "buyers", "nexus", "zeus", "susan", "peru", "dude", "dues", "chief", "thief", "life", "hire", "hires", "tire", "tires", "rise", "rises", "riser", "siren",
+        "mixer", "miser", "vixen", "pyre", "pyrex", "dire", "sire",
+    ]
+
     /// Nạp lại một từ đang có sẵn trên màn hình (vd. sau khi trạng thái bị lệch) để gõ tiếp.
     /// Trả về false nếu không nhận dạng được từ đó.
     @discardableResult
