@@ -119,8 +119,36 @@ func front() -> String { NSWorkspace.shared.frontmostApplication?.bundleIdentifi
 func check() {
     if expected != "-" && front() != expected {
         FileHandle.standardError.write("ABORT: phía trước là \(front()), không phải \(expected)\n".data(using: .utf8)!)
-        exit(3)
+        bail(3)
     }
+    if let stranger {
+        FileHandle.standardError.write("ABORT: \(stranger) vừa mở một cửa sổ, có thể đang giữ bàn phím\n".data(using: .utf8)!)
+        bail(7)
+    }
+}
+
+/// Máy thật (DRIVER_WINDOWS=<tệp>): một bảng nổi của ứng dụng khác (ô hỏi nhanh của Claude, Raycast, Spotlight) nhận phím mà KHÔNG lên phía trước — `front()` vẫn là ứng dụng thử. Cửa sổ
+/// nào không phải của nó mà hiện ra sau lúc bắt đầu lượt thử (tệp ghi các cửa sổ lúc ấy; chưa có thì ghi) là dừng ngay. (26/12/2026: ⌥⌫ hai lần liền mở ô hỏi nhanh của Claude, chữ thử và
+/// ⏎ đi vào đó. Hỏi AX "ứng dụng nào đang giữ bàn phím" thì không được trả lời: lỗi -25204.)
+nonisolated(unsafe) var stranger: String?
+let quietOwners: Set<String> = ["com.apple.dock", "com.apple.notificationcenterui", "com.apple.controlcenter", "com.apple.systemuiserver", "com.apple.TextInputMenuAgent",
+                                "com.apple.TextInputSwitcher", "com.apple.CursorUIViewService", "com.apple.WindowManager", "Window Server"]
+func windowsOnScreen() -> [(id: Int, owner: String)] {
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    return list.compactMap { w in
+        guard let id = w[kCGWindowNumber as String] as? Int, let pid = w[kCGWindowOwnerPID as String] as? Int else { return nil }
+        let b = w[kCGWindowBounds as String] as? [String: Any], size = ["Width", "Height"].map { (b?[$0] as? NSNumber)?.doubleValue ?? 0 }
+        guard (w[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1 > 0, size[0] > 40, size[1] > 20 else { return nil }
+        return (id, NSRunningApplication(processIdentifier: pid_t(pid))?.bundleIdentifier ?? w[kCGWindowOwnerName as String] as? String ?? "không rõ")
+    }
+}
+if guarding == "1", let file = env["DRIVER_WINDOWS"] {
+    if !FileManager.default.fileExists(atPath: file) { try? windowsOnScreen().map { "\($0.id)" }.joined(separator: " ").write(toFile: file, atomically: true, encoding: .utf8) }
+    guard let known = try? String(contentsOfFile: file, encoding: .utf8) else { FileHandle.standardError.write("không ghi được \(file)\n".data(using: .utf8)!); exit(6) }
+    let base = Set(known.split(separator: " ").compactMap { Int($0) }), mine = expected
+    func look() { if let w = windowsOnScreen().first(where: { !base.contains($0.id) && $0.owner != mine && !quietOwners.contains($0.owner) }) { stranger = w.owner } }
+    look()
+    Thread.detachNewThread { while stranger == nil { usleep(12_000); look() } }
 }
 
 /// Phím bổ trợ (mã phím, cờ) theo thứ tự nhấn, như bàn phím thật: nhấn ⌃ / ⌘ / ⌥ (flagsChanged) trước phím, nhả sau.
@@ -130,6 +158,20 @@ let modifierKeys: [(CGEventFlags, CGKeyCode)] = [(.maskControl, 59), (.maskAlter
 var modifierLead: useconds_t = 4000
 /// Phím bổ trợ còn được giữ bao lâu sau khi nhả phím chính (µs).
 var modifierTail: useconds_t = 0
+
+/// Máy thật: không bao giờ bấm đúp một phím bổ trợ — Claude, Raycast, JetBrains… lấy đó làm phím tắt chung cho cả máy. Hai phím tắt liền nhau cùng phím bổ trợ thì giữ nó như tay người;
+/// buông rồi bấm lại trong vòng `doubleTap` giây thì không bấm (mã 8, `thu.py` bỏ bài ấy).
+let doubleTap = 1.5
+var stickyFlags: [(CGEventFlags, CGKeyCode)] = [], lastUp: [CGKeyCode: UInt64] = [:]
+func dropSticky() {
+    guard !stickyFlags.isEmpty else { return }
+    var current = stickyFlags.reduce(into: CGEventFlags()) { $0.insert($1.0) }
+    for (flag, code) in stickyFlags.reversed() { current.remove(flag); postFlags(code, current); lastUp[code] = now() }
+    stickyFlags = []
+}
+
+/// Thôi giữa chừng: không phím nào được nằm lại.
+func bail(_ code: Int32) -> Never { dropSticky(); releaseAll(); exit(code) }
 
 func postFlags(_ code: CGKeyCode, _ flags: CGEventFlags) {
     guard let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true) else { return }
@@ -198,6 +240,7 @@ func releaseAll() {
 /// Phím ra chữ với thời gian giữ như tay người: nhấn, còn nhả thì hẹn (`pause`).
 func press(_ code: CGKeyCode, _ flags: CGEventFlags, _ text: String?) {
     guard keyHold > 6000 else { return post(code, flags, text) }
+    dropSticky()
     check()
     if let i = pendingUps.firstIndex(where: { $0.code == code }) {         // cùng phím gõ hai lần: phải nhả rồi mới nhấn lại được
         release(code, pendingUps[i].flags)
@@ -218,7 +261,15 @@ func post(_ code: CGKeyCode, _ flags: CGEventFlags, _ text: String?) {
     // ⌃/⌥/⌘ (không tính ⇧ của chữ hoa) đi kèm flagsChanged như phím thật: GTV dựa vào đó để biết có phím tắt.
     let held = modifierKeys.filter { flags.contains($0.0) && $0.0 != .maskShift }
     var current = CGEventFlags()
-    for (flag, mcode) in held { current.insert(flag); postFlags(mcode, current) }
+    let again = guarding == "1" && !held.isEmpty && held.map(\.1) == stickyFlags.map(\.1)
+    if again { stickyFlags = []; for (flag, _) in held { current.insert(flag) } } else {
+        dropSticky()
+        if guarding == "1", held.contains(where: { m in lastUp[m.1].map { Double(now() - $0) / 1e9 < doubleTap } ?? false }) {
+            FileHandle.standardError.write("BỎ: bài này bấm đúp một phím bổ trợ\n".data(using: .utf8)!)
+            bail(8)
+        }
+        for (flag, mcode) in held { current.insert(flag); postFlags(mcode, current) }
+    }
     for down in [true, false] {
         guard let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { continue }
         e.flags = flags
@@ -232,6 +283,7 @@ func post(_ code: CGKeyCode, _ flags: CGEventFlags, _ text: String?) {
         if down { usleep(6000) }
     }
     if !held.isEmpty, modifierTail > 0 { usleep(modifierTail) }
+    if guarding == "1" { stickyFlags = held; return }
     for (flag, mcode) in held.reversed() { current.remove(flag); postFlags(mcode, current) }
 }
 
@@ -373,7 +425,7 @@ while let c = s.first {
     if c == "{", let end = s.firstIndex(of: "}") {
         let name = String(s[s.index(after: s.startIndex)..<end])
         s = s[s.index(after: end)...]
-        if name.hasPrefix("WAIT") { pause(useconds_t(Int(name.dropFirst(4)) ?? 0) * 1000); continue }
+        if name.hasPrefix("WAIT") { dropSticky(); pause(useconds_t(Int(name.dropFirst(4)) ?? 0) * 1000); continue }
         if name.hasPrefix("HOLD:") { keyHold = useconds_t((Int(name.dropFirst(5)) ?? 6) * 1000); continue }
         if name.hasPrefix("MS:") { delay = useconds_t((Int(name.dropFirst(3)) ?? 50) * 1000); continue }
         if name.hasPrefix("IS:") { selectInputSource(String(name.dropFirst(3))); continue }
@@ -427,4 +479,6 @@ while let c = s.first {
     }
     pause(delay)
 }
+dropSticky()
 releaseAll()
+if env["DRIVER_VERBOSE"] != nil { print("cửa sổ lạ: \(stranger ?? "không")") }
