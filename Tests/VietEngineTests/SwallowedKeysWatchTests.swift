@@ -616,6 +616,118 @@ final class SwallowedKeysWatchTests: XCTestCase {
         }
     }
 
+    // MARK: - Google Docs ở Chromium (`placeholder`)
+
+    /// Phím gõ thẳng ở Docs: trình duyệt đoán chữ, trang không báo gì — trừ khi lần báo cuối không phải "_" (chữ bộ gõ vừa thay): khi ấy nó báo "_" cùng phím này.
+    private func docsType(_ text: String) {
+        _ = begin()
+        let last = String(decoding: cache.units, as: UTF16.self)
+        cache.guess(text, swallowing: false)
+        watch.keyEnded(inserted: text)
+        if !last.contains("_") { cache.report("_", caret: 1); cache.anchor = 1 }
+        watch.settled(at: now + 0.008)
+        now += 0.08
+    }
+    /// Bộ gõ thay ký tự trước con trỏ của tài liệu bằng `text`: trang báo đúng chữ ấy một nhịp.
+    private func docsReplace(_ text: String) {
+        watch.gaveInWindow(text)
+        watch.keyEnded(inserted: nil, transparent: true)
+        cache.report(text, caret: text.utf16.count)
+        cache.anchor = text.utf16.count
+        watch.settled(at: now + 0.008)
+        now += 0.08
+    }
+
+    /// Ô của Docs chỉ có "_". Trình duyệt chèn chữ đoán ở TRƯỚC nó (Helium, IME Lab 51937157916): trang trả lời xong mà chữ vẫn đứng đó là đủ biết, từ phím thứ hai. Đoán ở SAU
+    /// nó thì giống hệt một ô thường: phải hỏi chỗ chèn. Có bằng chứng rồi thì giữ được qua mọi lần trang báo lại.
+    func testDocsIsProvenAtTheSecondKey() {
+        for (first, anchor) in [("d", 0), ("D", 0), ("u", 0), ("d", 1), ("D", 1)] {
+            setUp()
+            cache.report("_", caret: 1)
+            cache.anchor = anchor
+            docsType(first)
+            XCTAssertTrue(watch.placeholder)
+            XCTAssertEqual(begin(), anchor == 0, "\(first) \(anchor)")
+            XCTAssertTrue(watch.plausible)
+            if anchor == 1 {
+                XCTAssertNil(watch.verdict(typedBefore: true, caretUnmoved: false), "con trỏ trên màn hình có dời thì cũng chưa phải ô thường")
+                XCTAssertTrue(watch.landable(caretUnmoved: false), first)
+                XCTAssertEqual(watch.landed(caret: cache.caret, next: cache.anchor), true, first)
+            }
+            XCTAssertTrue(watch.swallowed)
+            for (i, text) in ["đ", "\u{E000}", "đẳng ", "ấp"].enumerated() {
+                docsReplace(text)
+                XCTAssertTrue(begin(), "\(first) \(i)")
+                XCTAssertTrue(watch.placeholder && !watch.showsPlainText && !watch.keepsText && !watch.pageReported, "\(first) \(i)")
+                docsType("n")
+                XCTAssertTrue(begin(), "\(first) \(i): trang báo lại \"_\"")
+                XCTAssertTrue(watch.placeholder && !watch.showsPlainText && !watch.keepsText, "\(first) \(i)")
+                XCTAssertEqual(watch.verdict(typedBefore: true, caretUnmoved: false), true)
+            }
+        }
+    }
+
+    /// Dấu "_" của người dùng trong một ô thường (có sẵn, hay vừa gõ): không bao giờ thành Docs.
+    func testAnUnderscoreInAnOrdinaryFieldIsNotDocs() {
+        for typed in [false, true] {
+            setUp()
+            field = typed ? ("", 0) : ("_", 1)
+            if typed { cache.anchor = 0; insert("_") } else { cache.report("_", caret: 1) }
+            for c in "d9i hoc" {
+                cache.anchor = field!.caret
+                insert(String(c))
+                XCTAssertFalse(begin(), "\(typed) \(c)")
+                if c == "d" { _ = watch.landed(caret: cache.caret, next: cache.caret) }        // (chữ kế tiếp sẽ rơi đúng chỗ con trỏ: ô đã nhận chữ ấy)
+                XCTAssertFalse(watch.placeholder, "\(typed) \(c)")
+                XCTAssertFalse(watch.proven)
+            }
+        }
+        // Trang chậm: dấu "_" được báo về sau khi chữ kế tiếp đã gõ. Chưa có rào thì chưa kết luận gì, có rào thì ô đã có đủ chữ.
+        setUp()
+        field = ("", 0)
+        insert("_", settle: false)
+        insert("d", settle: false)
+        cache.report("_", caret: 1)
+        XCTAssertFalse(begin())
+        watch.keyEnded(inserted: nil, keepsFocus: true)
+        cache.report("_d", caret: 2)
+        watch.settled(at: now + 0.008); now += 0.08
+        XCTAssertFalse(begin())
+        XCTAssertFalse(watch.placeholder)
+    }
+
+    /// Docs đã phơi cả đoạn văn ra: từ đó là một ô thường, kể cả lúc nó chưa kịp báo. Cách ấy không còn tác dụng thì lại gõ như cũ, và không thử lại nữa.
+    func testDocsOpened() {
+        func opened() {
+            setUp()
+            cache.report("_", caret: 1)
+            for c in "la" { docsType(String(c)) }
+            XCTAssertTrue(begin())
+            watch.windowOpened()
+            watch.keyEnded(inserted: " \u{E000}")
+        }
+        opened()
+        cache.report("_ \u{E000}", caret: 3); cache.anchor = 3
+        now += 0.08
+        XCTAssertFalse(begin()); XCTAssertFalse(watch.placeholder); XCTAssertTrue(watch.wasWindow); XCTAssertFalse(watch.plausible)
+        cache.report("la c", caret: 4); watch.keyEnded(inserted: "c"); watch.settled(at: now + 0.008); now += 0.08
+        XCTAssertFalse(begin()); XCTAssertFalse(watch.placeholder); XCTAssertFalse(watch.plausible); XCTAssertTrue(watch.openable)
+        opened()
+        cache.guess(" \u{E000}", swallowing: false)
+        now += 0.08
+        watch.settled(at: now + 0.008); now += 0.08
+        XCTAssertFalse(begin(), "chưa có phím nào sau đó"); XCTAssertFalse(watch.placeholder); XCTAssertTrue(watch.openable)
+        cache.guess("c", swallowing: false); watch.keyEnded(inserted: "c"); watch.settled(at: now + 0.008); now += 0.08
+        _ = begin()
+        XCTAssertTrue(watch.placeholder); XCTAssertFalse(watch.openable)
+        opened()
+        cache.report("_ \u{E000}", caret: 3); cache.anchor = 3
+        now += 0.08; _ = begin()
+        cache.report("_", caret: 1); watch.keyEnded(inserted: "c"); watch.settled(at: now + 0.008); now += 0.08
+        _ = begin()
+        XCTAssertTrue(watch.placeholder); XCTAssertFalse(watch.openable)
+    }
+
     /// Con trỏ ở xa đầu văn bản: InputController không đọc bộ đệm — không bao giờ là ô nuốt phím.
     func testFarCaretIsNeverAsked() {
         let long = String(repeating: "x", count: SwallowedKeysWatch.window + 6)

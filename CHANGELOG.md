@@ -4,6 +4,25 @@ Mỗi phiên bản là một mục `## <phiên bản> — <ngày>`. Nội dung c
 note trên trang GitHub Releases (workflow `Release`). Phiên bản phải khớp `MARKETING_VERSION` trong
 `project.yml`.
 
+## 1.16.0 — 2026-12-26
+
+**Tóm tắt.** Google Docs và Google Slides gõ được dấu, không gạch chân. Có thêm *Khoá ở Tiếng Việt*: bật lên thì chế độ không bao giờ sang tiếng Anh nữa, dù bấm nhầm phím tắt hay vì ứng dụng, công cụ nào.
+
+### Mới
+- **Gõ được trong Google Docs, Google Slides**, ngay từ từ đầu tiên, ở Zen, Firefox, LibreWolf, Safari và mọi trình duyệt nhân Chromium. Tới 1.15.9 phím dấu ở đó nằm nguyên con số (`d9a38ng`),
+  còn ở Chromium từ đầu tiên có thể kèm ký tự xoá vô hình. Trang tự vẽ chữ, chỉ cho bộ gõ thấy một ký tự giữ chỗ trước con trỏ; nay GTV thay từng ký tự một ngay trước con trỏ của tài liệu, đúng
+  cách bảng dấu lúc giữ phím của macOS làm. Vẫn là InputMethodKit thuần. Đã đo ở bảy trình duyệt trên một trang viết lại theo mã nhập liệu công khai của Google Docs.
+- **Khoá ở Tiếng Việt** (menu bộ gõ, mặc định tắt). Khi bật, phím tắt ⌘⇧ không có tác dụng, công cụ hay ứng dụng nào chọn "Tiếng Anh (GTV)" cũng bị từ chối, và máy bị đẩy sang ABC thì GTV quay
+  về ngay khi rời chỗ đó. Bộ gõ khác do người dùng chọn và các ứng dụng trong danh sách *không gõ tiếng Việt* thì để yên.
+
+### Sửa lỗi
+- **Ra khỏi ô mật khẩu mà máy ở lại bàn phím ABC.** macOS tự đổi sang ABC ở ô mật khẩu, thường 2–8 giây sau mới trả lại, có lúc không trả. Nay GTV tự quay về nửa giây sau khi rời ô ấy, kể cả khi
+  không bật khoá. ABC do người dùng tự chọn thì để yên.
+- Bộ gõ khác có mã bắt đầu y như của GTV không còn bị GTV giành lại ngay khi được chọn.
+
+### Giới hạn đã biết
+- Google Docs ở Firefox, Zen, LibreWolf, Safari: trang không cho bộ gõ đọc chữ trong tài liệu, nên click vào một từ cũ rồi gõ phím dấu thì ra con số. Chữ vừa gõ, ⌫ và ← → thì đúng.
+
 ## 1.15.9 — 2026-12-25
 
 **Tóm tắt.** Thêm một đường làm chế độ tự nhảy sang English đã bị chặn: đi lùi trong bảng chuyển ứng dụng (BetterCmdTab…) khi máy đang được điều khiển từ xa.

@@ -74,6 +74,10 @@ GUARDS = [
      [("tern*", "*")], 37),                # một lượt đủ: 48 hàng, trừ hàng chỉ ghi và giới hạn đã khai báo
     ("VS Code: từ đầu viết hoa sau khi focus vào terminal hay ô chat, kể cả gõ nhầm rồi ⌫ (tự tìm ra trước khi phát hành, 2026-12-24)",
      [("vscodeterm*", "*-cap-*"), ("vscodeui*", "ui-cap*")], 20),
+    ("Khoá ở Tiếng Việt: không phím tắt, công cụ hay ô mật khẩu nào làm mất tiếng Việt (2026-12-26)",
+     [("modes*", "lock-*"), ("modes*", "unlock-*"), ("modes*", "password-left-abc-*"), ("modes*", "user-abc-stays")], 28),
+    ("Google Docs: \"d9a38ng\" nằm nguyên con số (2026-12-26)",
+     [("*docs*", "docs-*")], 120),                # một lượt đủ: 7 trình duyệt × 19 hàng, thêm các biến thể trang chậm
     ("Ứng dụng khựng rồi phím tới dồn cục ở Safari và ô trong trang: dấu của cả đoạn mất, \"máy lag thì gõ dấu lại không được\" (2026-12-23)",
      [("safari*", "*burst*"), ("*forms*", "forms-burst*")], 20),
 ]

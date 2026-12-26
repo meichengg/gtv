@@ -98,7 +98,10 @@ private final class ClientAdapter: TextClient {
         client = key
         return key
     }
-    func endKey() { keyClient?.inKey = false }
+    func endKey() {
+        keyClient?.inKey = false
+        handedSelection = nil
+    }
     /// Ô Java (JDK gốc) có trợ thủ GTV trong máy ảo: vùng cần thay đi trong chính chuỗi gửi (`JavaWire`), vì AWT bỏ qua
     /// `replacementRange`.
     var javaHelper = false
@@ -135,6 +138,7 @@ private final class ClientAdapter: TextClient {
     /// Ô nhận chữ ẩn của một trình soạn tự vẽ chữ (`InputController.inSelfDrawnEditor`), và chỗ của nó.
     var selfDrawn = SelfDrawnField()
     var selfDrawnRect = NSRect.zero
+    /// Ô nhận chữ ẩn của Google Docs, Slides (`EditWindow`), và nó có ở trong một trình duyệt Gecko không.
     /// Gọi ngay sau mỗi rào đồng bộ được trang trả lời.
     var afterSettle: (() -> Void)?
     /// Chỗ con trỏ trên màn hình theo trình duyệt, đọc ở đầu phím trước — chỉ khi lúc đó nó chắc chắn đã là chỗ con trỏ THẬT
@@ -201,7 +205,7 @@ private final class ClientAdapter: TextClient {
     var swallowCaretHidden = false
     /// Nếu ô là terminal thì nó chỉ chắc chắn nhận chuỗi bộ gõ đưa khi chuỗi đi trong một phím ra chữ: xterm.js bỏ chữ tới lúc còn phím
     /// đang giữ, và bỏ chuỗi đi cùng ⏎ / ⌫ (`SwallowedKeysWatch.keepsSome`).
-    var swallowNeedsKey: Bool { swallow.keepsSome || (swallow.hasOwnMarks && !swallow.clearsItself) || swallowCaretHidden }
+    var swallowNeedsKey: Bool { !webIsWindow && (swallow.keepsSome || (swallow.hasOwnMarks && !swallow.clearsItself) || swallowCaretHidden) }
     /// Trang phải xử lý xong phím trước ít nhất ngần này giây thì "con trỏ đứng yên" mới có nghĩa: trình duyệt báo chỗ con
     /// trỏ mới sau khi trang vẽ lại, tức muộn hơn câu trả lời của rào tới một hai khung hình.
     static let swallowCaretSettleTime = 0.03
@@ -403,13 +407,17 @@ private final class ClientAdapter: TextClient {
     private var remembered: (location: Int, length: Int)??
     /// Vùng chọn trình duyệt trả lời lần gần nhất, chưa sửa gì.
     private var browserSelection: NSRange?
+    /// Câu trả lời `readWindow` vừa nhận ở đầu phím, chưa ai dùng và chưa gửi gì từ lúc đó: bước kế tiếp khỏi hỏi lại.
+    private var handedSelection: NSRange?
 
     func selectedRange() -> (location: Int, length: Int)? {
         if remembersSelection, let remembered { return remembered }
         sendHeld()
         var result: (location: Int, length: Int)?
         browserSelection = nil
-        if let r = client?.selectedRange(), r.location != NSNotFound {
+        let answer = handedSelection ?? client?.selectedRange()
+        handedSelection = nil
+        if let r = answer, r.location != NSNotFound {
             browserSelection = r
             result = (r.location, r.length)
             if let guess = forgottenGuess(r) { result = (guess.place + guess.last, 0) }
@@ -450,13 +458,19 @@ private final class ClientAdapter: TextClient {
     /// đoán chữ. Ở ô thường chỉ vài mili giây; trang đứng hình đúng lúc ấy thì phiên gõ thấy "chữ lạ" và bỏ từ ("Ừ nhỉ" ra "Ừ nhir"). Ở xterm.js thì trang không báo gì nữa, mà chính
     /// các chữ đoán chồng ngược lên nhau là bằng chứng: máy chủ xa in lại chậm, "Đúng" nằm nguyên "D9u1ng". Nhớ hộ nó: chỗ chèn lúc hỏi, chữ đứng trước chỗ ấy, và các chữ đi thẳng
     /// từ đó, đặt đúng kiểu Chromium vẫn đoán.
-    private var forgotten: (place: Int, head: String, typed: [String])?
+    private var forgotten: (place: Int, head: String, typed: [String], first: String)?
     private func noteForgotten(_ place: Int) {
         forgotten = nil
-        guard place != NSNotFound, place > 0, let client else { return }
+        guard place != NSNotFound, let client else { return }
+        if place == 0 {
+            // Google Docs: chữ đoán được chèn ở ngay đầu ô, trước dấu giữ chỗ. Trang báo lại thì chữ đứng đầu ô không còn là chữ đoán ấy nữa.
+            guard webIsWindow, let first = client.attributedSubstring(from: NSRange(location: 0, length: 1))?.string, first != "_" else { return }
+            forgotten = (0, "", [], first)
+            return
+        }
         let n = min(place, 24)
         guard let head = client.attributedSubstring(from: NSRange(location: place - n, length: n))?.string, head.utf16.count == n else { return }
-        forgotten = (place, head, [])
+        forgotten = (place, head, [], "")
     }
     func typedWhileForgotten(_ text: String) {
         if forgotten != nil, !text.isEmpty { forgotten?.typed.append(text) }
@@ -468,7 +482,9 @@ private final class ClientAdapter: TextClient {
         guard let f = forgotten, let client else { return nil }
         if f.typed.isEmpty, sel.location == f.place, sel.length == 0 { return nil }         // (vẫn trong phím vừa hỏi: nó chỉ quên khi chữ kế tiếp đi)
         let n = f.head.utf16.count
-        guard sel.location == 0, sel.length == 0, client.attributedSubstring(from: NSRange(location: f.place - n, length: n))?.string == f.head else {
+        let known = n > 0 ? client.attributedSubstring(from: NSRange(location: f.place - n, length: n))?.string == f.head
+            : client.attributedSubstring(from: NSRange(location: 0, length: 1))?.string == f.first
+        guard sel.location == 0, sel.length == 0, known else {
             forgotten = nil
             return nil
         }
@@ -798,6 +814,58 @@ private final class ClientAdapter: TextClient {
         geckoCaretEmulated = true
     }
 
+    /// Gecko, WebKit: ô đang cho thấy đúng những gì ô nhận chữ ẩn của Google Docs, Slides cho thấy. (Chỉ hỏi thêm chữ khi con trỏ đứng ở 1.)
+    func showsWindow() -> Bool {
+        guard let client else { return false }
+        let sel = client.selectedRange()
+        if !(client is KeyClient) { handedSelection = sel }         // (ô web: `KeyClient` tự nhớ, và tự quên ở mỗi lần gửi)
+        guard sel.location == 1, sel.length == 0 else { return false }
+        func head(_ n: Int) -> String? {
+            client.attributedSubstring(from: NSRange(location: 0, length: n)).flatMap { $0.length == n ? $0.string : nil }
+        }
+        // (Ô chỉ có chừng ấy: vùng dài hơn thì trình duyệt không trả lời, hay trả lời ngắn hơn.)
+        guard head(1) == "\u{200B}", let two = head(2), head(3) == nil else { return false }
+        return EditWindow.shows(caret: 1, length: 0, head: two)
+    }
+    var windowInGecko = false
+    var windowEditsLeadKey: Bool { !windowInGecko }
+    var webIsWindow: Bool { swallowWatching && swallow.placeholder }
+    /// Chromium: phím vừa rồi đã làm trang phơi cả đoạn văn ra — phím này bắt đầu như sau một cú click.
+    var windowJustOpened = false
+
+    /// Google Docs ở Chromium: ký tự ngăn cách `typed` đi kèm một ký tự trang lọc bỏ (`EditWindow`).
+    func openWindow(typing typed: String) {
+        windowJustOpened = true
+        insertText(typed + EditWindow.eraser)
+        swallow.windowOpened()
+    }
+
+    func replaceInWindow(deleting count: Int, with text: String) -> Bool {
+        // Chỉ thêm chữ, và trang nhận nó như một phím gõ thẳng. (Chromium: nhiều ký tự một lần mà không kèm vùng thì trang thấy phím 229 và phơi cả đoạn văn ra giữa chừng.)
+        if count == 0, windowInGecko || text.utf16.count == 1 {
+            insertText(text)
+            return true
+        }
+        if swallowWatching { swallow.gaveInWindow(text) }
+        remembered = nil
+        given += text
+        replacedInKey = true
+        guard count > 0 else {
+            send { $0.insertText(text, replacementRange: NSRange(location: 1, length: 0)) }
+            return true
+        }
+        windowEdits += Array(repeating: EditWindow.eraser, count: count - 1) + [text.isEmpty ? EditWindow.eraser : text]
+        send { [weak self] in self?.sendWindowEdits($0) }
+        return true
+    }
+    /// Các lần thay còn phải gửi của một lần sửa, mỗi lần một ký tự trước con trỏ. Giữa hai phím thì InputMethodKit chạy vòng lặp lồng nhau trong lúc gửi: phím chen vào giữa
+    /// phải tự gửi nốt phần còn lại trước khi được xử lý, không thì nó rơi vào giữa từ đang sửa dở.
+    private var windowEdits: [String] = []
+    func dropWindowEdits() { windowEdits = [] }
+    func sendWindowEdits(_ client: Client) {
+        while !windowEdits.isEmpty { client.insertText(windowEdits.removeFirst(), replacementRange: NSRange(location: 0, length: 1)) }
+    }
+
     /// Bỏ `count` đơn vị từ `at` và để con trỏ lại đó: soạn một ký tự không bề rộng đè lên rồi bỏ ngay. (Chèn chuỗi rỗng có vùng thay thì
     /// InputMethodKit không chuyển đi. Đo trên Firefox — ô thường, wterm, xterm.js: IME Lab 51254346416.)
     func erase(_ at: Int, _ count: Int) {
@@ -886,6 +954,7 @@ private final class ClientAdapter: TextClient {
     private var held: (serial: Int, sends: [(Client) -> Void])?
     private func send(_ work: @escaping (Client) -> Void) {
         settledKey = nil            // câu trả lời trước đó đứng trước lần gửi này
+        handedSelection = nil
         if let h = held, h.serial == keySerial {
             held?.sends.append(work)
         } else if let client {
@@ -1541,6 +1610,8 @@ final class GTVInputController: IMKInputController {
         adapter.pageQueue = PageQueue()
         adapter.keySerial &+= 1
         adapter.selfDrawn = SelfDrawnField()
+        adapter.windowJustOpened = false
+        adapter.dropWindowEdits()
         adapter.geckoEpoch &+= 1
         adapter.pointerAtLastKey = nil
         hotkeyArmedAt = nil
@@ -1812,7 +1883,9 @@ final class GTVInputController: IMKInputController {
                 commit(client)
             }
             // Phím tắt chuyển Anh/Việt: nhấn rồi nhả tổ hợp phím bổ trợ, không kèm phím nào khác.
-            if let hotkey = settings.hotkey.flags {
+            if settings.vietnameseLock {
+                hotkeyArmedAt = nil             // đang khoá ở Tiếng Việt: không nghe phím tắt
+            } else if let hotkey = settings.hotkey.flags {
                 let stamp = Hotkey.time(of: event)
                 if !flags.isEmpty, Hotkey.modifiersChanged(flags, keyCode: event.keyCode, hotkey: hotkey, at: stamp) {
                     Modes.shared.hotkeyModifierPressed(at: stamp)
@@ -1983,6 +2056,10 @@ final class GTVInputController: IMKInputController {
                                           // Terminal trong trang: mũi tên, ⌫, ⏎ cũng đi qua bộ gõ — phím đã đếm mà chưa thấy là phím còn trên
                                           // đường (trình duyệt khựng rồi giao dồn cục), không phải phím đi vòng.
                                           everyKeyArrives: keyRoute || (webRoute && session.webTerminal), app: bundleID)
+        if adapter.windowJustOpened {
+            adapter.windowJustOpened = false
+            if gap == .none { gap = .bypassed }         // (chữ quanh con trỏ của ô vừa đổi hết: đọc lại từ đầu)
+        }
 
         // Chế độ tiếng Anh, hoặc ứng dụng loại trừ: phím đi thẳng.
         guard Modes.shared.vietnamese, !settings.excludedApps.contains(bundleID) else {
@@ -2096,8 +2173,18 @@ final class GTVInputController: IMKInputController {
         #if DEBUG
         if toolkit.gecko, UserDefaults.standard.bool(forKey: "labGeckoDirect") { web = false }   // lượt đối chứng của IME Lab
         #endif
+        // Google Docs, Slides: ô nhận chữ ẩn chỉ phơi ra một ký tự trước con trỏ của tài liệu.
+        // (Không câu hỏi nào thêm ở ô thường: câu trả lời về con trỏ được dùng lại cho bước ngay sau — máy nghẽn thì mỗi câu là một lần chờ.)
         if web { client = adapter.beginKey(client) }
+        // (Lúc chữ cái của một lần dò ở Gecko còn đang soạn thì ô chắc chắn không phải nó: ở đó không lần dò nào bắt đầu. Chromium: xem `swallowWatching` bên dưới.)
+        adapter.windowInGecko = web && toolkit.gecko
+        let windowed = (web && toolkit.gecko && !adapter.gecko.probing) || (webKitView && !forceMarked && terminal == nil) ? adapter.showsWindow() : false
+        if windowed {
+            terminal = .window
+            web = false
+        }
         session.webGuessFree = web && toolkit.gecko
+        adapter.sendWindowEdits(client)
         adapter.canSettle = web && !toolkit.gecko
         // Orca: terminal của nó là một ô web không giữ chữ — ô nào có bằng chứng như vậy thì gõ kiểu terminal (`Session` hỏi
         // `webTerminal` ở đầu mỗi từ và ở lần sửa đầu của từ). Ở mọi ứng dụng khác ô web chỉ đi đường ô web, như 1.14.1.
@@ -2184,7 +2271,7 @@ final class GTVInputController: IMKInputController {
             }
         }
         if swallowWatching {
-            adapter.swallow.crowded = adapter.keysCrowd && !adapter.readsInOrder
+            adapter.swallow.crowded = adapter.keysCrowd && !adapter.readsInOrder && !adapter.webIsWindow
             adapter.letChunkLand()
             swallowRecheck &+= 1            // lần xem lại đang hẹn (nếu có) là của phím trước
             adapter.inSwallowKey = true
@@ -2205,7 +2292,7 @@ final class GTVInputController: IMKInputController {
             if proof, !adapter.swallowNeedsKey || typing,
                session.repairWebWord(adapter) != nil {
                 // (Chưa biết là loại terminal nào: xterm.js gửi ⌫ đi TRƯỚC chuỗi sửa cùng phím, nên ký tự xoá của nó đi luôn trong chuỗi — "wi", ⌫ từng ra "ưi".)
-                erasesInChunk = event.keyCode == 51 && !adapter.swallow.clearsItself && !adapter.swallow.keepsNothing
+                erasesInChunk = event.keyCode == 51 && !adapter.swallow.clearsItself && !adapter.swallow.keepsNothing && !adapter.webIsWindow
                 DebugLog.event("ô web: có bằng chứng ô nuốt phím — sửa lại từ đang gõ trên dòng lệnh (trong phím)")
             }
             // Trang đã báo chữ về sau lần sửa vừa rồi, hay ô đã cho thấy nó giữ chữ: không còn gì chờ sửa, và không rào nào được đặt thêm.
@@ -2216,7 +2303,8 @@ final class GTVInputController: IMKInputController {
             let leaves = session.webTerminal && adapter.swallow.showsPlainText
             if leaves { DebugLog.event("ô web: trang báo chữ thường về — ô này giữ chữ, thôi gõ kiểu terminal") }
             if adapter.swallow.plausible || adapter.swallowCaretHidden || (session.webTerminal && !leaves) || session.webTerminalIsUndecided {
-                webTerminalStyle = .inlineKeyed
+                // (Đã biết ô là Google Docs mà nó không còn giấu chữ: một ô thường — ký tự xoá thì không bao giờ gửi vào đó.)
+                webTerminalStyle = adapter.webIsWindow ? .window : adapter.swallow.wasWindow ? nil : .inlineKeyed
             }
         }
         #if DEBUG
@@ -2337,6 +2425,14 @@ final class GTVInputController: IMKInputController {
             adapter.insertText("\u{7f}")
             handled = true
         }
+        // Google Docs ở Chromium, từ đầu tiên vừa hết: từ đây trang phơi cả đoạn văn ra (`EditWindow`), và nó là một ô thường.
+        if swallowWatching, !handled, webTerminalStyle == .window, adapter.swallow.known, adapter.swallow.openable, session.webTerminalBetweenWords,
+           let typed = Self.typedCharacter(event, flags) {
+            session.webWindowOpened()
+            adapter.openWindow(typing: typed)
+            handled = true
+            DebugLog.event("Google Docs: đưa ký tự hết từ theo cách làm trang phơi cả đoạn văn ra")
+        }
         if chromiumWeb {
             if !toolkit.gecko { adapter.pageQueue.sent(at: ProcessInfo.processInfo.systemUptime) }      // (kể cả phím bộ gõ giữ: trang vẫn nhận nó)
             if adapter.selfDrawn.active {
@@ -2385,8 +2481,8 @@ final class GTVInputController: IMKInputController {
         winitRoute = winitNow
         if (javaView == true && !helperRoute) || winitRoute { scheduleIdleCommit(client) }
         // Ô web Chromium: mọi phím đặc biệt (⌫, mũi tên, ⏎) đều qua bộ gõ.
-        webRoute = web
-        let route = web ? (session.webTerminal ? "terminal trong ô web" : "web") : terminal != nil ? "terminal" : forceMarked ? "soạn (marked)"
+        webRoute = web || windowed
+        let route = windowed || webTerminalStyle == .window && session.webTerminal ? "Google Docs" : web ? (session.webTerminal ? "terminal trong ô web" : "web") : terminal != nil ? "terminal" : forceMarked ? "soạn (marked)"
             : helperRoute ? "trực tiếp (trợ thủ Java)" : "trực tiếp"
         #if DEBUG
         // Ô Java trả lời qua luồng sự kiện của nó — hỏi ở mỗi phím làm app chậm: không hỏi.
@@ -3667,7 +3763,7 @@ final class GTVInputController: IMKInputController {
             && (adapter.swallowCaretAtLastKey == nil || adapter.swallowCaretAtLastKey == screen)
         adapter.swallowCaretAtLastKey = fresh ? screen : nil
         adapter.swallowLastKeyAt = event.timestamp
-        DebugLog.write("ô web (nuốt phím): con trỏ bộ đệm \(caret.map(String.init) ?? "-"), đọc \(reads.joined(separator: " ")), trông như nuốt phím: \(adapter.swallow.plausible), bằng chứng: \(adapter.swallow.swallowed), con trỏ màn hình \(screen.map { "(\(Int($0.origin.x)),\(Int($0.origin.y)))" } ?? "-")\(adapter.swallowUnmoved ? " đứng yên" : "")\(adapter.swallowCaretHidden ? " (không có trên màn hình)" : "")\(adapter.swallow.keepsSome ? ", kiểu xterm.js" : ""), rào xong \(barrierAge.map { "\(Int($0 * 1000)) ms trước" } ?? "chưa")")
+        DebugLog.write("ô web (nuốt phím): con trỏ bộ đệm \(caret.map(String.init) ?? "-"), đọc \(reads.joined(separator: " ")), trông như nuốt phím: \(adapter.swallow.plausible)\(adapter.swallow.placeholder ? " (Google Docs)" : ""), bằng chứng: \(adapter.swallow.swallowed), con trỏ màn hình \(screen.map { "(\(Int($0.origin.x)),\(Int($0.origin.y)))" } ?? "-")\(adapter.swallowUnmoved ? " đứng yên" : "")\(adapter.swallowCaretHidden ? " (không có trên màn hình)" : "")\(adapter.swallow.keepsSome ? ", kiểu xterm.js" : ""), rào xong \(barrierAge.map { "\(Int($0 * 1000)) ms trước" } ?? "chưa")")
     }
 
     /// Phím vừa xử lý xong ở ô web đang được theo dõi: ghi thứ nó đưa vào ô theo cách Chromium có chèn chữ đoán — chuỗi bộ
@@ -3774,14 +3870,14 @@ final class GTVInputController: IMKInputController {
         // xterm.js bỏ chữ tới lúc còn phím đang bị giữ (chuỗi sửa mất luôn, bộ gõ thì tưởng dòng lệnh đã đúng: "D9úng" — IME Lab 51346612972): đợi chắc phím đã
         // nhả, hay phím kế tiếp sửa. Terminal kiểu wterm thì nhận ngay.
         let swallow = adapter.swallow
-        if session.webRepairUnsure, !adapter.swallowCaretHidden {
+        if session.webRepairUnsure, !adapter.swallowCaretHidden, !adapter.webIsWindow {
             // Xterm.js có in các lần thay có vùng không thì chỉ chỗ con trỏ trên màn hình cho biết: đợi trang vẽ lại đã.
             let settled = max(ClientAdapter.swallowCaretSettleTime, adapter.echo.patience)
             let age = swallow.barrierAge(at: ProcessInfo.processInfo.systemUptime) ?? settled
             if age < settled { return swallowBarrierAnswered(after: settled - age + 0.002) }
         }
         var waits = adapter.swallowNeedsKey
-        if !waits, !swallow.rangesPrint, !swallow.keepsNothing, !swallow.clearsItself {
+        if !waits, !swallow.rangesPrint, !swallow.keepsNothing, !swallow.clearsItself, !adapter.webIsWindow {
             // Chưa biết là loại nào: ô nhập ẩn của xterm.js đi theo con trỏ của terminal, của wterm thì đứng yên — trang vẽ lại rồi mới nói được.
             let age = swallow.barrierAge(at: ProcessInfo.processInfo.systemUptime) ?? 0
             if age < ClientAdapter.swallowCaretSettleTime, adapter.lastKeyMayBeHeld {

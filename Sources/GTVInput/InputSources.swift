@@ -1,5 +1,6 @@
 import Carbon
 import Foundation
+import VietEngine
 
 /// Thao tác với danh sách bộ gõ của macOS (Text Input Sources).
 enum InputSources {
@@ -19,7 +20,16 @@ enum InputSources {
         return string(cur, kTISPropertyInputModeID) ?? string(cur, kTISPropertyInputSourceID)
     }
 
-    static var isGTVSelected: Bool { currentID?.hasPrefix(gtvID) ?? false }
+    /// (Bộ gõ khác có mã chỉ BẮT ĐẦU y như của GTV thì không phải GTV: coi là của mình thì GTV giành lại ngay mỗi khi người dùng chọn nó.)
+    private static func own(_ id: String?) -> Bool { id.map { $0 == gtvID || $0.hasPrefix(gtvID + ".") } ?? false }
+    static var isGTVSelected: Bool { own(currentID) }
+
+    /// Đang ở GTV, ở một bàn phím thường (ABC, U.S.…), hay ở một bộ gõ khác.
+    static var currentKind: SourceKeeper.Source {
+        guard let cur = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue() else { return .otherMethod }
+        if own(string(cur, kTISPropertyInputModeID) ?? string(cur, kTISPropertyInputSourceID)) { return .gtv }
+        return string(cur, kTISPropertyInputSourceType) == kTISTypeKeyboardLayout as String ? .keyboard : .otherMethod
+    }
 
     /// Chọn một chế độ (input mode) của GTV.
     /// Chế độ người dùng đã gỡ khỏi danh sách nguồn đầu vào thì không chọn (TISSelectInputSource sẽ lỗi im lặng, biểu tượng
