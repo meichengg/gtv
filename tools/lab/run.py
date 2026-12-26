@@ -577,17 +577,26 @@ CHROME_TESTS = APP_TESTS + DELETE_RETYPE_TESTS + WEB_PARTIAL_TESTS + WEB_FLASH_T
     ("telex-bs-tone", "telex", "hoafn{BS} ", "hòa ", 45),
     ("vni-bs-tone", "vni", "toa1n{BS} ", "tóa ", 45),
 ]
-# Trình soạn tự vẽ chữ kiểu Google Docs (`?docs=1`): ô nhận chữ ẩn luôn rỗng như của terminal, nhưng ký tự xoá không có tác dụng.
+# Google Docs / Slides (`gdocs.html`, viết lại theo mã nhập liệu công khai của trang): ô nhận chữ không cho thấy gì của tài liệu, chỉ thay được ký tự ngay trước
+# con trỏ. Từ ĐẦU TIÊN phải đúng, không gạch chân, ở mọi trình duyệt.
 DOCS_TESTS = [
-    # Lần đầu gặp trang: hai chữ cái đầu cho biết ô là gì, từ thứ hai trở đi đúng. Các bài sau: chỗ này đã biết.
-    ("docs-learn", "vni", "xin cha2o d9a38ng ca61p ", "xin chào đẳng cấp ", 110),
     ("docs-first-word", "vni", "{COLD}d9a38ng ca61p ", "đẳng cấp ", 110),
     ("docs-first-telex", "telex", "{COLD}ddawngr caaps ", "đẳng cấp ", 110),
     ("docs-first-tone", "vni", "{COLD}a1 o6ng u7 ", "á ông ư ", 120),
     ("docs-words", "vni", "xin cha2o ba5n d9a38ng ca61p ", "xin chào bạn đẳng cấp ", 100),
+    ("docs-late-tones", "vni", "xin chao2 tieng61 viet65 duong972 ", "xin chào tiếng việt đường ", 100),
     ("docs-sentence", "vni", "to6i d9ang go4 tie61ng Vie65t o73 d9a6y, ra61t muo71t ", "tôi đang gõ tiếng Việt ở đây, rất mướt ", 80),
+    ("docs-fast", "vni", "d9a38ng ca61p tuye65t d9o61i nhe1 ", "đẳng cấp tuyệt đối nhé ", 40),
+    ("docs-last-tone", "vni", "xin cu5", "xin cụ", 110),
+    ("docs-capital", "vni", "D9", "Đ", 110),
+    ("docs-telex", "telex", "ddawngr caaps tuyeetj ddoois ", "đẳng cấp tuyệt đối ", 90),
     ("docs-telex-w", "telex", "xin w tuw uwowcs ", "xin ư tư ước ", 110),
+    ("docs-telex-english", "telex", "xin user class ok ", "xin user class ok ", 100),
+    ("docs-typo", "vni", "tie61nj{BS}g d9a38nv{BS}g ", "tiếng đẳng ", 100),
     ("docs-backspace", "vni", "xin tie61ng{BS}{BS}{BS}e65t ", "xin tiệt ", 100),
+    ("docs-backspace-tone", "vni", "xin cha2o{BS}{BS}a1 ", "xin chá ", 110),
+    ("docs-left", "vni", "lo71n {LEFT}2", "lờn ", 130),
+    ("docs-left-two", "vni", "ban oi{LEFT}{LEFT}{LEFT}5", "bạn oi", 130),
     ("docs-enter", "vni", "xin cha2o{RET}d9a38ng ca61p{RET}a1 ", "xin chào\u23ceđẳng cấp\u23ceá ", 110),
     ("docs-plain", "vni", "hello the world v1 ", "hello the world v1 ", 80),
 ]
@@ -688,7 +697,8 @@ CHROMIUMS = ("chrome", "helium", "brave")
 PAGE_KINDS = {"": "", "slow": "?slow=100", "ec": "?ec=1", "ce": "?ce=1", "rich": "?ce=2", "ac": "?ac=1", "slate": "?slate=1",
               "wterm": "?wterm=1", "fx": None, "ev": "?ev=1", "wtermev": "?wterm=1&ev=1", "adv": "?adv=1",
               "advslow": "?adv=1&slow=60", "upper": "?upper=1", "upperslow": "?upper=1&slow=60",
-              "monaco": "?monaco=1", "pass": "?pass=1", "docs": "?docs=1", "docsev": "?docs=1&ev=1", "xterm": "?xterm=1", "xtermev": "?xterm=1&ev=1", "forms": "?forms=1", "formsslow": "?forms=1&slow=220"}
+              "monaco": "?monaco=1", "pass": "?pass=1", "docs": "gdocs.html", "docsev": "gdocs.html?ev=1", "docsslow": "gdocs.html?slow=60", "docsdefer": "gdocs.html?defer=1",
+              "xterm": "?xterm=1", "xtermev": "?xterm=1&ev=1", "forms": "?forms=1", "formsslow": "?forms=1&slow=220"}
 # Trình soạn thật khác Slate (`?ed=`), lúc thường và lúc trang bận 60 ms ở mỗi phím (từ đầu tiên được sửa trước khi trang kịp báo chữ nào về).
 EDITORS = ("lexical", "pm", "quill", "cm", "draft")
 PAGE_KINDS.update({k: f"?ed={k}" for k in EDITORS})
@@ -2349,49 +2359,6 @@ if (q.get('ec')) {
   value = () => line;
   clear = () => { line = ''; right = 0; ta.value = ''; view.textContent = ''; place(); };
   focus = () => ta.focus({preventScroll: true});
-} else if (q.get('docs')) {
-  // ?docs=1: trình soạn tự vẽ chữ kiểu Google Docs / Slides. Cấu trúc chép từ trang thật (2026-12-22, tài liệu công khai chỉ xem): một iframe
-  // trong suốt cao 1 px nằm ngay trên mép trang, trong đó một div contenteditable luôn RỖNG. Ký tự thường được lấy ở keypress rồi chặn; chữ
-  // bộ gõ đưa (sự kiện input, hay lúc soạn xong) được lấy ra khỏi div rồi div bị xoá trắng. Với bộ gõ nó giống hệt terminal vẽ trong trang,
-  // nhưng ký tự xoá (U+007F) trong chữ không xoá gì cả. (Cách xử lý phím là phỏng theo; phần đo được từ trang thật là cấu trúc.)
-  const view = document.createElement('div');
-  view.style = box;
-  t.replaceWith(view);
-  const f = document.createElement('iframe');
-  f.style.cssText = 'position:absolute;left:0;top:-1px;width:625px;height:1px;border:0;opacity:0;overflow:clip;contain:strict';
-  document.body.appendChild(f);
-  const d = f.contentDocument;
-  d.open();
-  d.write('<!doctype html><body role="presentation" style="background-color:transparent;margin:0"><div tabindex="0" spellcheck="false" ' +
-          'autocapitalize="off" role="textbox" aria-multiline="true" contenteditable="true" style="outline:none;contain:content"></div>');
-  d.close();
-  const ce = d.querySelector('div');
-  let text = '', composing = false;
-  const show = () => { view.textContent = text; send(); };
-  // (Dấu cách bộ gõ chèn vào div rỗng nằm trong DOM thành U+00A0 ở Gecko.)
-  const put = s => { text += Array.from(s).filter(c => c >= ' ' && c !== '\x7f').join('').replace(/\\u00a0/g, ' '); show(); };
-  value = () => text;
-  clear = () => { text = ''; ce.textContent = ''; view.textContent = ''; };
-  focus = () => { if (document.activeElement !== f || d.activeElement !== ce) { f.contentWindow.focus(); ce.focus(); } };
-  ce.addEventListener('keydown', e => {
-    if (e.isComposing || e.keyCode === 229) return;
-    if (e.key === 'Backspace') {
-      e.preventDefault();
-      text = e.metaKey ? '' : e.altKey ? text.replace(/\\S*\\s*$/, '') : Array.from(text).slice(0, -1).join('');
-      show();
-    } else if (e.key === 'Enter') { e.preventDefault(); text += '\u23ce'; show(); }
-    else if (e.key.startsWith('Arrow') || e.key === 'Tab') e.preventDefault();
-  });
-  ce.addEventListener('keypress', e => { e.preventDefault(); if (e.charCode >= 32) put(String.fromCharCode(e.charCode)); });
-  ce.addEventListener('compositionstart', () => { composing = true; });
-  ce.addEventListener('compositionend', e => { composing = false; ce.textContent = ''; if (e.data) put(e.data); });
-  ce.addEventListener('input', () => {
-    if (composing) return;
-    const s = ce.textContent;
-    ce.textContent = '';
-    if (s) put(s);
-  });
-  focus();
 } else if (q.get('xterm')) {
   // ?xterm=1: terminal xterm.js thật (code-server, ttyd, Cloud Shell, JupyterLab, trang quản trị máy chủ…), nạp từ unpkg. Cùng kiểu với wterm
   // — phím thường được in và chặn ngay ở keydown — nhưng ô nhập ẩn của nó GIỮ mọi chuỗi bộ gõ đưa cho tới ⏎ / ⌃C / mất focus.
@@ -2521,6 +2488,7 @@ if (!deferReady) fetch('/ready', {method: 'POST', body: '1'});
         self.cmd = ""
         self.synced = None
         self.timeline = []
+        self.notes = []                 # điều trang thấy mà người dùng cũng thấy (chữ vẽ ra có gạch chân)
         self.rects = {}
 
         class H(http.server.BaseHTTPRequestHandler):
@@ -2538,6 +2506,8 @@ if (!deferReady) fetch('/ready', {method: 'POST', body: '1'});
                 if self.path == "/cmd":
                     c, web.cmd = web.cmd, ""
                     self._reply(c.encode())
+                elif self.path.startswith("/gdocs.html"):
+                    self._reply((HERE / "gdocs.html").read_bytes(), "text/html; charset=utf-8")
                 else:
                     self._reply(_Web.PAGE.encode(), "text/html; charset=utf-8")
 
@@ -2553,6 +2523,8 @@ if (!deferReady) fetch('/ready', {method: 'POST', body: '1'});
                         f.write(body)
                 elif self.path == "/tl":
                     web.timeline = json.loads(body)
+                elif self.path == "/note":
+                    web.notes.append(body)
                 elif self.path == "/rects":
                     web.rects = json.loads(body)
                 elif self.path == "/ready":
@@ -2945,13 +2917,10 @@ def run_app_suite(app, only=None, tag=None):
                      "slate": SLATE_TESTS + WEB_EDIT_TESTS, "wterm": WTERM_TESTS, "wtermev": WTERM_TESTS,
                      "ev": CHROME_TESTS, "adv": ADV_TESTS, "advslow": ADV_TESTS, "upper": UPPER_TESTS,
                      "upperslow": UPPER_TESTS, "monaco": MONACO_TESTS, "pass": PASSWORD_TESTS, "forms": FORMS_TESTS,
-                     "xterm": WTERM_TESTS, "xtermev": WTERM_TESTS, "docs": DOCS_TESTS, "docsev": DOCS_TESTS,
+                     "xterm": WTERM_TESTS, "xtermev": WTERM_TESTS, "docs": DOCS_TESTS, "docsev": DOCS_TESTS, "docsslow": DOCS_TESTS, "docsdefer": DOCS_TESTS,
                      "formsslow": FORMS_SLOW_TESTS}.get(kind, WEB_EDIT_TESTS)
             if kind.removesuffix("slow") in EDITORS or kind == "slateslow":
                 tests = ED_TESTS
-            if kind.startswith("docs") and name not in CHROMIUMS:
-                # Gecko cần hai từ mới biết ô là của trình soạn tự vẽ chữ (con trỏ của nó đứng yên): bài học lần đầu chỉ ghi.
-                tests = [(t[0], t[1], t[2] + "xin cha2o ba5n ", None, t[4]) if t[0] == "docs-learn" else t for t in tests]
             if os.environ.get("LAB_PROBE") == "digits":
                 tests = PROBE_TESTS
             if os.environ.get("LAB_PROBE") == "events":       # chỉ các bài phím dồn cục / mất bằng chứng, kèm sự kiện trang nhận
@@ -3063,7 +3032,7 @@ def run_app_suite(app, only=None, tag=None):
                     keys = keys[len("{NOPLACE}"):]
                 configure(method, "auto", proof="none" if cold or noplace else None)
                 ensure_mode(bid, "vi")
-                if browser and (browser[1] in ("slate", "wterm", "fx", "wtermev", "xterm", "xtermev", "docs", "docsev")
+                if browser and (browser[1] in ("slate", "wterm", "fx", "wtermev", "xterm", "xtermev", "docs", "docsev", "docsslow", "docsdefer")
                                 or browser[1].removesuffix("slow") in EDITORS + ("slate",)):
                     # Bài trước có thể kết thúc giữa một từ (không có dấu cách): một phím mũi tên cho bộ gõ biết từ đó đã hết —
                     # như ⏎ gửi tin hay ⌘⌫ ở ứng dụng thật — trước khi trang tự xoá ô. Không thì bài sau bắt đầu bằng "bộ gõ
@@ -3073,6 +3042,8 @@ def run_app_suite(app, only=None, tag=None):
                 clear_field(out_file, web)
                 if cold and browser and browser[0] != "safari" and web:
                     reattach(web)
+                if isinstance(web, _Web):
+                    web.notes = []
                 mark, pressed = log_mark(), key_mark()
                 ev_file = pathlib.Path(str(out_file) + ".ev")
                 ev_from = ev_file.stat().st_size if ev_file.exists() else 0
@@ -3193,6 +3164,9 @@ def run_app_suite(app, only=None, tag=None):
                     if r["composed_keys"] and not (browser[0] == "safari" and browser[1] in ("wterm", "fx")):
                         r["pass"] = False
                         r["info"] = f"{r['composed_keys']} phím bị soạn từng từ (gạch chân)"
+                    if isinstance(web, _Web) and web.notes:
+                        r["pass"] = False
+                        r["info"] = "trang vẽ ra chữ có " + "; ".join(web.notes[:4])
                     if name in FLASH_NAMES and r["raw_flash"] and tag != "nosettle":
                         r["pass"] = False
                         r["info"] = f"chữ thô ra trang {r['raw_flash']} lần rồi mới được sửa"
