@@ -119,8 +119,24 @@ func front() -> String { NSWorkspace.shared.frontmostApplication?.bundleIdentifi
 func check() {
     if expected != "-" && front() != expected {
         FileHandle.standardError.write("ABORT: phía trước là \(front()), không phải \(expected)\n".data(using: .utf8)!)
-        exit(3)
+        bail(3)
     }
+    // Máy thật: một bảng nổi của ứng dụng khác (ô hỏi nhanh của Claude, Raycast, Spotlight) nhận phím mà KHÔNG lên phía trước. Phím chỉ được bấm khi ứng dụng đang giữ bàn phím
+    // đúng là ứng dụng thử; không hỏi được cũng là không. (26/12/2026: ⌥⌫ hai lần liền mở ô hỏi nhanh của Claude, chữ thử và ⏎ đi vào đó.)
+    if guarding == "1", expected != "-" {
+        let owner = keyOwner().flatMap { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }
+        if owner != expected {
+            FileHandle.standardError.write("ABORT: bàn phím đang thuộc về \(owner ?? "không rõ"), không phải \(expected)\n".data(using: .utf8)!)
+            bail(7)
+        }
+    }
+}
+/// Ứng dụng đang giữ bàn phím (hỏi hệ thống, chỉ đọc).
+func keyOwner() -> pid_t? {
+    var app: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedApplicationAttribute as CFString, &app) == .success, let app else { return nil }
+    var pid: pid_t = 0
+    return AXUIElementGetPid(app as! AXUIElement, &pid) == .success ? pid : nil
 }
 
 /// Phím bổ trợ (mã phím, cờ) theo thứ tự nhấn, như bàn phím thật: nhấn ⌃ / ⌘ / ⌥ (flagsChanged) trước phím, nhả sau.
@@ -130,6 +146,20 @@ let modifierKeys: [(CGEventFlags, CGKeyCode)] = [(.maskControl, 59), (.maskAlter
 var modifierLead: useconds_t = 4000
 /// Phím bổ trợ còn được giữ bao lâu sau khi nhả phím chính (µs).
 var modifierTail: useconds_t = 0
+
+/// Máy thật: không bao giờ bấm đúp một phím bổ trợ — Claude, Raycast, JetBrains… lấy đó làm phím tắt chung cho cả máy. Hai phím tắt liền nhau cùng phím bổ trợ thì giữ nó như tay người;
+/// buông rồi bấm lại trong vòng `doubleTap` giây thì không bấm (mã 8, `thu.py` bỏ bài ấy).
+let doubleTap = 1.5
+var stickyFlags: [(CGEventFlags, CGKeyCode)] = [], lastUp: [CGKeyCode: UInt64] = [:]
+func dropSticky() {
+    guard !stickyFlags.isEmpty else { return }
+    var current = stickyFlags.reduce(into: CGEventFlags()) { $0.insert($1.0) }
+    for (flag, code) in stickyFlags.reversed() { current.remove(flag); postFlags(code, current); lastUp[code] = now() }
+    stickyFlags = []
+}
+
+/// Thôi giữa chừng: không phím nào được nằm lại.
+func bail(_ code: Int32) -> Never { dropSticky(); releaseAll(); exit(code) }
 
 func postFlags(_ code: CGKeyCode, _ flags: CGEventFlags) {
     guard let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true) else { return }
@@ -198,6 +228,7 @@ func releaseAll() {
 /// Phím ra chữ với thời gian giữ như tay người: nhấn, còn nhả thì hẹn (`pause`).
 func press(_ code: CGKeyCode, _ flags: CGEventFlags, _ text: String?) {
     guard keyHold > 6000 else { return post(code, flags, text) }
+    dropSticky()
     check()
     if let i = pendingUps.firstIndex(where: { $0.code == code }) {         // cùng phím gõ hai lần: phải nhả rồi mới nhấn lại được
         release(code, pendingUps[i].flags)
@@ -218,7 +249,15 @@ func post(_ code: CGKeyCode, _ flags: CGEventFlags, _ text: String?) {
     // ⌃/⌥/⌘ (không tính ⇧ của chữ hoa) đi kèm flagsChanged như phím thật: GTV dựa vào đó để biết có phím tắt.
     let held = modifierKeys.filter { flags.contains($0.0) && $0.0 != .maskShift }
     var current = CGEventFlags()
-    for (flag, mcode) in held { current.insert(flag); postFlags(mcode, current) }
+    let again = guarding == "1" && !held.isEmpty && held.map(\.1) == stickyFlags.map(\.1)
+    if again { stickyFlags = []; for (flag, _) in held { current.insert(flag) } } else {
+        dropSticky()
+        if guarding == "1", held.contains(where: { m in lastUp[m.1].map { Double(now() - $0) / 1e9 < doubleTap } ?? false }) {
+            FileHandle.standardError.write("BỎ: bài này bấm đúp một phím bổ trợ\n".data(using: .utf8)!)
+            bail(8)
+        }
+        for (flag, mcode) in held { current.insert(flag); postFlags(mcode, current) }
+    }
     for down in [true, false] {
         guard let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { continue }
         e.flags = flags
@@ -232,6 +271,7 @@ func post(_ code: CGKeyCode, _ flags: CGEventFlags, _ text: String?) {
         if down { usleep(6000) }
     }
     if !held.isEmpty, modifierTail > 0 { usleep(modifierTail) }
+    if guarding == "1" { stickyFlags = held; return }
     for (flag, mcode) in held.reversed() { current.remove(flag); postFlags(mcode, current) }
 }
 
@@ -373,7 +413,7 @@ while let c = s.first {
     if c == "{", let end = s.firstIndex(of: "}") {
         let name = String(s[s.index(after: s.startIndex)..<end])
         s = s[s.index(after: end)...]
-        if name.hasPrefix("WAIT") { pause(useconds_t(Int(name.dropFirst(4)) ?? 0) * 1000); continue }
+        if name.hasPrefix("WAIT") { dropSticky(); pause(useconds_t(Int(name.dropFirst(4)) ?? 0) * 1000); continue }
         if name.hasPrefix("HOLD:") { keyHold = useconds_t((Int(name.dropFirst(5)) ?? 6) * 1000); continue }
         if name.hasPrefix("MS:") { delay = useconds_t((Int(name.dropFirst(3)) ?? 50) * 1000); continue }
         if name.hasPrefix("IS:") { selectInputSource(String(name.dropFirst(3))); continue }
@@ -427,4 +467,5 @@ while let c = s.first {
     }
     pause(delay)
 }
+dropSticky()
 releaseAll()

@@ -723,6 +723,17 @@ FIREFOX_PREFS = {
 }
 
 
+def web_tests(kind):
+    """Các bài của một kiểu trang (`PAGE_KINDS`) — cả `tools/local/thu.py` cũng dùng."""
+    if kind.removesuffix("slow") in EDITORS or kind == "slateslow":
+        return ED_TESTS
+    if kind.startswith("docs"):
+        return DOCS_TESTS
+    return {"": CHROME_TESTS, "slow": CHROME_SLOW_TESTS, "ac": WEB_AC_TESTS, "fx": FX_TESTS, "slate": SLATE_TESTS + WEB_EDIT_TESTS, "wterm": WTERM_TESTS, "wtermev": WTERM_TESTS,
+            "ev": CHROME_TESTS, "adv": ADV_TESTS, "advslow": ADV_TESTS, "upper": UPPER_TESTS, "upperslow": UPPER_TESTS, "monaco": MONACO_TESTS, "pass": PASSWORD_TESTS,
+            "forms": FORMS_TESTS, "formsslow": FORMS_SLOW_TESTS, "xterm": WTERM_TESTS, "xtermev": WTERM_TESTS}.get(kind, WEB_EDIT_TESTS)
+
+
 def browser_of(app):
     """(trình duyệt, kiểu trang) của một tên ứng dụng lab, hay None."""
     for name in BROWSERS:
@@ -1654,6 +1665,27 @@ def tern_probe(bid, rows):
             return got
         return act
 
+    if os.environ["TERNPROBE"] == "2":
+        # Ký tự hai đơn vị UTF-16 mà shell coi là một chữ: chèn n chữ như thế rồi thay trọn lần chèn thì Tern cho xoá 2n ký tự — sửa được chữ gõ từ trước ⌫? (`labProbeSet` 2.)
+        sh(["defaults", "write", d, "labProbeSet", "-int", "2"])
+        for name, keys in (("letter", "ho12"), ("three", "tieu34"), ("plane14", "mu56"), ("emoji", "ho72"), ("after-bs", "hoc{BS}12"), ("after-left", "ho x{LEFT}{LEFT}12")):
+            row(f"set2-raw-{name}", raw("legacy", keys))
+            row(f"set2-kitty-{name}", raw("kitty", keys))
+            row(f"set2-shell-{name}", shell(keys))
+        sh(["defaults", "delete", d, "labProbeSet"])
+        probing(False)
+        return
+    if os.environ["TERNPROBE"] == "3":
+        # Dấu tổ hợp (U+0323) bám vào chữ đứng trước: thay lần chèn dấu ấy thì shell xoá cả cụm, tức cả chữ gõ từ trước ⌫?
+        sh(["defaults", "write", d, "labProbeSet", "-int", "3"])
+        for name, keys in (("one-key", "hoc{BS}6"), ("two-key", "hock{BS}7"), ("chain-key", "hock{BS}8"), ("one", "hoc{BS}12"), ("two", "hock{BS}45"), ("chain", "hock{BS}139"),
+                           ("left", "hoc x{LEFT}{LEFT}7"), ("word", "d{BS}hoc{BS}6c x")):
+            row(f"set3-raw-{name}", raw("legacy", keys))
+            row(f"set3-shell-{name}", shell(keys))
+        for name, keys in (("one-key", "hoc{BS}6"), ("two-key", "hock{BS}7")): row(f"set3-kitty-{name}", raw("kitty", keys))
+        sh(["defaults", "delete", d, "labProbeSet"])
+        probing(False)
+        return
     # Lần chèn gần nhất còn nhớ gì sau ⌫, ←, và sau hai lần thay liền nhau (đọc `sel` ở phím kế tiếp trong trace).
     for name, keys in (("chunk-bs", "abc4{BS}d "), ("chunk-left", "abc4{LEFT}d "), ("last-twice", "abc33 d "), ("chunk-tail-twice", "abc455 d ")):
         row(f"raw-{name}", raw("legacy", keys))
@@ -2913,14 +2945,7 @@ def run_app_suite(app, only=None, tag=None):
             if kind == "fx" and name == "safari":
                 return [{"terminal": app, "test": "-", "error": "trang fx.sh thật chưa đọc được ở Safari"}]
             web = _FxSite(out_file, ready, gecko=name not in CHROMIUMS) if kind == "fx" else _Web(out_file, ready)
-            tests = {"": CHROME_TESTS, "slow": CHROME_SLOW_TESTS, "ac": WEB_AC_TESTS, "fx": FX_TESTS,
-                     "slate": SLATE_TESTS + WEB_EDIT_TESTS, "wterm": WTERM_TESTS, "wtermev": WTERM_TESTS,
-                     "ev": CHROME_TESTS, "adv": ADV_TESTS, "advslow": ADV_TESTS, "upper": UPPER_TESTS,
-                     "upperslow": UPPER_TESTS, "monaco": MONACO_TESTS, "pass": PASSWORD_TESTS, "forms": FORMS_TESTS,
-                     "xterm": WTERM_TESTS, "xtermev": WTERM_TESTS, "docs": DOCS_TESTS, "docsev": DOCS_TESTS, "docsslow": DOCS_TESTS, "docsdefer": DOCS_TESTS, "docsfresh": DOCS_TESTS, "docsfreshslow": DOCS_TESTS,
-                     "formsslow": FORMS_SLOW_TESTS}.get(kind, WEB_EDIT_TESTS)
-            if kind.removesuffix("slow") in EDITORS or kind == "slateslow":
-                tests = ED_TESTS
+            tests = web_tests(kind)
             if os.environ.get("LAB_PROBE") == "digits":
                 tests = PROBE_TESTS
             if os.environ.get("LAB_PROBE") == "events":       # chỉ các bài phím dồn cục / mất bằng chứng, kèm sự kiện trang nhận
@@ -3897,6 +3922,8 @@ def main():
             shot(f"{key}-opened")
             if key == "tern" and os.environ.get("TERNPROBE"):
                 tern_probe(bid, results)
+                if os.environ["TERNPROBE"] in ("2", "3"):
+                    continue
             for counter_mode in counter_modes:
                 suffix = set_counter_mode(counter_mode)
                 part = []
