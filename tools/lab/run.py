@@ -3600,6 +3600,81 @@ def run_race(bid, out_file, ready):
     return out
 
 
+def run_deaf():
+    """Ô vừa mở, đang bận 0,3 giây đúng lúc chế độ V/E hay nguồn gõ đổi: macOS bỏ qua bước mở phiên nhập, biểu tượng hiện V mà gõ ra số tới khi ô mất focus (tìm ra 27/12/2026).
+    GTV phải tự nối lại trong chưa đầy hai giây, trước khi có phím nào được gõ. `toggle`: GTV tự đổi chế độ; `outside`: một công cụ chọn; `from-abc`: ứng dụng mở lúc máy ở ABC rồi một
+    công cụ chọn GTV; `own`: GTV tự về từ ABC (như sau khi mở khoá máy), ô không bận — phải gắn được ngay."""
+    out, file, d = [], L / "deaf.txt", "com.gtv.inputmethod.GTV"
+    exe = str(FIELD_APP / "Contents/MacOS/field")
+
+    def fresh(source):
+        sh(["pkill", "-f", exe])
+        time.sleep(0.4)
+        sh([str(L / "is"), "select", source])
+        for f in (file, pathlib.Path(str(file) + ".ready")):
+            f.unlink(missing_ok=True)
+        sh(["open", "-na", str(FIELD_APP), "--args", str(file)])
+        for _ in range(100):
+            if pathlib.Path(str(file) + ".ready").exists() and front() == FIELD_ID:
+                break
+            time.sleep(0.05)
+        time.sleep(0.8)
+
+    def inside(steps):
+        sh(["defaults", "write", d, "labSelect", "-string", steps])
+        sh(["notifyutil", "-p", "com.gtv.lab.select"])
+
+    def busy_change(way, mode):
+        sh(["notifyutil", "-p", "com.gtv.lab.stall"])
+        time.sleep(0.03)
+        if way == "toggle":
+            inside("toggle")
+        else:
+            sh([str(L / "is"), "select", f"{d}.{mode}"])
+
+    configure("vni", "auto")
+    for i in range(int(os.environ.get("DEAF_REPEAT", "8"))):
+        for way in ("toggle", "outside", "from-abc", "own"):
+            r = {"terminal": "deaf", "style": "-", "test": f"{way}-r{i + 1}", "expect": "á"}
+            try:
+                mark = log_mark()
+                if way == "from-abc":
+                    fresh("com.apple.keylayout.ABC")
+                    drv(FIELD_ID, "x", 40)
+                    busy_change(way, "vi")
+                elif way == "own":
+                    fresh(f"{d}.vi")
+                    drv(FIELD_ID, "x", 40)
+                    sh([str(L / "is"), "select", "com.apple.keylayout.ABC"])
+                    time.sleep(0.4)
+                    drv(FIELD_ID, "x", 40)
+                    inside("join:vi")
+                else:
+                    fresh(f"{d}.vi")
+                    drv(FIELD_ID, "x", 40)
+                    busy_change(way, "en")
+                    time.sleep(1.4)
+                    busy_change(way, "vi")
+                time.sleep(0.6 if way == "own" else 1.8)
+                drv(FIELD_ID, " a1", 90)
+                time.sleep(0.6)
+                got = read_text(file)
+                lines = log_since(mark)
+                r.update({"final": got.split(" ")[-1] if got else got, "source": current_source(), "rejoined": lines.count("chọn lại để nó gắn")})
+                r["pass"] = r["final"] == "á" and r["source"].endswith(".vi")
+                if not r["pass"]:
+                    r["trace"] = [l.split(" ", 1)[-1][:160] for l in lines.splitlines() if re.search(r"phím \d|gắn|setValue|bộ gõ đổi|Server", l)][:60]
+                    r["shot"] = shot(f"deaf-{way}-{i + 1}")
+            except Exception as e:  # noqa: BLE001
+                r["error"] = str(e)
+            out.append(r)
+            print(f"deaf/{r['test']}", json.dumps(r, ensure_ascii=False), flush=True)
+    sh(["pkill", "-f", exe])
+    sh(["defaults", "delete", d, "labSelect"])
+    sh([str(L / "is"), "select", f"{d}.vi"])
+    return out
+
+
 def run_modes():
     """Chế độ V/E phải cố định: đổi ứng dụng / hệ thống chọn lại GTV không được làm đổi chế độ;
     người dùng tự đổi thì theo."""
@@ -4110,6 +4185,14 @@ def main():
             results += part
     sh(["defaults", "delete", d, "labComposing"])
     sh(["notifyutil", "-p", "com.gtv.lab.reload"])
+
+    if os.environ.get("DEAF", "0") == "1":
+        try:
+            if not (FIELD_APP / "Contents/MacOS/field").exists():
+                build_field_app()
+            results += run_deaf()
+        except Exception as e:  # noqa: BLE001
+            results.append({"terminal": "deaf", "test": "-", "error": str(e)})
 
     if os.environ.get("MODES_TEST", "1") == "1":
         for counter_mode in counter_modes:

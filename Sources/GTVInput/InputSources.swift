@@ -31,16 +31,40 @@ enum InputSources {
         return string(cur, kTISPropertyInputSourceType) == kTISTypeKeyboardLayout as String ? .keyboard : .otherMethod
     }
 
-    /// Chọn một chế độ (input mode) của GTV.
-    /// Chế độ người dùng đã gỡ khỏi danh sách nguồn đầu vào thì không chọn (TISSelectInputSource sẽ lỗi im lặng, biểu tượng
-    /// lệch với chế độ của GTV) và không tự bật lại (đó là cấu hình của người dùng): GTV vẫn giữ chế độ V/E của nó.
-    static func selectMode(_ id: String) {
+    /// Một chế độ (input mode) của GTV, nil nếu người dùng đã gỡ nó khỏi danh sách nguồn đầu vào: chọn nó thì TISSelectInputSource lỗi im lặng, biểu tượng lệch với chế độ của GTV, và không
+    /// tự bật lại (đó là cấu hình của người dùng) — GTV vẫn giữ chế độ V/E của nó.
+    private static func mode(_ id: String) -> TISInputSource? {
         let filter = [kTISPropertyInputSourceID as String: id] as CFDictionary
-        guard let src = (TISCreateInputSourceList(filter, true)?.takeRetainedValue() as? [TISInputSource])?.first
-        else { return }
+        guard let src = (TISCreateInputSourceList(filter, true)?.takeRetainedValue() as? [TISInputSource])?.first else { return nil }
         if let p = TISGetInputSourceProperty(src, kTISPropertyInputSourceIsEnabled),
-           !CFBooleanGetValue(Unmanaged<CFBoolean>.fromOpaque(p).takeUnretainedValue()) { return }
-        TISSelectInputSource(src)
+           !CFBooleanGetValue(Unmanaged<CFBoolean>.fromOpaque(p).takeUnretainedValue()) { return nil }
+        return src
+    }
+
+    /// Chọn chế độ `id` của GTV.
+    static func selectMode(_ id: String) {
+        if let src = mode(id) { TISSelectInputSource(src) }
+    }
+
+    /// Chọn chế độ `id` khi ứng dụng đang có bàn phím CHƯA gắn GTV vào ô của nó (máy đang ở ABC, hay đã về GTV mà ô vẫn điếc).
+    ///
+    /// Chọn thẳng một lần thì ô ấy không được gắn: macOS đổi nguồn chung của máy trước rồi mới nhắn cho ứng dụng, ứng dụng mở lời nhắn thì thấy nguồn chung đã là nguồn mới, tưởng không có gì phải
+    /// làm. Biểu tượng hiện V mà gõ ra số tới khi ô mất focus rồi có lại (đo trên macOS 27: gắn được 0 / 26 lần, ô rảnh hay bận cũng vậy; người dùng gặp sau mỗi lần mở khoá máy). Nên chọn hai
+    /// lần LIỀN nhau, lần đầu một bàn phím của macOS (đang ở đó thì chọn lại chính nó): lúc ứng dụng mở lời nhắn thứ nhất thì nguồn chung đã đi tiếp, nên nó đổi thật, rồi lời nhắn thứ hai mở
+    /// phiên của GTV (51 / 52). Mất chừng 10 mili giây, không đi qua chế độ kia của GTV.
+    static func join(_ id: String) {
+        guard let mode = mode(id) else { return }
+        // (Có sẵn cả hai rồi mới chọn: ứng dụng rảnh mà kịp mở lời nhắn thứ nhất trước lần chọn thứ hai thì lại hoá không có gì để làm.)
+        if let first = isGTVSelected ? enabledLayout() : TISCopyCurrentKeyboardInputSource()?.takeRetainedValue() { TISSelectInputSource(first) }
+        TISSelectInputSource(mode)
+    }
+
+    /// Bàn phím của macOS mà người dùng đang bật (ABC…): không bật thêm cái nào giúp họ.
+    private static func enabledLayout() -> TISInputSource? {
+        let filter = [kTISPropertyInputSourceType as String: kTISTypeKeyboardLayout as Any, kTISPropertyInputSourceIsSelectCapable as String: true] as CFDictionary
+        let enabled = TISCreateInputSourceList(filter, false)?.takeRetainedValue() as? [TISInputSource] ?? []
+        guard let usual = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue() else { return enabled.first }
+        return enabled.first { CFEqual($0, usual) } ?? enabled.first
     }
 
     /// Chuyển về bàn phím tiếng Anh của macOS (ABC) — dùng khi thoát GTV.
