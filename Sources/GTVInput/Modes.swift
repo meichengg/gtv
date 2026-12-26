@@ -277,6 +277,11 @@ final class Modes {
             }
         }
         guard InputSources.isGTVSelected, let id = InputSources.currentID else { return }
+        if isFlip(id, reported: false) { return }          // GTV đang lật qua chế độ kia để ứng dụng gắn lại
+        defer {
+            watchLink()
+            if !wasGTV { watchUnattached() }
+        }
         guard id == InputSources.vietnameseID || id == InputSources.englishID else {
             syncSystemMode()   // bộ gõ "cha" được chọn: chọn lại chế độ
             return
@@ -365,6 +370,146 @@ final class Modes {
         selfSelected.append((id, now))
         LiveInput.shared.keep(for: 1.5)                       // xem `ownSelection`
         InputSources.selectMode(id)
+        watchLink()
+    }
+
+    // MARK: - Ứng dụng có còn đưa phím không (`LinkWatch`)
+
+    private var link = LinkWatch()
+    /// Bộ điều khiển của ô đang gắn với bộ gõ (từ `activateServer` tới `deactivateServer`).
+    private weak var linked: GTVInputController?
+    /// Các lần GTV lật qua chế độ kia để ứng dụng gắn lại.
+    private var flips = FlipLedger()
+    /// Số lần liên tiếp một ứng dụng không báo lại chế độ, kể cả khi tự nó chọn: tới ba lần thì thôi, lật ở đó chỉ làm biểu tượng nháy.
+    private var silent: [String: Int] = [:]
+
+    func attached(_ controller: GTVInputController) {
+        linked = controller
+        link.reattached()
+        if !neverAttach.isEmpty, let app = NSWorkspace.shared.frontmostApplication { neverAttach.remove(app.processIdentifier) }
+    }
+    func detached(_ controller: GTVInputController) {
+        guard linked === controller else { return }
+        linked = nil
+        link.reattached()
+    }
+    /// Bộ gõ vừa nhận một sự kiện từ ứng dụng.
+    func eventArrived() { link.eventArrived() }
+
+    private var wantedID: String { vietnamese ? InputSources.vietnameseID : InputSources.englishID }
+    private var unwantedID: String { vietnamese ? InputSources.englishID : InputSources.vietnameseID }
+
+    /// Chế độ `id` vừa thấy là của một lần lật: không ai chọn nó. Lật xong rồi mà còn thấy thì đưa hệ thống về chế độ đang dùng.
+    private func isFlip(_ id: String, reported: Bool) -> Bool {
+        let now = Self.now
+        guard flips.claims(id, reported: reported, at: now, userActed: { Self.userInput(since: now - 1) }) else { return false }
+        syncSystemMode()
+        return true
+    }
+
+    /// Nguồn gõ vừa thành một chế độ của GTV: ứng dụng đang gắn phải báo lại chế độ ấy.
+    private func watchLink() {
+        let id = wantedID
+        guard linked != nil, silent[clientBundleID, default: 0] < 3, InputSources.currentID == id, let serial = link.changed(to: id) else { return }
+        lookAtLink(serial, after: LinkWatch.patience)
+    }
+
+    private func lookAtLink(_ serial: Int, after delay: TimeInterval) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self else { return }
+            // (Hỏi và lật đều chờ ứng dụng trả lời: chỉ khi nó đang là nơi nhận phím — người dùng đã sang ứng dụng khác thì không bắt chỗ mới chờ theo.)
+            guard let field = self.linked, InputSources.currentID == self.wantedID, self.currentApp == self.clientBundleID else { return }
+            switch self.link.look(serial) {
+            case .done: return
+            case let .ask(after):
+                field.pokeField()
+                self.lookAtLink(serial, after: after)
+            case let .flip(after):
+                DebugLog.mode("\(self.clientBundleID) không báo lại chế độ \(self.vietnamese ? "vi" : "en"): có thể đã thôi đưa phím, nhờ nó lật chế độ để nối lại")
+                let id = self.wantedID, other = self.unwantedID
+                self.beginFlip(to: other)
+                field.selectInApp(other)
+                field.selectInApp(id)
+                self.endFlip()
+                self.lookAtLink(serial, after: after)
+            case .giveUp:
+                self.silent[self.clientBundleID, default: 0] += 1
+                DebugLog.mode("\(self.clientBundleID): đã nhờ lật mà vẫn không báo lại (lần \(self.silent[self.clientBundleID]!))")
+            }
+        }
+    }
+
+    /// Sắp chọn `id`: chế độ kia (một lần lật bắt đầu, hay lật tiếp), hay về lại chế độ đang dùng.
+    private func beginFlip(to id: String) {
+        let now = Self.now
+        flips.select(id, other: unwantedID, at: now)
+        selfSelected += [(unwantedID, now), (wantedID, now)]
+        LiveInput.shared.keep(for: 3)                       // xem `userInput(since:)`
+    }
+    /// Lật xong. Ứng dụng chết hay treo giữa hai lần chọn thì hệ thống còn ở chế độ kia: xem lại.
+    private func endFlip() {
+        flips.finished()
+        syncSystemMode()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.syncSystemMode() }
+    }
+
+    /// Vừa về GTV từ một nguồn gõ khác mà không phải người dùng chọn từ chính ứng dụng (GTV tự quay về, một công cụ chọn): ứng dụng bận thì không gắn bộ gõ vào ô đang gõ, và ở đó GTV
+    /// không có phiên nào để nhờ nó lật. Chỉ khi có phím được gõ mà không phím nào tới GTV: chọn qua lại hai chế độ từ ngoài, mỗi lần chọn ứng dụng có thêm một dịp gắn lại (đo: 4 / 10).
+    private struct Unattached { let pid: pid_t, keys: UInt32, until: TimeInterval }
+    private var unattached: Unattached?
+    /// Ứng dụng đã thử đủ mà không bao giờ gắn: nó không đưa phím cho bộ gõ nào cả (máy ảo, điều khiển từ xa, trò chơi).
+    private var neverAttach: Set<pid_t> = []
+
+    private static func keyDowns() -> UInt32 { CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown) }
+
+    private func watchUnattached() {
+        guard linked == nil, InputSources.currentID == wantedID, let app = NSWorkspace.shared.frontmostApplication, !neverAttach.contains(app.processIdentifier) else { return }
+        guard unattached?.pid != app.processIdentifier else { return }
+        unattached = Unattached(pid: app.processIdentifier, keys: Self.keyDowns(), until: Self.now + 30)
+        lookForKeys(after: 0.35)
+    }
+
+    private func lookForKeys(after delay: TimeInterval) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, let u = self.unattached else { return }
+            guard self.linked == nil, Self.now < u.until, !self.suspended, InputSources.currentID == self.wantedID, !IsSecureEventInputEnabled(),
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == u.pid else { self.unattached = nil; return }
+            // (Một phím lẻ có thể là phím tắt của ứng dụng, không bao giờ tới bộ gõ.)
+            guard Self.keyDowns() &- u.keys >= 2, CGEventSource.flagsState(.combinedSessionState).isDisjoint(with: [.maskCommand, .maskControl]) else { return self.lookForKeys(after: 0.25) }
+            DebugLog.mode("có phím được gõ mà ứng dụng (\(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "-")) không gắn bộ gõ vào ô nào: chọn qua lại để nó gắn lại")
+            self.reselect(turn: 0)
+        }
+    }
+
+    /// Lượt chẵn: chọn chế độ kia; lượt lẻ: chọn lại chế độ đang dùng. Gắn được ở lượt nào thì về chế độ đang dùng từ bên trong ứng dụng.
+    private func reselect(turn: Int) {
+        guard let u = unattached else { return endFlip() }
+        // Người dùng vừa tự chọn bộ gõ khác, hay vừa sang ứng dụng khác (nó tự gắn lấy): thôi, để lại đúng chế độ đang dùng.
+        guard InputSources.isGTVSelected, NSWorkspace.shared.frontmostApplication?.processIdentifier == u.pid else {
+            unattached = nil
+            return endFlip()
+        }
+        let target = turn % 2 == 0 ? unwantedID : wantedID
+        beginFlip(to: target)
+        InputSources.selectMode(target)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) { [weak self] in
+            guard let self else { return }
+            guard self.unattached != nil else { return self.endFlip() }
+            if let field = self.linked {
+                DebugLog.mode("ứng dụng đã gắn lại (lượt \(turn + 1))")
+                self.unattached = nil
+                if InputSources.currentID != self.wantedID { field.selectInApp(self.wantedID) }
+                self.endFlip()
+                self.watchLink()
+            } else if turn < 7 {
+                self.reselect(turn: turn + 1)
+            } else {
+                DebugLog.mode("ứng dụng không gắn bộ gõ lần nào: thôi")
+                self.unattached = nil
+                self.neverAttach.insert(u.pid)
+                self.endFlip()
+            }
+        }
     }
 
     /// Hệ thống báo chế độ `id` mà chính GTV vừa chọn (`select`, trong 1 giây — thường tới 2 lần: setValue và thông báo
@@ -657,6 +802,7 @@ final class Modes {
     /// Chạy sau, ngoài lúc macOS đang báo sự kiện cho bộ gõ.
     private func syncSystemMode() {
         DispatchQueue.main.async { [self] in
+            if flips.busy { return }         // đang lật để ứng dụng gắn lại: lật xong nó tự xem lại (`endFlip`)
             let mode = vietnamese ? InputSources.vietnameseID : InputSources.englishID
             if InputSources.isGTVSelected && InputSources.currentID != mode {
                 select(mode)
@@ -666,6 +812,9 @@ final class Modes {
 
     /// macOS báo đổi chế độ (menu bộ gõ, phím 🌐, Ctrl+Space, hoặc do chính GTV gọi `selectMode`).
     func modeSelected(_ modeID: String) {
+        link.reported(modeID)
+        silent[clientBundleID] = nil
+        if isFlip(modeID, reported: true) { return }
         let firstReport = awaitingFirstReport && Self.now - activatedAt < Self.firstReportWindow
         awaitingFirstReport = false
         if ownSelection(modeID) {
@@ -811,6 +960,8 @@ final class Modes {
         }
         vietnamese = on
         modeChanges &+= 1
+        flips.forget()                                  // chế độ được đổi thật: lần lật đang dở cho chế độ cũ không còn nghĩa gì
+        unattached = nil
         if !keepsUnused { unused.modeChanged() }
         // Lưu chế độ người dùng muốn: chế độ tiếng Anh tạm thời ở ứng dụng loại trừ không tính.
         UserDefaults.standard.set(on || restoreVietnamese, forKey: "vietnameseMode")

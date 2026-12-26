@@ -183,6 +183,7 @@ final class Settings {
         // tắt bộ gõ.
         var token: Int32 = 0
         notify_register_dispatch("com.gtv.lab.reload", &token, .main) { _ in Settings.shared.reloadForLab() }
+        notify_register_dispatch("com.gtv.lab.select", &token, .main) { _ in LabSelect.run() }
         #endif
     }
 
@@ -317,3 +318,29 @@ final class Settings {
         NotificationCenter.default.post(name: .gtvExcludedAppsChanged, object: nil)
     }
 }
+
+#if DEBUG
+/// Bài thử "ứng dụng bận đúng lúc đổi chế độ": chọn chế độ theo từng cách, ngay trong tiến trình bộ gõ. `defaults write … labSelect "ask,tis:vi"` rồi `notifyutil -p com.gtv.lab.select`.
+enum LabSelect {
+    static var client: Client?
+    static func run() {
+        UserDefaults.standard.synchronize()
+        let steps = (UserDefaults.standard.string(forKey: "labSelect") ?? "").split(separator: ",").map { $0.split(separator: ":").map(String.init) }
+        for p in steps {
+            let id = p.count > 1 ? (p[1] == "vi" ? InputSources.vietnameseID : InputSources.englishID) : ""
+            let t = ProcessInfo.processInfo.systemUptime
+            switch p[0] {
+            case "tis": InputSources.selectMode(id)
+            case "client": client?.selectMode(id)
+            case "abc": InputSources.selectSystemKeyboard()
+            case "toggle": Modes.shared.toggle(sound: false)
+            case "ask": _ = client?.selectedRange()
+            case "post": DistributedNotificationCenter.default().postNotificationName(NSNotification.Name(p[1]), object: nil, userInfo: nil, deliverImmediately: true)
+            case "wait": usleep(useconds_t((Double(p[1]) ?? 0) * 1000))
+            default: break
+            }
+            DebugLog.write("lab: \(p.joined(separator: ":")) mất \(Int((ProcessInfo.processInfo.systemUptime - t) * 1000)) ms")
+        }
+    }
+}
+#endif

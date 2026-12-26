@@ -1705,10 +1705,12 @@ final class GTVInputController: IMKInputController {
         }
         #if DEBUG
         // IME Lab: thuộc tính marked text ô nhập liệu nhận — phân biệt view terminal với ô văn bản thường (NSTextView).
+        LabSelect.client = client
         DebugLog.write("activateServer \(bundleID) kind=\(clientKind.map { "\($0)" } ?? "-")\(chromiumWeb ? " web" : "") attrs=[\(Self.markedTextAttributes(client).joined(separator: ","))] sel=\(client.selectedRange()) len=\(client.length())")
         #else
         DebugLog.event("activateServer \(bundleID) kind=\(clientKind.map { "\($0)" } ?? "-")\(chromiumWeb ? " web" : "")\(webKitView ? " webkit" : "")\(attachedByClick ? " (đang bấm chuột)" : "")")
         #endif
+        Modes.shared.attached(self)
         Modes.shared.clientActivated(client, bundleID: bundleID)
         _ = AppToolkit.profile(bundleID)   // kiểm tra trước ở luồng nền, có kết quả trước khi cần
     }
@@ -1894,8 +1896,14 @@ final class GTVInputController: IMKInputController {
         return sel.location != NSNotFound && sel.location > 0
     }
 
+    /// Hỏi ô một câu: ứng dụng trả lời được là đã hết bận (`LinkWatch`).
+    func pokeField() { _ = (client() as? Client)?.selectedRange() }
+    /// Chọn chế độ `id` từ BÊN TRONG ứng dụng đang gắn (cách của InputMethodKit), không phải từ tiến trình bộ gõ.
+    func selectInApp(_ id: String) { (client() as? Client)?.selectMode(id) }
+
     override func deactivateServer(_ sender: Any!) {
         DebugLog.event("deactivateServer \(bundleID)")
+        Modes.shared.detached(self)
         if let client = sender as? Client {
             if chromiumWeb {
                 let terminal = adapter.swallow.keepsSome || adapter.swallow.clearsItself || adapter.swallow.keepsNothing
@@ -1956,6 +1964,7 @@ final class GTVInputController: IMKInputController {
 
     override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
         guard let event, let client = sender as? Client else { return false }
+        Modes.shared.eventArrived()
         // Bộ gõ khởi động lại khi ô nhập liệu đang mở (vd. sau khi cập nhật): không có activateServer cho ô đó.
         if bundleID.isEmpty { bundleID = client.bundleIdentifier() ?? "" }
         // Ô mật khẩu của chính macOS: mọi phím đi thẳng, không dấu vết nào (`Settings.passwordHosts`).
