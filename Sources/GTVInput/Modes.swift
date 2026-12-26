@@ -784,9 +784,18 @@ final class Modes {
             return
         }
         guard keeperTimer == nil else { return }
-        let timer = DispatchSource.makeTimerSource(queue: .main)
-        timer.schedule(deadline: .now() + 0.25, repeating: 0.25, leeway: .milliseconds(60))
-        timer.setEventHandler { [weak self] in self?.lookAtSource() }
+        let timer = DispatchSource.makeTimerSource(queue: .main), since = Self.now
+        func pace(_ quick: Bool) {
+            let every = quick ? SourceKeeper.quick : SourceKeeper.slow
+            timer.schedule(deadline: .now() + every, repeating: every, leeway: .milliseconds(quick ? 5 : 60))
+        }
+        var quick = true
+        pace(quick)
+        timer.setEventHandler { [weak self] in
+            self?.lookAtSource()
+            let want = !Self.lockScreenShowing && Self.now - since < SourceKeeper.quickFor
+            if want != quick { quick = want; pace(quick) }
+        }
         keeperTimer = timer
         timer.resume()
     }
