@@ -4,6 +4,19 @@ Mỗi phiên bản là một mục `## <phiên bản> — <ngày>`. Nội dung c
 note trên trang GitHub Releases (workflow `Release`). Phiên bản phải khớp `MARKETING_VERSION` trong
 `project.yml`.
 
+## 1.18.0 — 2026-12-27
+
+**Tóm tắt.** Hết cảnh biểu tượng hiện V mà gõ ra số: mở khoá máy xong, hay ứng dụng đang bận đúng lúc bộ gõ đổi, thì macOS không nối bộ gõ vào ô đang gõ. GTV nay chọn theo cách macOS không bỏ qua được. Trang chậm hơn tay gõ thì từ có bấm ⌫ cũng ra dấu.
+
+### Sửa lỗi
+- **Biểu tượng hiện V mà gõ ra số, phải bấm sang ô khác rồi quay lại mới được.** Khi bộ gõ được chọn từ ngoài ứng dụng thì macOS đổi biểu tượng trước rồi mới nhắn cho ứng dụng nối bộ gõ vào ô đang gõ, và ứng dụng
+  thường bỏ qua lời nhắn ấy vì tưởng đã xong. Gặp khi GTV tự quay về từ ABC (mở khoá máy xong, macOS 27 hay để máy ở ABC), khi một công cụ như `im-select` chọn GTV, và khi đổi V/E đúng lúc ứng dụng đang bận. Đo
+  trên macOS 27, từ ABC về: chọn như trước đây nối được 0 trên 26 lần, cách mới 40 trên 40. Công cụ khác chọn GTV mà ô không được nối thì GTV tự chọn lại sau chưa đầy nửa giây; đổi V/E mà ứng dụng không báo lại thì
+  cũng vậy.
+- **Trang chậm hơn tay gõ: từ có bấm ⌫ nằm lại chữ thô** ("vieejt", "hoaf"). Nay GTV nhớ cả phím ⌫, và khi tay vừa nghỉ, chữ trên trang khớp đúng những gì đã gõ thì sửa một lần. Chữ thô cũng được sửa sớm hơn, ngay khi
+  trang rảnh lại.
+- **Trang tự xoá trắng ô khi còn chữ chưa kịp sửa** (gửi tin bằng nút bấm, ở trình duyệt nhân Chromium): phần sửa muộn không còn rơi vào ô đã trống.
+
 ## 1.17.0 — 2026-12-27
 
 **Tóm tắt.** Ứng dụng GTK, SDL 3, Tk và Emacs gõ thẳng, không còn gạch chân. Máy nghẽn, trang chậm vẫn ra dấu trong fx.sh ở Zen, Firefox, LibreWolf. Tern đổi dấu được sau ⌫ và khi lùi về từ cũ. Chữ "Đ" đầu câu trong ô chat của extension VS Code hiện ra ngay.
@@ -26,7 +39,7 @@ note trên trang GitHub Releases (workflow `Release`). Phiên bản phải khớ
 - **Ô giới hạn số ký tự ở Firefox, Zen, LibreWolf:** gõ tràn rồi ⌫ và gõ lại thì phím dấu nằm nguyên con số.
 
 ### Giới hạn đã biết
-- Trang chậm hơn tay gõ: chữ hiện thô, được sửa khoảng một giây sau khi ngừng tay. Ở trình duyệt nhân Chromium, từ có bấm ⌫ đúng lúc trang đang nghẽn thì có thể ở lại nguyên chữ thô.
+- Trang chậm hơn tay gõ: chữ hiện thô, được sửa khoảng một giây sau khi ngừng tay. Ở trình duyệt nhân Chromium, từ có bấm ⌫ đúng lúc trang đang nghẽn thì có thể ở lại nguyên chữ thô (sửa ở 1.18.0).
 - Safari: ô giới hạn số ký tự đã đầy mà gõ tràn rồi ⌫ thì từ gõ lại còn nguyên con số.
 - Qt 5 và Qt 6.0 / 6.1, SDL 2, GTK 2, LibreOffice, Blender, Wine: bộ công cụ không cho sửa chữ đã gõ, từ đang gõ vẫn phải được soạn.
 
