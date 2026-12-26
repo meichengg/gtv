@@ -65,6 +65,8 @@ final class EditingMatrixTests: XCTestCase {
         ("terminal (kitty, WezTerm, Rex, Muxy)", { m, keys in shell(.inline, m, keys) }),
         ("terminal, không ký tự mồi", { m, keys in shell(.inlineBare, m, keys) }),
         ("terminal trong ứng dụng Electron", { m, keys in shell(.inlineKeyed, m, keys) }),
+        ("GTK", { m, keys in let f = DirectToolkitField(.gtk, m); f.type(keys); return f.text }),
+        ("SDL 3", { m, keys in let f = DirectToolkitField(.sdl, m); f.type(keys); return f.text }),
         ("Ghostty", { m, keys in ghostty(m, keys, gap: 0.09) }),
         ("Ghostty, gõ nhanh hơn lần gửi", { m, keys in ghostty(m, keys, gap: 0.001) }),
         ("iTerm2 (tự xử lý mũi tên)", { m, keys in screen(m, keys, hidden: "←→", echoes: { _ in true }) }),
