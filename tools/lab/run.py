@@ -3648,7 +3648,7 @@ def run_deaf():
                     sh([str(L / "is"), "select", "com.apple.keylayout.ABC"])
                     time.sleep(0.4)
                     drv(FIELD_ID, "x", 40)
-                    inside("join:vi")
+                    inside("enter")
                 else:
                     fresh(f"{d}.vi")
                     drv(FIELD_ID, "x", 40)
@@ -3672,6 +3672,53 @@ def run_deaf():
     sh(["pkill", "-f", exe])
     sh(["defaults", "delete", d, "labSelect"])
     sh([str(L / "is"), "select", f"{d}.vi"])
+    return out
+
+
+def run_deafways():
+    """So các cách đưa GTV trở lại một ô đang điếc (GTV không tự chọn lại xen vào): `abc` máy đang ở ABC; `gtv` máy đã ở GTV mà ô điếc (một công cụ vừa chọn từ ngoài). DEAFWAYS=1."""
+    out, file, d = [], L / "deaf.txt", "com.gtv.inputmethod.GTV"
+    exe = str(FIELD_APP / "Contents/MacOS/field")
+    ways = {"abc": ["tis:vi", "join:vi", "abc,wait:40,join:vi", "abc,wait:150,join:vi", "tis:en,tis:vi", "tis:en,wait:40,tis:vi"],
+            "gtv": ["abc,tis:vi", "abc,wait:20,join:vi", "abc,wait:40,join:vi", "abc,wait:150,join:vi", "abc,wait:400,join:vi", "tis:en,tis:vi", "tis:en,wait:150,tis:vi"]}
+    if os.environ.get("DEAFWAYS") not in (None, "", "0", "1"):
+        ways = json.loads(os.environ["DEAFWAYS"])
+
+    def inside(steps):
+        sh(["defaults", "write", d, "labSelect", "-string", steps])
+        sh(["notifyutil", "-p", "com.gtv.lab.select"])
+
+    def attached(lines):
+        now = [l for l in lines.splitlines() if f"activateServer {FIELD_ID}" in l or f"deactivateServer {FIELD_ID}" in l or f"setValue {d}." in l and FIELD_ID in l]
+        return bool(now) and "deactivateServer" not in now[-1]
+
+    configure("vni", "auto")
+    sh(["defaults", "write", d, "labNoRejoin", "-bool", "YES"])
+    sh(["pkill", "-f", exe]); time.sleep(0.4)
+    sh([str(L / "is"), "select", f"{d}.vi"])
+    file.unlink(missing_ok=True); pathlib.Path(str(file) + ".ready").unlink(missing_ok=True)
+    sh(["open", "-na", str(FIELD_APP), "--args", str(file)])
+    time.sleep(3)
+    count, times = {}, {}
+    for i in range(int(os.environ.get("DEAFWAYS_REPEAT", "8"))):
+        for state, list_ in ways.items():
+            for way in list_:
+                sh([str(L / "is"), "select", "com.apple.keylayout.ABC"]); time.sleep(0.5)
+                if state == "gtv":
+                    m = log_mark(); sh([str(L / "is"), "select", f"{d}.vi"]); time.sleep(0.5)
+                    if attached(log_since(m)):
+                        count.setdefault((state, "(không điếc)"), [0, 0])[1] += 1; continue
+                m = log_mark(); t0 = time.time(); inside(way); time.sleep(1.0)
+                lines = log_since(m); k = count.setdefault((state, way), [0, 0]); k[1] += 1
+                ok = attached(lines); k[0] += ok
+                at = [float(l.split(" ", 1)[0]) - t0 for l in lines.splitlines() if f"activateServer {FIELD_ID}" in l and "deactivate" not in l]
+                if ok and at: times.setdefault((state, way), []).append(round(1000 * at[-1]))
+    for (state, way), (a, b) in count.items():
+        r = {"terminal": "deafways", "style": state, "test": way, "final": f"{a}/{b}", "expect": None, "control": True, "info": str(times.get((state, way), []))}
+        out.append(r); print("deafways", json.dumps(r, ensure_ascii=False), flush=True)
+    for k in ("labSelect", "labNoRejoin"):
+        sh(["defaults", "delete", d, k])
+    sh(["pkill", "-f", exe]); sh([str(L / "is"), "select", f"{d}.vi"])
     return out
 
 
@@ -4185,6 +4232,14 @@ def main():
             results += part
     sh(["defaults", "delete", d, "labComposing"])
     sh(["notifyutil", "-p", "com.gtv.lab.reload"])
+
+    if os.environ.get("DEAFWAYS", "0") not in ("", "0"):
+        try:
+            if not (FIELD_APP / "Contents/MacOS/field").exists():
+                build_field_app()
+            results += run_deafways()
+        except Exception as e:  # noqa: BLE001
+            results.append({"terminal": "deafways", "test": "-", "error": str(e)})
 
     if os.environ.get("DEAF", "0") == "1":
         try:
