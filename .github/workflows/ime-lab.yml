@@ -325,6 +325,12 @@ jobs:
         run: |
           if grep -qE '^APPS=.*sdl' tools/lab/lab.env 2>/dev/null; then brew install sdl2 sdl3 >/dev/null; brew list --versions sdl2 sdl2-compat sdl3 || true; fi
           if grep -qE '^APPS=.*\btk\b' tools/lab/lab.env 2>/dev/null; then brew install python-tk >/dev/null; brew list --versions python-tk tcl-tk || true; fi
+          if grep -qE '^APPS=.*\bgtk' tools/lab/lab.env 2>/dev/null; then brew install gtk+3 pygobject3 >/dev/null; brew list --versions gtk+3 pygobject3 || true; fi
+          if grep -qE '^APPS=.*\bemacs\b' tools/lab/lab.env 2>/dev/null; then
+            brew install --cask emacs-app >/dev/null || brew install --cask emacs >/dev/null || echo "::warning::không cài được Emacs"
+            xattr -dr com.apple.quarantine /Applications/Emacs.app 2>/dev/null || true
+            defaults read /Applications/Emacs.app/Contents/Info.plist CFBundleShortVersionString || true
+          fi
 
       # RustCord thật (winit + egui; chạy --demo, không cần tài khoản) — chỉ khi lab.env có "rustcord" trong APPS. Đúng bản
       # người dùng báo lỗi, trừ khi lab.env đặt RUSTCORD_VERSION.
