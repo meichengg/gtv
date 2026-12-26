@@ -59,10 +59,11 @@ Bên trong, phần gõ là một input source của macOS (`GTVInput.app`), vì 
 chữ trong ô nhập liệu mà không phải gửi phím Backspace giả.
 
 Vì sao tiếng Anh là một chế độ của GTV chứ không chuyển sang bàn phím ABC: khi một input method được
-chọn bằng lệnh từ nền, ứng dụng đang dùng thường gắn bộ gõ rồi gỡ ra ngay (gõ không ra tiếng Việt cho
-tới khi đổi ứng dụng). Cách vá duy nhất là làm ứng dụng mất focus rồi lấy lại, gây nháy cửa sổ. Chuyển
-giữa 2 chế độ của cùng một bộ gõ thì không có vấn đề này: không nháy, ⌘⇧ luôn do bộ gõ bắt được, không
-cần theo dõi phím nền.
+chọn từ một tiến trình nền, ứng dụng đang dùng thường không gắn nó vào ô đang gõ (biểu tượng hiện V mà gõ
+ra số, tới khi ô mất focus rồi có lại). Chuyển giữa 2 chế độ của cùng một bộ gõ thì không gặp chuyện đó:
+không nháy, ⌘⇧ luôn do bộ gõ bắt được, không cần theo dõi phím nền. Lúc buộc phải về từ ABC (mở khoá máy,
+đăng nhập), GTV đi qua chế độ kia của nó rồi về, liền một mạch: ứng dụng phải tự đổi thật nên ô được gắn,
+không phải giành focus của cửa sổ nào.
 
 Khi cập nhật, GTV chỉ chép đè các file bên trong bộ gõ chứ không xoá thư mục của nó (xoá thư mục sẽ
 khiến macOS gỡ bộ gõ khỏi danh sách và hỏi lại người dùng).
