@@ -97,8 +97,8 @@ final class Modes {
 
     private init() {
         // Giữ chế độ người dùng chọn lần trước (bộ gõ có thể khởi động lại khi cập nhật, hay khi đang ở ABC).
-        vietnamese = UserDefaults.standard.object(forKey: "vietnameseMode") as? Bool
-            ?? (InputSources.currentID != InputSources.englishID)
+        vietnamese = Settings.shared.vietnameseLock || (UserDefaults.standard.object(forKey: "vietnameseMode") as? Bool
+            ?? (InputSources.currentID != InputSources.englishID))
         NotificationCenter.default.addObserver(forName: .gtvExcludedAppsChanged, object: nil, queue: .main) { [weak self] _ in
             self?.exclusionChanged()
         }
@@ -124,6 +124,7 @@ final class Modes {
             self?.appActivatedAt = Self.now
             LiveInput.shared.keep(for: Self.activationWindow + 0.5)   // xem `userInput(since:)`
             self?.contest.reset()
+            self?.keeper.moved()
             if let app = (n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier {
                 self?.undoSlip(arrivedIn: app)
             }
@@ -251,6 +252,8 @@ final class Modes {
         let wasGTV = lastSourceIsGTV
         lastSourceIsGTV = InputSources.isGTVSelected
         sourceNotified = true
+        keeper.sourceChanged(to: InputSources.currentKind, pushed: locked || IsSecureEventInputEnabled())
+        watchSource()
         if !suspended, !lastSourceIsGTV, front == "com.apple.loginwindow" || Self.isScreenLocked {
             // Màn hình khoá đã chuyển sang ABC mà thông báo khoá chưa tới — hoặc không bao giờ tới (máy macOS 27 của người dùng:
             // mở khoá xong máy ở lại ABC). Tự coi là đang khoá và tự chờ mở khoá (tối đa 12 giờ), không trông vào thông báo.
@@ -269,7 +272,7 @@ final class Modes {
             pendingLeaveGTV = nil
             if InputSources.isGTVSelected {
                 gtvInUse = true
-            } else if gtvInUse {
+            } else if gtvInUse, !keeper.watching {
                 confirmLeaveGTV()
             }
         }
@@ -418,6 +421,10 @@ final class Modes {
                 if !isExcluded(currentApp(front: front)) { restoreVietnamese = false }
             }
             return
+        }
+        if !on, lockedHere {
+            DebugLog.mode("đang khoá ở Tiếng Việt: bỏ qua en (\(source))")
+            return holdVietnamese()
         }
         var reason: String?
         if let r = rejected, r.on == on, Self.now - r.at < 2, !Self.userInput(since: r.at) {
@@ -619,6 +626,7 @@ final class Modes {
         activatedAt = Self.now
         awaitingFirstReport = true
         contest.reset()
+        keeper.moved()
         undoSlip(arrivedIn: bundleID)
         LiveInput.shared.keep(for: Self.activationWindow + 0.5)   // xem `userInput(since:)`
         clientExcluded = isExcluded(bundleID)
@@ -679,6 +687,7 @@ final class Modes {
 
     /// Người dùng chuyển Anh/Việt (phím tắt — `byHotkey` —, menu). `sound`: phát âm báo nếu người dùng bật.
     func toggle(byHotkey: Bool = false, sound: Bool = true) {
+        if vietnamese, InputSources.isGTVSelected, lockedHere { return DebugLog.mode("đang khoá ở Tiếng Việt: phím tắt không có tác dụng") }
         if !byHotkey { pendingTap = nil }               // chọn trong menu: phím tắt còn chờ đối chiếu không còn nghĩa gì
         if !InputSources.isGTVSelected {
             // Menu biểu tượng V/E khi đang ở bộ gõ khác: mục "Gõ tiếng Việt" đang không tích, bấm vào là muốn gõ
@@ -733,8 +742,73 @@ final class Modes {
         }
     }
 
+    // MARK: - Khoá ở Tiếng Việt
+
+    /// Người dùng bật "Khoá ở Tiếng Việt": chế độ tiếng Việt chỉ rời đi ở ứng dụng loại trừ. Không phím tắt, ứng dụng, công cụ hay chính macOS nào đổi được — một cú ⌘⇧ lúc điều khiển từ
+    /// xa thì không có cách nào phân biệt chắc chắn với phím tắt thật, nên muốn không bao giờ nhảy thì không nghe nó nữa.
+    private var locked: Bool { Settings.shared.vietnameseLock }
+    /// Các lần vừa phải chọn lại chế độ Tiếng Việt cho hệ thống.
+    private var bounces: [TimeInterval] = []
+    private var keeper = SourceKeeper()
+    private var keeperTimer: DispatchSourceTimer?
+
+    private var lockedHere: Bool {
+        locked && !isExcluded(currentApp(front: NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? clientBundleID))
+    }
+
+    func lockChanged() {
+        DebugLog.mode(locked ? "bật khoá ở Tiếng Việt" : "bỏ khoá ở Tiếng Việt")
+        guard locked else { return }
+        pendingTap = nil
+        unused.modeChanged()
+        guard lockedHere else { restoreVietnamese = true; return }
+        restoreVietnamese = false
+        set(true)
+        if InputSources.currentKind == .keyboard { keeper.sourceChanged(to: .keyboard, pushed: true); watchSource() }
+    }
+
+    /// Hệ thống hay một công cụ vừa chọn "English (GTV)" lúc đang khoá: chọn lại Tiếng Việt. Cứ bị chọn đi chọn lại thì thôi giành biểu tượng — GTV vẫn gõ tiếng Việt, dù thanh menu ghi gì.
+    private func holdVietnamese() {
+        let t = Self.now
+        bounces.removeAll { t - $0 > 5 }
+        guard bounces.count < 4 else { return }
+        bounces.append(t)
+        syncSystemMode()
+    }
+
+    /// Đang ở một bàn phím tiếng Anh mà người dùng không chọn (`SourceKeeper`): xem lại đều đặn tới khi về được GTV.
+    private func watchSource() {
+        guard keeper.watching else {
+            keeperTimer?.cancel()
+            keeperTimer = nil
+            return
+        }
+        guard keeperTimer == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + 0.25, repeating: 0.25, leeway: .milliseconds(60))
+        timer.setEventHandler { [weak self] in self?.lookAtSource() }
+        keeperTimer = timer
+        timer.resume()
+    }
+
+    private func lookAtSource() {
+        let kind = InputSources.currentKind
+        guard kind == .keyboard else {
+            keeper.sourceChanged(to: kind, pushed: false)
+            return watchSource()
+        }
+        guard keeper.look(busy: suspended || IsSecureEventInputEnabled() || Self.lockScreenShowing, at: Self.now) else { return }
+        DebugLog.mode("còn ở \(InputSources.currentID ?? "-") mà người dùng không chọn: chọn lại GTV")
+        gtvInUse = true
+        select(vietnamese ? InputSources.vietnameseID : InputSources.englishID)
+    }
+
     private func set(_ on: Bool, updateSystem: Bool = true, keepsUnused: Bool = false) {
         guard on != vietnamese else { return }
+        guard on || !lockedHere else {
+            DebugLog.mode("đang khoá ở Tiếng Việt: không sang tiếng Anh")
+            return holdVietnamese()
+        }
         vietnamese = on
         modeChanges &+= 1
         if !keepsUnused { unused.modeChanged() }

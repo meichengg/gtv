@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 /// Menu cài đặt, dùng cho cả biểu tượng V/E trên thanh menu và menu bộ gõ của macOS.
 enum AppMenu {
     private enum Tag: Int {
-        case enabled = 1
+        case enabled = 1, lock
         case telex = 10, vni, simpleTelex
         case unicode = 20, combining, tcvn3
         case modernTone = 30, autoRestore
@@ -85,8 +85,11 @@ enum AppMenu {
                 .checkForUpdates, false)
         }
 
-        let hint = s.hotkey == .none ? "" : "   (\(s.hotkey.title.prefix(2)))"
+        let hint = s.hotkey == .none || s.vietnameseLock ? "" : "   (\(s.hotkey.title.prefix(2)))"
         add("Gõ tiếng Việt" + hint, .enabled, Modes.shared.vietnamese && InputSources.isGTVSelected)
+        let lock = item("Khoá ở Tiếng Việt", Tag.lock.rawValue, s.vietnameseLock)
+        lock.toolTip = "Không phím tắt, ứng dụng hay hệ thống nào chuyển GTV sang tiếng Anh được, và máy tự về lại GTV khi bị đẩy sang ABC (sau ô mật khẩu…). Bỏ dấu tích để chuyển Anh/Việt như thường."
+        menu.addItem(lock)
         menu.addItem(.separator())
         header("Kiểu gõ")
         add("Telex", .telex, o.method == .telex, indent: true)
@@ -206,7 +209,11 @@ enum AppMenu {
         guard let tag = Tag(rawValue: item.tag) else { return }
         switch tag {
         case .enabled:
+            // Người dùng tự bấm trong menu khi đang khoá: muốn gõ tiếng Anh thật, nên bỏ khoá luôn.
+            if s.vietnameseLock, Modes.shared.vietnamese, InputSources.isGTVSelected { s.vietnameseLock = false }
             Modes.shared.toggle()
+        case .lock:
+            s.vietnameseLock.toggle()
         case .telex: s.update { $0.method = .telex }
         case .vni: s.update { $0.method = .vni }
         case .simpleTelex: s.update { $0.method = .simpleTelex }
