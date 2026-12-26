@@ -15,6 +15,13 @@ case "enable" where a.count >= 3:
         .takeRetainedValue() as? [TISInputSource] ?? []
     guard let s = list.first else { print("not found: \(a[2])"); exit(1) }
     print("enable \(a[2]): \(TISEnableInputSource(s))")
+case "disable" where a.count >= 3:
+    let list = TISCreateInputSourceList([kTISPropertyInputSourceID as String: a[2]] as CFDictionary, true)?
+        .takeRetainedValue() as? [TISInputSource] ?? []
+    guard let s = list.first else { print("not found: \(a[2])"); exit(1) }
+    print("disable \(a[2]): \(TISDisableInputSource(s))")
+case "register" where a.count >= 3:
+    print("register: \(TISRegisterInputSource(URL(fileURLWithPath: a[2]) as CFURL))")
 case "select" where a.count >= 3:
     // Tìm trong mọi input source đã cài: trên máy ảo CI, bộ gõ cha có thể chưa bật dù chế độ đã bật.
     let list = TISCreateInputSourceList([kTISPropertyInputSourceID as String: a[2]] as CFDictionary, true)?
