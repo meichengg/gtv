@@ -80,6 +80,10 @@ GUARDS = [
      [("*docs*", "docs-*")], 120),                # một lượt đủ: 7 trình duyệt × 19 hàng, thêm các biến thể trang chậm
     ("Ứng dụng khựng rồi phím tới dồn cục ở Safari và ô trong trang: dấu của cả đoạn mất, \"máy lag thì gõ dấu lại không được\" (2026-12-23)",
      [("safari*", "*burst*"), ("*forms*", "forms-burst*")], 20),
+    ("Máy nghẽn, trang cần 40–90 ms cho mỗi phím: fx.sh và xterm.js vẫn ra dấu, \"không rõ là khi cpu cao hay máy lag thì gõ dấu lại không được\" (2026-12-23)",
+     [("*wtermslow*", "slowterm-*"), ("*xtermslow*", "slowterm-*")], 28),
+    ("Ứng dụng GTK, SDL 3, Tk, Emacs: gõ thẳng, không gạch chân (2026-12-26)",
+     [("gtk*", "*"), ("sdl3*", "*"), ("tk*", "*"), ("emacs*", "*")], 130),
 ]
 
 
@@ -92,20 +96,10 @@ KNOWN_LIMITS = [
     ("blind·coarse", "*", "ô mù: soạn từng từ theo thiết kế (hàng trượt vì gạch chân, chữ đúng)"),
     ("swing", "*", "Java không có trợ thủ: soạn từng từ theo thiết kế (hàng trượt vì gạch chân, chữ đúng)"),
     ("swing·coarse", "*", "Java không có trợ thủ: soạn từng từ theo thiết kế (hàng trượt vì gạch chân, chữ đúng)"),
-    # Gecko phát keydown của ⏎ cho trang TRƯỚC chữ bộ gõ đưa trong cùng phím; terminal chặn keydown đó và Gecko bỏ luôn chữ. Ngoài phím thì
-    # Gecko lọc mọi ký tự xoá. Không có đường nào sửa từ ngay ở phím ⏎ (thêm dấu cách trước ⏎ thì đúng). 1.15.6 cũng vậy.
-    ("firefox*", "wterm-enter-restore*", "Gecko: từ tiếng Anh bỏ dấu nhầm ngay trước ⏎ trong terminal của trang không trả lại được"),
-    ("zen*", "wterm-enter-restore*", "Gecko: từ tiếng Anh bỏ dấu nhầm ngay trước ⏎ trong terminal của trang không trả lại được"),
-    ("librewolf*", "wterm-enter-restore*", "Gecko: từ tiếng Anh bỏ dấu nhầm ngay trước ⏎ trong terminal của trang không trả lại được"),
     # Chỗ con trỏ của xterm.js không giúp nhận ra nó (chữ soạn hộ nằm lại như ở ô thường): quay lại thì từ đầu có một lần sửa, chữ đúng.
     ("firefoxxterm*", "wterm-back-*", "xterm.js ở Gecko: quay lại terminal thì từ đầu được sửa lại một lần (chữ cuối cùng đúng)"),
     ("zenxterm*", "wterm-back-*", "xterm.js ở Gecko: quay lại terminal thì từ đầu được sửa lại một lần (chữ cuối cùng đúng)"),
     ("librewolfxterm*", "wterm-back-*", "xterm.js ở Gecko: quay lại terminal thì từ đầu được sửa lại một lần (chữ cuối cùng đúng)"),
-    # Lượt đối chứng 1.15.6 (y1o-forms) cũng vậy.
-    ("firefoxforms*", "forms-full-retype", "ô đã đầy (maxlength), gõ tiếp rồi ⌫: từ gõ lại còn chữ thô — có từ trước"),
-    ("zenforms*", "forms-full-retype", "ô đã đầy (maxlength), gõ tiếp rồi ⌫: từ gõ lại còn chữ thô — có từ trước"),
-    ("safariforms*", "forms-full-retype", "ô đã đầy (maxlength), gõ tiếp rồi ⌫: từ gõ lại còn chữ thô — có từ trước"),
-    ("librewolfforms*", "forms-full-retype", "ô đã đầy (maxlength), gõ tiếp rồi ⌫: từ gõ lại còn chữ thô — có từ trước"),
     # Hàng này gõ "cha2o" không kèm dấu cách: Safari soạn từng từ ở terminal trong trang, từ chưa kết thúc thì chưa tới terminal.
     ("terminal", "*-typo", "Terminal của Apple tự xử lý ⌫, không đưa phím đó cho bộ gõ — có từ trước"),
     ("terminal·coarse", "*-typo", "Terminal của Apple tự xử lý ⌫, không đưa phím đó cho bộ gõ — có từ trước"),
@@ -116,32 +110,20 @@ KNOWN_LIMITS = [
     ("librewolfxterm*", "wterm-cold-telex-w-first", "LibreWolf che mã phím của bộ gõ: xterm.js, dòng bắt đầu bằng w kiểu Telex trông như ô thường"),
     ("safariwterm", "wterm-user", "Safari: terminal trong trang được soạn từng từ, chữ tới terminal khi hết từ"),
     ("safariwterm*", "wterm-last-*", "Safari: terminal trong trang được soạn từng từ, chữ tới terminal khi hết từ"),
-    # macOS 27 đổi sang bàn phím U.S. khi ô mật khẩu của Safari được focus và chỉ trả bộ gõ lại lúc rời trang: nó chỉ cho bộ gõ nằm trong
-    # /Library/Input Methods ở lại (đo 2026-12-22: 1.15.4 cũng vậy).
+    # macOS 27 đổi sang bàn phím U.S. khi ô mật khẩu của Safari được focus. GTV tự chọn lại mình được sau đó, nhưng Safari không gắn bộ gõ vào ô đang gõ cho tới khi ô ấy mất focus rồi có lại
+    # (IME Lab 51956276074: không có activateServer nào). Chỉ bộ gõ nằm trong /Library/Input Methods mới được ở lại suốt (đo 2026-12-22: 1.15.4 cũng vậy).
     ("safari*pass*", "pass-*then-text", "Safari: sau ô mật khẩu, macOS giữ bàn phím U.S. tới khi rời trang — với mọi bộ gõ cài trong thư mục người dùng"),
     # Chromium không gắn lại bộ gõ khi trang tự nhảy focus sang ô kế tiếp: hai chữ giống nhau gõ liền (Telex "aa", "dd")
     # rơi vào hai ô một ký tự nhưng bộ gõ vẫn coi là một từ. Lượt đối chứng tắt mọi phần theo dõi cho đúng kết quả này
     # (`h-reg-off`, `g-reg-off`), các lượt từ `fin-helium` trở về trước cũng vậy — không phải thứ bản này làm hỏng.
-    # Tern chỉ cho sửa trong lần chèn gần nhất. Khung terminal của nó tự xử lý ⌫ rồi quên lần chèn ấy: phím dấu gõ ngay sau ⌫ cho chữ gõ từ trước thì nằm nguyên văn. Lùi
-    # bằng mũi tên về một từ mà phần phải sửa dài hơn lần chèn gần nhất ("lớn x", lùi về "lớn") cũng vậy. Chữ không bao giờ sai chỗ. (Terminal khác thì được.)
-    ("tern*", "fish-left-tone", "Tern: phần phải sửa dài hơn lần chèn gần nhất, phím dấu nằm nguyên văn"),
-    ("tern*", "fish-left-telex", "Tern: phần phải sửa dài hơn lần chèn gần nhất, phím dấu nằm nguyên văn"),
-    ("tern*", "fish-left-right", "Tern: phần phải sửa dài hơn lần chèn gần nhất, phím dấu nằm nguyên văn"),
-    ("tern*", "fish-left-many", "Tern: lùi mấy từ liền tay về một từ dài hơn lần chèn gần nhất, phím dấu nằm nguyên văn"),
-    ("tern*", "fish-left-plain", "Tern: lùi mấy từ liền tay về một từ dài hơn lần chèn gần nhất, phím dấu nằm nguyên văn"),
-    ("tern*", "fish-left-bs", "Tern: sau ⌫ không sửa được chữ gõ từ trước, phím dấu nằm nguyên văn"),
-    ("tern*", "*-bs-words*", "Tern: sau ⌫ không sửa được chữ gõ từ trước, phím dấu nằm nguyên văn"),
-    ("tern*", "vni-typo", "Tern: sau ⌫ không sửa được chữ gõ từ trước (đổi dấu \"hỏ\" thành \"học\")"),
-    ("tern*", "vni-cap-typo-two", "Tern: sau ⌫ không sửa được chữ gõ từ trước, phím dấu nằm nguyên văn"),
-    ("tern*", "vni-cap-typo-raw", "Tern: sau ⌫ không sửa được chữ gõ từ trước, phím dấu nằm nguyên văn"),
+    # Tern chỉ cho sửa trong lần chèn gần nhất; chữ gõ từ trước ⌫ thì GTV sửa được khi chương trình ở đó tự soạn dòng (shell: các hàng "fish-…"). Các bài này gõ vào chương trình ghi phím của
+    # lab, xoá từng mã chữ: màn hình không nói đúng dòng còn gì, nên phím dấu nằm nguyên con số. Chữ không bao giờ sai chỗ.
+    ("tern*", "*-bs-words*", "Tern, chương trình không phải shell: sau ⌫ không sửa được chữ gõ từ trước, phím dấu nằm nguyên văn"),
+    ("tern*", "*-typo", "Tern, chương trình không phải shell: sau ⌫ không sửa được chữ gõ từ trước, phím dấu nằm nguyên văn"),
+    ("tern*", "vni-cap-typo-*", "Tern, chương trình không phải shell: sau ⌫ không sửa được chữ gõ từ trước, phím dấu nằm nguyên văn"),
     ("swingattach*", "caret-left-fast", "Java: ô chưa kịp dời con trỏ theo ← lúc phím dấu tới, phím dấu nằm nguyên văn (không đoán chỗ)"),
     ("swingattach*", "caret-left-many", "Java: ô chưa kịp dời con trỏ theo ← lúc phím dấu tới, phím dấu nằm nguyên văn (không đoán chỗ)"),
     ("swingattach*", "last-cmdbs-again", "Ô chữ của Java Swing không có ⌘⌫: chữ cũ còn nguyên, từ mới vẫn đúng dấu"),
-    ("orca*", "vni-last-stall", "Orca: ứng dụng khựng đúng lúc gõ từ cuối — từ ấy nằm nguyên văn tới phím kế tiếp"),
-    ("tern*", "telex-typo", "Tern: sau ⌫ không sửa được chữ gõ từ trước (dấu của \"hoàn\" ở lại chữ a: \"hoà\")"),
-    # Ô chữ trong webview của VS Code không cho biết con trỏ ở đâu, và khi trong ô mới có đúng một chữ hoa thì nó trả lời y như terminal của VS Code. Sửa kiểu nào cũng là rác ở
-    # loại kia: chữ số nằm lại tới phím kế tiếp ("D9" rồi "Đi"). 1.15.7 cũng vậy.
-    ("vscodeui-*", "last-cap-d9", "VS Code, ô không cho biết con trỏ: từ đầu chỉ gồm một chữ hoa và phím dấu, rồi dừng tay — phím kế tiếp mới ra dấu"),
     ("vscodeterm*", "vni-cap-typo-raw", "Terminal của VS Code: từ đầu chỉ gồm một chữ hoa và phím dấu, rồi dừng tay — phím kế tiếp mới ra dấu"),
     ("helium*adv*", "adv-telex",
      "Telex gõ hai chữ giống nhau liền nhau vào ô một ký tự tự nhảy ô ở Chromium — có từ trước 1.15.4, chưa sửa"),
@@ -222,7 +204,12 @@ def load(dirs):
         if not found:
             print(f"!! không có results.json trong {d}")
         for path in found:
-            for r in json.load(open(path, encoding="utf-8")):
+            loaded = json.load(open(path, encoding="utf-8"))
+            for r in loaded:
+                if r.get("test") == "never-died" and not r.get("pass") and "bài thử tự tắt" not in (r.get("info") or ""):
+                    # Bài "lock-after-restart" tự tắt bộ gõ mỗi lần chạy: lượt cũ (trước khi run.py biết trừ) tính cả các lần ấy.
+                    own = sum(x.get("test") == "lock-after-restart" for x in loaded)
+                    r["pass"] = own > 0 and int(r.get("final") or 0) <= own
                 r["_run"] = d.rstrip("/").split("/")[-1]
                 r["_sieve"] = sieve
                 rows.append(r)
