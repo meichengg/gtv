@@ -526,8 +526,8 @@ final class ModeGuardTests: XCTestCase {
         k.sourceChanged(to: .keyboard, pushed: true)
         for i in 0..<40 { XCTAssertFalse(k.look(busy: true, at: Double(i) * 0.25), "còn trong ô mật khẩu") }
         XCTAssertFalse(k.look(busy: false, at: 10))
-        XCTAssertFalse(k.look(busy: false, at: 10.25))
-        XCTAssertTrue(k.look(busy: false, at: 10.5))
+        XCTAssertFalse(k.look(busy: false, at: 10 + SourceKeeper.quick))
+        XCTAssertTrue(k.look(busy: false, at: 10 + 3 * SourceKeeper.quick), "⇥ sang ô kế tiếp rồi gõ ngay: về lại trong hơn một phần mười giây")
         k.sourceChanged(to: .gtv, pushed: false)
         XCTAssertFalse(k.watching)
         XCTAssertFalse(k.look(busy: false, at: 20))
@@ -544,9 +544,9 @@ final class ModeGuardTests: XCTestCase {
         var k = SourceKeeper(), returned = 0
         for i in 0..<80 {
             k.sourceChanged(to: .keyboard, pushed: true)
-            for j in 0..<4 where k.look(busy: false, at: Double(i * 4 + j) * 0.25 * 0.2) { returned += 1 }
+            for j in 0..<4 where k.look(busy: false, at: Double(i * 4 + j) * SourceKeeper.quick) { returned += 1 }
         }
-        XCTAssertTrue(returned <= 9, "\(returned)")
+        XCTAssertTrue((1...9).contains(returned), "\(returned)")
         k.moved()
         k.sourceChanged(to: .keyboard, pushed: true)
         XCTAssertFalse(k.look(busy: false, at: 100)); XCTAssertTrue(k.look(busy: false, at: 100.5))

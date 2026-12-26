@@ -122,6 +122,8 @@ public protocol TextClient: AnyObject {
     /// Chromium: ô chưa cho thấy nó giữ chữ; và như vậy mà cũng không có con trỏ nào trên màn hình.
     var webUnproven: Bool { get }
     var webAmbiguous: Bool { get }
+    /// Ô ấy nằm trong một khung nhúng của cửa sổ VS Code (ô chat của extension), không phải terminal của nó.
+    var webInChildFrame: Bool { get }
     /// Chromium: chưa có bằng chứng ở lần này, nhưng chỗ này vừa là một terminal (fx.sh): click vào nó, hay rời đi rồi quay lại.
     var webWasTerminal: Bool { get }
     /// … nên nó sắp được đưa vào ô nguyên văn: tới phím sau, chưa có bằng chứng thì chưa gọi ô là ô thường.
@@ -140,6 +142,10 @@ public protocol TextClient: AnyObject {
     var webCaretHidden: Bool { get }
     /// Ô chỉ cho sửa trong lần chèn gần nhất (`TerminalStyle.lastInsert`): chỗ con trỏ trên màn hình và chiều cao dòng.
     var insertCaret: (x: Double, y: Double, height: Double)? { get }
+    /// Orca, giữa hai phím: ô đang gõ là terminal, có đủ bằng chứng (`ForwardingTerminalWatch.terminalNow`).
+    func forwardsNow() -> Bool
+    /// Chữ gõ vào terminal này có thể đang là lệnh của một chương trình (vim ở chế độ lệnh)?
+    func commandModePossible() -> Bool
     /// Trình duyệt báo cho bộ gõ mọi thay đổi của ô, kể cả do script của trang (Gecko).
     var webReportsAll: Bool { get }
     /// Chromium: con trỏ và chữ trước nó đúng như lần nghỉ tay trước, ở một ô giữ chữ — vẫn là ô ấy (sang ứng dụng khác rồi về, nghỉ lâu rồi gõ tiếp).
@@ -186,6 +192,7 @@ public extension TextClient {
     var webCapitalsOnly: Bool { false }
     var webUnproven: Bool { false }
     var webAmbiguous: Bool { false }
+    var webInChildFrame: Bool { false }
     var webWasTerminal: Bool { false }
     var webLikelyTerminal: Bool { false }
     func replaceInWindow(deleting count: Int, with text: String) -> Bool { false }
@@ -199,6 +206,8 @@ public extension TextClient {
     var webCaretHidden: Bool { false }
     var webReportsAll: Bool { false }
     var insertCaret: (x: Double, y: Double, height: Double)? { nil }
+    func forwardsNow() -> Bool { false }
+    func commandModePossible() -> Bool { true }
     func webFieldIsSame() {}
     func webFieldWasCleared() {}
     var webKeyDoesNothing: Bool { false }
@@ -250,8 +259,17 @@ public enum TerminalStyle: String, CaseIterable, Sendable {
     /// Nên: mỗi lần sửa là một lần thay trong lần chèn ấy; và phần cuối của từ mà phím sau còn đổi được thì chèn lại cùng chữ vừa gõ thành một lần chèn,
     /// khi chắc chữ đang vào dòng (`InsertEvidence`).
     case lastInsert
+    /// Cho ô của GTK (3.24.24 trở đi): nó không cho đọc gì, con trỏ nó báo là giả, nhưng ĐỘ DÀI vùng thay thì nó nghe — xoá đúng bấy nhiêu ký tự ngay trước con trỏ rồi chèn
+    /// (`delete-surrounding`). Mỗi phím nó chỉ giữ lần chèn cuối: mỗi lần sửa là đúng một lần chèn.
+    case before
+    /// Cho ô của SDL 3: lần chèn nào có vùng thay thì nó gửi cho ứng dụng một phím ⌫ rồi tới chữ; chữ mở đầu bằng ký tự điều khiển thì nó bỏ, chỉ còn phím ⌫ — xoá n ký tự là n lần
+    /// chèn, lần cuối mang chữ.
+    case steps
     /// Cho ô nhận chữ ẩn của Google Docs, Slides (`EditWindow`): thay từng ký tự một ngay trước con trỏ của tài liệu (`TextClient.replaceInWindow`).
     case window
+
+    /// Ô không cho biết con trỏ và chữ thật của nó: những gì nó trả lời không nói gì về dòng đang gõ.
+    var isBlind: Bool { self == .lastInsert || self == .window || self == .before || self == .steps }
 }
 
 /// Nối Engine với một ô nhập liệu: quyết định cho phím đi qua, thay văn bản hay dùng marked text,
@@ -281,6 +299,29 @@ public final class Session {
     private var lastInsertStyle = false
     /// Kiểu `.window`: phím đang xử lý đi đường này. Con trỏ ô báo là của ký tự giữ chỗ, không phải của tài liệu.
     private var windowStyle = false
+    /// `TerminalStyle.isBlind` của phím đang xử lý.
+    private var blindStyle = false
+    private struct Spot {
+        let x: Double, y: Double
+        init(_ x: Double, _ y: Double) { (self.x, self.y) = (x, y) }
+        func same(_ other: Spot) -> Bool { abs(x - other.x) < 1 && abs(y - other.y) < 1 }
+    }
+    /// Ô tự vẽ sửa chữ thẳng được (`.before`, `.steps`): con trỏ trên màn hình lúc phím trước tới, và lúc tay đã nghỉ sau nó. Xem `drawnKey`.
+    private var drawnCaret: Spot?
+    private var drawnRest: Spot?
+    private var drawnSerial = 0
+    private var drawnStyle = false
+    /// Phím trước được bộ gõ xử lý (sửa chữ); từ phím trước tới giờ ứng dụng đã tự xử lý ⌫ hay mũi tên.
+    private var drawnEdited = false
+    private var drawnSlipped = false
+    /// Con trỏ ấy đã thấy chạy theo chữ: ứng dụng báo chỗ thật của nó.
+    private var drawnFollows = false
+    /// Chỗ con trỏ lúc nó đứng trước ký tự thứ mấy của dòng, đo được khi gõ qua (nil: chưa đo được). Chữ rộng hẹp khác nhau thì đây là cách duy nhất biết con trỏ đã lùi mấy chữ.
+    private var drawnPlaces: [Spot?] = []
+    /// Số ký tự đứng trước con trỏ, kể từ đầu dòng.
+    private var drawnColumn: Int { typedLine.trimmed + typedLine.text.unicodeScalars.count + (onLine ?? engine.displayed).unicodeScalars.count }
+    /// Tới lúc này thì lời "chốt từ đang soạn" của ứng dụng chỉ là hệ quả của phím vừa rồi (`commitRequested`).
+    private var drawnMoved = -Double.infinity
     private var insertEvidence = InsertEvidence()
     private var insertOwned = false
     /// Chữ của lần chèn gần nhất, theo bộ gõ; rỗng: không biết, hay nó không còn đứng ngay trước con trỏ.
@@ -291,6 +332,9 @@ public final class Session {
     private var insertMoved = false
     /// Chỗ trên màn hình của đầu dòng đang theo dõi (`typedLine`): cộng thêm số cột là chỗ con trỏ phải đứng.
     private var insertOrigin: (x: Double, y: Double)?
+    /// Chỗ ấy đã được thấy lúc tay nghỉ (chương trình in lại xong): không chỉ suy ra từ một con trỏ có thể còn đang chạy theo tay gõ.
+    private var insertFirm = false
+    private var insertKeyAt = -Double.infinity
     private var insertSerial = 0
     /// Lúc bộ gõ ghi xuống shell lần cuối (terminal). Dùng để phân biệt "chữ chưa kịp in lại" với "con trỏ đã
     /// bị phím khác (không qua bộ gõ) dời đi" — xem `guardCursor`.
@@ -983,6 +1027,8 @@ public final class Session {
     /// Bộ gõ được gắn vào ô khác / người dùng click: cờ ô mù không còn đúng.
     public func fieldChanged() {
         turn &+= 1
+        (drawnCaret, drawnRest) = (nil, nil)
+        drawnSerial &+= 1
         webTerminal = false
         webLine = nil
         webTerminalUndecided = nil
@@ -2262,6 +2308,7 @@ public final class Session {
             return
         }
         if hold != nil { return }                       // đang giữ phím chờ ô báo: không có gì để chốt
+        if let client, !marked, client.currentTime() < drawnMoved { return }
         // Còn chữ nằm nguyên văn chờ ô báo kịp: vừa gõ xong thì chờ tiếp. Đã nghỉ tay mà ô vẫn không cho thấy chúng thì có thể đây là một ô khác: bắt đầu lại.
         if directDebt != nil, let client, payDirectDebt(client) || client.currentTime() - directKeyAt < Self.lagPause { return }
         if !marked, !literalTail, !inTerminal, pending == nil, !engine.isEmpty, let client, wordOnScreen(client) {
@@ -2395,7 +2442,10 @@ public final class Session {
         defer { keyScreen = nil }
         lastInsertStyle = style == .lastInsert
         windowStyle = style == .window
+        blindStyle = style.isBlind
         var gap = gap
+        drawnStyle = style == .before || style == .steps
+        if drawnStyle { gap = drawnKey(key, client, gap) }
         if lastInsertStyle {
             // Tern đếm lại từ 0 ở mỗi ⌫. Nó đã quên lần chèn vừa rồi mà bộ gõ không thấy ⌫ nào: có lần nhấn bị đọc sót, chữ trước phím này không còn như bộ gõ nghĩ.
             if !gap.drops, !insertChunk.isEmpty, insertHave(client) == 0 { gap = .bypassed }
@@ -2480,6 +2530,7 @@ public final class Session {
         let writtenBefore = termLastWrite
         let handled = handleTerminalKey(key, client, options: options, style: style, repeatDelay: repeatDelay, gap: gap,
                                         legacy: legacy)
+        drawnEdited = handled
         if termLastWrite != writtenBefore { probeEcho(client, sentAt: termLastWrite) }
         if lastInsertStyle, !handled { return passInsertKey(key, client, sure: gap == .none || gap == .unverified) }
         if let ch = carry, !handled {
@@ -2615,6 +2666,13 @@ public final class Session {
                     s.oldLine.removeLast()
                 }
                 suspect = s
+            }
+            if let line = onLine, !unsure, webTerminal, webGuessFree, let keys = engine.typedKeys, line == keys {
+                // Từ đang hiện đúng các phím của nó (`Engine.endsRaw`): ⌫ bỏ phím cuối, phần còn lại vẫn là các phím đã gõ.
+                let rest = String(keys.dropLast())
+                onLine = nil
+                if rest.isEmpty { engine.reset() } else { engine.resume(keys: rest, shown: rest) }
+                return false
             }
             if let line = onLine {
                 // Dòng đang khác từ của engine (phím đã đi nguyên văn lúc chưa chắc).
@@ -2755,9 +2813,12 @@ public final class Session {
                 note(target)
                 return true
             }
-            let target = engine.displayed
+            // Gecko đưa ⏎ cho terminal của trang TRƯỚC mọi chữ bộ gõ chèn trong cùng phím ấy: từ phải trả về các phím đã gõ thì trả về ngay từ bây giờ ("user" rồi ⏎, tới 1.16.0 ra "ủe").
+            let early = webTerminal && webGuessFree && !unsure && !crowded && engine.endsRaw
+            let target = early ? engine.typedKeys ?? engine.displayed : engine.displayed
             if Self.same(line + String(ch), target) {                  // shell gõ đúng ký tự này
                 crowdRaw = false
+                if early { onLine = target }
                 return false
             }
             if crowded, !unsure {
@@ -2776,8 +2837,18 @@ public final class Session {
                 log?("chưa chắc có phím đi vòng bộ gõ không: \(ch) đi nguyên văn, dòng \(onLine!.debugDescription)")
                 return false
             }
-            if emit(line, target, typed: ch, then: "", client, style) { return true }
-            // (`.lastInsert`) Phải sửa xa hơn lần chèn gần nhất, ô không cho: cả từ để nguyên văn như đã gõ.
+            if emit(line, target, typed: ch, then: "", client, style) {
+                if early { onLine = target }
+                return true
+            }
+            // (`.lastInsert`) Phải sửa xa hơn lần chèn gần nhất: phím đi thẳng, hiện ra đúng cột thì sửa (`tryReach`). Không làm vậy được thì cả từ để nguyên văn như đã gõ.
+            // (Trả cả từ về các phím đã gõ thì không đáng xoá chữ cũ: để phím ấy đứng sau từ đang có dấu.)
+            if mayReach(line), engine.typedKeys != target {
+                onLine = line + String(ch)
+                reachWaits = true
+                lookForReach(client)
+                return false
+            }
             engine.reset()
             typedLine.append(line + String(ch))
             literalWord = true
@@ -2785,24 +2856,97 @@ public final class Session {
         }
     }
 
+    // MARK: Ô tự vẽ sửa chữ thẳng được (GTK, SDL 3, Tk)
+
+    /// GTV không đọc được chữ trong các ô này, nên mọi lần sửa dựa vào chữ nó nhớ là vừa gõ. Ứng dụng tự xoá ô hay tự đưa con trỏ sang ô khác lúc tay đang nghỉ thì
+    /// chữ nhớ ấy không còn ở đó: con trỏ trên màn hình không còn đứng chỗ tay đã dừng. Xoá theo trí nhớ lúc đó là chèn chữ của từ cũ vào ô mới.
+    private func drawnKey(_ key: Key, _ client: TextClient, _ gap: KeyGap) -> KeyGap {
+        drawnSerial &+= 1
+        let serial = drawnSerial, rest = drawnRest, caret = client.insertCaret
+        let place: Spot? = caret.map { Spot($0.x, $0.y) }
+        if let last = drawnCaret, let place, abs(last.x - place.x) >= 1 { drawnFollows = true }
+        (drawnCaret, drawnRest) = (place, nil)
+        // Con trỏ đang đứng trước ký tự thứ mấy. Chỗ trước đã biết chắc, mà nay nó đứng xa hơn đúng tầm một chữ: chữ cuối cùng đã được vẽ (ứng dụng vẽ chậm thì nó còn đứng y chỗ cũ).
+        // Chỗ ấy đã đo một lần rồi (vừa lùi về đó) thì nó phải đứng đúng chỗ cũ, trừ khi chính bộ gõ vừa sửa chữ (ơ rộng hơn o).
+        let column = drawnColumn
+        let known: Spot? = column < drawnPlaces.count ? drawnPlaces[column] : nil
+        if drawnPlaces.count > column { drawnPlaces.removeLast(drawnPlaces.count - column) }
+        while drawnPlaces.count < column { drawnPlaces.append(nil) }
+        var sure = column == 0
+        if let place, !sure {
+            if let rest, place.same(rest) { sure = true }
+            if let known, place.same(known) { sure = true }
+            if !sure, let before = drawnPlaces[column - 1], abs(place.y - before.y) < 1 {
+                let step = place.x - before.x, widest = max(1, (caret?.height ?? 0) * 1.3)
+                sure = step >= 1 && step <= widest && (known == nil ? !drawnSlipped : drawnEdited)
+            }
+        }
+        drawnPlaces.append(sure ? place : nil)
+        drawnSlipped = false
+        // GTK đặt lại ngữ cảnh bộ gõ sau mỗi phím dời con trỏ hay xoá chữ. Bộ gõ đã thấy phím ấy và đã tính nó (`moveInLine`, `lineBackspace`).
+        let moves = key == .backspace || key == .char(Self.leftArrow) || key == .char(Self.rightArrow)
+        drawnMoved = moves ? client.currentTime() + 0.15 : -Double.infinity
+        for delay in [0.25, 0.5, 1.0] {
+            client.schedule(after: delay) { [weak self, weak client] in
+                guard let self, let client, self.drawnSerial == serial, let now = client.insertCaret, self.drawnSerial == serial else { return }
+                if let place, abs(place.x - now.x) >= 1 { self.drawnFollows = true }
+                self.drawnRest = Spot(now.x, now.y)
+            }
+        }
+        guard drawnFollows, let rest, let place, !gap.drops, !engine.isEmpty || !typedLine.isEmpty else { return gap }
+        // (Con trỏ đứng xa hơn về bên phải trên cùng một dòng thì chỉ là ứng dụng vẽ muộn chữ cuối cùng.)
+        let back = place.x < rest.x - 1, elsewhere = abs(place.x - rest.x) >= 1 && abs(place.y - rest.y) >= 1
+        guard back || elsewhere else { return gap }
+        log?("con trỏ không còn ở chỗ tay đã dừng: ứng dụng tự đổi ô")
+        return .bypassed
+    }
+
+    /// Con trỏ đã lùi qua mấy ký tự kể từ phím trước (← hay ⌫ mà ứng dụng tự xử lý, `UnseenKey`)? Nó đứng đúng chỗ đã đo được trước ký tự nào thì là bấy nhiêu; nil: không nói được.
+    /// Ứng dụng đang đưa phím mới cho bộ gõ thì đã xử lý xong các phím trước đó, nên thấy nó đã lùi là bằng chứng các phím ấy được bấm trước; chưa thấy lùi thì không nói lên gì.
+    public func drawnPresses(_ client: TextClient) -> Int? {
+        guard drawnStyle, let now = client.insertCaret else { return nil }
+        let column = drawnColumn
+        for back in 1...41 where column - back >= 0 && column - back < drawnPlaces.count {
+            guard let place = drawnPlaces[column - back] else { return nil }
+            if place.same(Spot(now.x, now.y)) { return back }
+            if place.x < now.x - 1 || abs(place.y - now.y) >= 1 { return nil }
+        }
+        return nil
+    }
+
+    /// Con trỏ còn đứng đúng chỗ lúc tay dừng sau phím cuối: chữ trước nó vẫn là chữ vừa gõ, dù đã lâu không gõ.
+    public func caretRested(_ client: TextClient) -> Bool {
+        guard drawnFollows, let rest = drawnRest, let now = client.insertCaret else { return false }
+        return rest.same(Spot(now.x, now.y))
+    }
+
     // MARK: Ô chỉ cho sửa trong lần chèn gần nhất
 
     /// Đầu mỗi phím: chữ của phím trước có đẩy con trỏ đúng một ô không.
     private func beginInsertKey(_ key: Key, _ client: TextClient, dropped: Bool) {
+        if reach != nil { settleReach(client) }
+        if reachWaits { tryReach(client); reachWaits = false }
         let now = client.currentTime(), place = client.insertCaret
         if dropped { insertEvidence.reset() }
         insertEvidence.key(place, now: now)
         let have = insertHave(client)
         if dropped { insertAnew = true } else if have == 0 { insertAnew = insertLine == 0 }
         if dropped || have != insertChunk.utf16.count { insertChunk = "" }
-        if dropped || insertLine == 0 { insertOrigin = nil }
-        if let place, let cell = insertEvidence.cell, !dropped {
+        if dropped || insertLine == 0 { (insertOrigin, insertFirm) = (nil, false) }
+        // Dòng chưa có gì, tay đã nghỉ từ phím trước: con trỏ đang đứng đúng ở đầu dòng.
+        let rested = now - insertKeyAt > 0.25
+        if let place, insertLine == 0, rested { (insertOrigin, insertFirm) = ((place.x, place.y), true) }
+        insertKeyAt = now
+        // (Đã thấy chắc đầu dòng ở đâu thì giữ. Một lần sửa hỏng đẩy con trỏ xa hơn dòng của bộ gõ: không được tính đó là đầu dòng mới.)
+        if let place, let cell = insertEvidence.cell, !dropped, !insertFirm, reach == nil {
             // (Chữ in lại chậm thì con trỏ đứng lùi so với dòng, không bao giờ vượt lên trước: chỗ xa nhất là chỗ thật.)
             let x = place.x - Double(insertLine) * cell
             insertOrigin = insertOrigin.map { abs($0.y - place.y) < 1 ? (max($0.x, x), $0.y) : (x, place.y) } ?? (x, place.y)
         }
         insertSerial &+= 1
         let serial = insertSerial
+        if let r = reach { if r.keys >= 4 { reach = nil } else { reach!.keys += 1; lookForReach(client) } }
+        if rested, reach == nil, case let .char(ch) = key, Self.producesText(ch) { measureEcho(client) }
         switch key {
         case .backspace: break
         case let .char(ch) where Self.producesText(ch) || ((ch == Self.leftArrow || ch == Self.rightArrow) && insertLine > 0): break
@@ -2811,8 +2955,122 @@ public final class Session {
         client.schedule(after: InsertEvidence.pause * 0.7) { [weak self, weak client] in
             guard let self, let client, self.insertSerial == serial else { return }
             let place = client.insertCaret
-            if self.insertSerial == serial { self.insertEvidence.rest(at: place) }
+            guard self.insertSerial == serial else { return }
+            self.insertEvidence.rest(at: place)
+            if let origin = self.insertOrigin, self.reach == nil, self.insertColumn(client, origin) == self.insertLine { self.insertFirm = true }
         }
+    }
+
+    /// Sửa chữ gõ từ TRƯỚC lần chèn gần nhất (sau ⌫, hay lùi về một từ cũ). Tern chỉ cho thay trong lần chèn ấy, nhưng nó thay bằng phím xoá THẬT, mà trình soạn dòng thì xoá cả một CỤM
+    /// chữ mỗi lần: chèn n ký tự không bề rộng bám vào chữ đứng trước (thành một cụm với nó) rồi thay đúng n ký tự ấy là n phím xoá, và n chữ cũ đi hết. Đo trên Tern thật (IME Lab
+    /// 51949421908: 8/8 lượt trong zsh) và với zsh, bash 3.2 / 5, fish, vim, nvim trên máy.
+    ///
+    /// Xoá chữ cũ thì phải CHẮC dòng có đúng những gì bộ gõ nghĩ (⌫ do Tern tự xử lý, bộ gõ chỉ đếm các lần nhấn). Phím dấu đi thẳng trước đã: nó hiện ra đúng cột của nó thì mọi phím
+    /// trước nó đã được chương trình xử lý, và đã được đếm đúng — thứ tự là bằng chứng, không phải thời gian (ssh trả lời chậm cả trăm mili giây).
+    ///
+    /// Chương trình xoá từng MÃ chữ một (dòng lệnh của node, python) thì chỉ mất các ký tự không bề rộng, chữ cũ còn nguyên: con trỏ đứng xa hơn đúng ngần ấy ô. Thấy vậy thì trả lại như
+    /// đã gõ (`settleReach`), và không làm thế nữa ở dấu nhắc ấy.
+    static let reachMark = "\u{FE00}"
+    /// `start`: số ký tự của dòng đứng trước chỗ sửa; `gone`: chữ cũ phải mất; `chunk`: chữ thay vào; `typed`: phần cuối của `raw` (từ lúc còn nguyên phím) mà lần chèn ấy đã nhận.
+    private struct Reach { let origin: (x: Double, y: Double), start: Int, gone: String, chunk: String, typed: String, raw: String; var keys = 0 }
+    private var reach: Reach?
+    /// Dấu nhắc (cột bắt đầu dòng) của chương trình xoá từng mã chữ.
+    private var reachRefused: Double?
+    /// Dấu nhắc đã thấy cách ấy có tác dụng.
+    private var reachWorks: Double?
+    /// Từ đang nằm nguyên phím (`onLine`), chờ phím cuối của nó hiện ra đúng cột.
+    private var reachWaits = false
+    /// Lần sửa như vậy gần nhất.
+    private var reachSentAt = 0.0
+    /// Chương trình in lại một phím sau bao lâu, đo ở phím đầu sau mỗi lần nghỉ tay (lúc ấy màn hình không còn trạng thái cũ nào để nhầm). Màn hình chỉ được tin khi đã qua chừng ấy từ
+    /// lần gửi gần nhất: gõ dồn thì cột của một trạng thái cũ ("hocx" bốn cột) trông y như cột đang chờ ("hoc5").
+    private var insertEcho: [Double] = []
+    private var insertEchoOf = -1
+    private var echoBound: Double { insertEcho.isEmpty ? 0.25 : min(0.25, insertEcho.max()! * 2 + 0.008) }
+    private static let reachLooks: [Double] = [0.006, 0.014, 0.024, 0.038, 0.06, 0.09, 0.13, 0.19, 0.28, 0.42, 0.7, 1.1]
+
+    /// `line` (chữ của từ đang trên dòng) sửa được theo cách ấy không.
+    private func mayReach(_ line: String) -> Bool {
+        lastInsertStyle && insertFirm && (insertOwned || insertEvidence.proven) && line.unicodeScalars.count <= 16 && line.allSatisfy { $0.isLetter || $0.isNumber }
+            && insertOrigin.map { o in reachRefused.map { abs($0 - o.x) > 1 } ?? true } ?? false
+    }
+    private func lookForReach(_ client: TextClient) {
+        let serial = insertSerial
+        for delay in Self.reachLooks {
+            client.schedule(after: delay) { [weak self, weak client] in
+                guard let self, let client, self.insertSerial == serial else { return }
+                if self.reachWaits { self.tryReach(client) } else { self.settleReach(client) }
+            }
+        }
+    }
+    /// Phím vừa rồi là phím đầu sau một lần nghỉ: xem bao lâu thì nó hiện ra.
+    private func measureEcho(_ client: TextClient) {
+        guard let place = client.insertCaret else { return }
+        let serial = insertSerial, from = client.currentTime()
+        for delay in Self.reachLooks {
+            client.schedule(after: delay) { [weak self, weak client] in
+                guard let self, let client, self.insertSerial == serial, self.insertEchoOf != serial, let shown = client.insertCaret, shown.x > place.x + 3 || shown.y != place.y else { return }
+                self.insertEchoOf = serial
+                self.insertEcho = Array((self.insertEcho + [client.currentTime() - from]).suffix(5))
+            }
+        }
+    }
+    private func tryReach(_ client: TextClient) {
+        guard reachWaits, client.currentTime() - max(insertKeyAt, reachSentAt) >= echoBound, let line = onLine, let origin = insertOrigin, let column = insertColumn(client, origin) else { return }
+        let before = typedLine.text.unicodeScalars.count, target = engine.displayed, have = insertHave(client)
+        guard column == before + line.unicodeScalars.count, have > 0, have <= line.unicodeScalars.count, insertChunk.unicodeScalars.count == have, line.hasSuffix(insertChunk) else { return }
+        var oi = line.startIndex, ni = target.startIndex
+        while oi < line.endIndex, ni < target.endIndex, line[oi] == target[ni] { oi = line.index(after: oi); ni = target.index(after: ni) }
+        // (Phần của từ mà phím sau còn đổi được cũng nằm trọn trong lần chèn mới. Lần chèn mới phải dài hơn lần vừa rồi: bằng nhau thì con trỏ của một lần sửa hỏng đứng đúng chỗ nó đang
+        // đứng lúc này, không phân biệt được với một chương trình chưa kịp in lại. Thiếu thì chèn lại cả ký tự đứng trước.)
+        var from = min(oi, Self.insertFrom(String(line[..<oi])) ?? oi), lead = ""
+        func chunk() -> String { lead + String(line[from..<oi]) + String(target[ni...]) }
+        while chunk().unicodeScalars.count <= have, from > line.startIndex { from = line.index(before: from) }
+        if chunk().unicodeScalars.count <= have, let c = typedLine.last, c == " " || c.properties.isAlphabetic { lead = String(Character(c)) }
+        let older = lead.unicodeScalars.count + line[from...].unicodeScalars.count - have, chunk = chunk()
+        guard older > 0, chunk.unicodeScalars.count > have || reachWorks.map({ abs($0 - origin.x) < 1 }) == true, !chunk.isEmpty else { return }
+        // (Chữ mở đầu dòng có thể là lệnh "a" của vim: nó không nằm trên dòng, xoá tới nó là xoá chữ có sẵn.)
+        guard before - lead.unicodeScalars.count + line[..<from].unicodeScalars.count >= InsertEvidence.firstText(in: typedLine.text + line) || !client.commandModePossible() else { return }
+        reachWaits = false
+        client.replaceText(location: 0, length: have, with: String(repeating: Self.reachMark, count: older))
+        client.replaceText(location: 0, length: older, with: chunk)
+        reach = Reach(origin: origin, start: before - lead.unicodeScalars.count + line[..<from].unicodeScalars.count, gone: lead + String(line[from...].dropLast(have)), chunk: chunk, typed: insertChunk, raw: line)
+        (insertChunk, insertMoved, insertOwned, onLine) = (chunk, false, true, nil)
+        reachSentAt = client.currentTime()
+        lookForReach(client)
+        log?("Tern: phím dấu đã hiện đúng cột — sửa \(line.debugDescription) thành \(target.debugDescription), \(older) chữ gõ từ trước")
+    }
+    /// Con trỏ trên màn hình đang ở cột nào, tính từ đầu dòng đang theo dõi.
+    private func insertColumn(_ client: TextClient, _ origin: (x: Double, y: Double)) -> Int? {
+        guard let cell = insertEvidence.cell, let place = client.insertCaret, abs(place.y - origin.y) < 1 else { return nil }
+        let at = (place.x - origin.x) / cell
+        return abs(at - at.rounded()) < 0.25 ? Int(at.rounded()) : nil
+    }
+    private func settleReach(_ client: TextClient) {
+        guard let r = reach, client.currentTime() - max(insertKeyAt, reachSentAt) >= echoBound, let column = insertColumn(client, r.origin) else { return }
+        if column == insertLine { (reach, reachWorks) = (nil, r.origin.x); return }
+        guard column == insertLine + r.gone.unicodeScalars.count else { return }          // (chưa in lại xong)
+        reach = nil
+        (reachRefused, reachWorks) = (r.origin.x, nil)
+        // Chữ cũ còn nguyên, đứng ngay trước lần chèn cuối. Mọi thứ gõ từ đó phải nằm trọn trong lần chèn ấy thì mới sửa được.
+        let tail = String(String.UnicodeScalarView((typedLine.text + (onLine ?? engine.displayed)).unicodeScalars.dropFirst(r.start)))
+        guard insertChunk == tail, insertHave(client) == tail.unicodeScalars.count else { return resetTerminalWord() }
+        log?("Tern: chương trình xoá từng mã chữ — trả lại như đã gõ")
+        if tail.hasPrefix(r.gone), tail.count > r.gone.count {
+            // (Từ ấy vừa được trả về các phím đã gõ: phần đầu của nó chính là chữ cũ.)
+            insertChunk = String(tail.dropFirst(r.gone.count))
+            return client.replaceText(location: 0, length: tail.unicodeScalars.count, with: insertChunk)
+        }
+        // (Từ ấy hết ngay sau đó và bị trả về các phím đã gõ: chỉ còn giữ được dấu cách, dấu câu sau nó.)
+        let word = tail.drop { !$0.isLetter && !$0.isNumber }.drop { $0.isLetter || $0.isNumber }
+        guard tail.hasPrefix(r.chunk) || !word.contains(where: { $0.isLetter || $0.isNumber }) else { return resetTerminalWord() }
+        let rest = String(tail.hasPrefix(r.chunk) ? tail.dropFirst(r.chunk.count) : word), ended = rest.contains { !$0.isLetter && !$0.isNumber }
+        client.replaceText(location: 0, length: tail.unicodeScalars.count, with: r.typed + rest)
+        engine.reset()
+        onLine = nil
+        typedLine.cut(to: r.start)
+        typedLine.append(r.gone + r.typed + rest)
+        (insertChunk, insertOwned, literalWord) = (r.typed + rest, false, !ended)
     }
 
     /// Số ký tự của dòng đang theo dõi đứng trước con trỏ.
@@ -2929,6 +3187,8 @@ public final class Session {
         guard suspect == nil, pending == nil, !marked else { return false }
         var keys = keys
         if lastInsertStyle {
+            // (Các lần nhấn ấy cũng là phím: chương trình có thể còn chưa in lại xong.)
+            if quiet.isFinite { insertKeyAt = max(insertKeyAt, client.currentTime() - quiet) }
             if !insertChunk.isEmpty, insertHave(client) == insertChunk.utf16.count, keys.allSatisfy({ $0 == .backspace }) {
                 // Lần chèn gần nhất còn nguyên: các lần ⌫ ấy nằm TRƯỚC chữ vừa gõ, macOS 27 báo muộn (hai phím sát nhau). Từ đã bắt đầu lại ở chữ ấy thì vẫn đúng;
                 // không thì lúc đó đã đếm thiếu, bỏ từ.
@@ -2939,6 +3199,13 @@ public final class Session {
             insertChunk = ""
             insertMoved = !all.contains(.backspace)
             insertEvidence.rest(at: client.insertCaret)
+        } else if drawnStyle {
+            if let key = keys.first, key != .right, keys.allSatisfy({ $0 == key }), let done = drawnPresses(client), done != keys.count, !sure || quiet >= Self.settledPresses {
+                guard sure || done > keys.count else { return false }
+                keys = Array(repeating: key, count: done)
+            } else if !sure, drawnPresses(client) != keys.count {
+                return false
+            }
         } else if screenUsable(client) {
             // (Chỉ có mũi tên thì chữ trên dòng còn nguyên, và chữ ở cả hai bên con trỏ nói rõ nó đang ở đâu: đợi đúng thời gian shell in lại là đủ.)
             let arrows = sure && !keys.contains(.backspace)
@@ -2961,6 +3228,8 @@ public final class Session {
         } else if !sure {
             return false
         }
+        drawnRest = nil
+        (drawnEdited, drawnSlipped) = (false, true)
         termLastWrite = client.currentTime() - min(quiet, 10)        // (màn hình có thể chưa cho thấy tác dụng của chúng: `guardCursor`)
         for key in keys {
             guard key == .backspace else {
@@ -3157,7 +3426,7 @@ public final class Session {
     /// báo). Terminal chưa từng báo vị trí khác 0 thì sau `blindLimit` lần không hỏi nữa — câu trả lời luôn là không, mà mỗi lần
     /// hỏi là một lần chờ ứng dụng trong keyDown. Đã từng thấy con trỏ thật (iTerm2, Terminal.app) thì luôn hỏi.
     private func readCursor(_ client: TextClient) -> (location: Int, length: Int)? {
-        if webTerminal || lastInsertStyle || windowStyle {
+        if webTerminal || blindStyle {
             // Tern: ô báo độ dài lần chèn gần nhất, không phải con trỏ.
             // Terminal xterm.js trong ô web: ô báo con trỏ của textarea ẩn (và chữ Chromium tự đoán), không phải màn hình.
             keyScreen = false
@@ -3263,7 +3532,12 @@ public final class Session {
     /// nil: không làm gì (phím đi thẳng, từ giữ nguyên văn).
     private func fixLineWithKey(_ old: String, _ new: String, legacy: String?, _ client: TextClient,
                                 _ style: TerminalStyle) -> Bool? {
-        guard !Self.same(old, new), let legacy, legacy.unicodeScalars.count == 1 else { return nil }
+        guard !Self.same(old, new) else { return nil }
+        if style == .before || style == .steps {
+            _ = emit(old, new, typed: "x", then: "", client, style)        // rồi phím đi thẳng, sau lần sửa
+            return false
+        }
+        guard let legacy, legacy.unicodeScalars.count == 1 else { return nil }
         var oi = old.startIndex, ni = new.startIndex
         while oi < old.endIndex, ni < new.endIndex, old[oi] == new[ni] {
             oi = old.index(after: oi)
@@ -3273,8 +3547,8 @@ public final class Session {
         let word = String(new[ni...])
         let dels = String(repeating: "\u{7f}", count: deletes)
         switch style {
-        case .lastInsert:
-            _ = emit(old, new, typed: "x", then: "", client, style)        // rồi phím đi thẳng, sau lần sửa
+        case .lastInsert, .before, .steps:
+            _ = emit(old, new, typed: "x", then: "", client, style)        // (`.before`, `.steps`: ở trên)
             return false
         case .window:
             // (Gecko đã đưa ⏎ cho trang rồi: sửa bây giờ là sửa vào dấu xuống dòng.)
@@ -3417,6 +3691,17 @@ public final class Session {
             insertOwned = true
         case .window:
             return client.replaceInWindow(deleting: deletes, with: insert)
+        case .before:
+            guard deletes > 0 else { client.insertText(insert); return true }
+            // (Chuỗi rỗng thì InputMethodKit không chuyển đi: chèn lại ký tự đứng ngay trước chỗ sửa.)
+            let kept = insert.isEmpty && oi > old.startIndex ? String(old[old.index(before: oi)]) : ""
+            guard !(kept + insert).isEmpty else { return false }
+            let count = deletes + kept.unicodeScalars.count
+            client.replaceText(location: max(0, (client.selectedRange()?.location ?? 0) - count), length: count, with: kept + insert)
+        case .steps:
+            guard deletes > 0 else { client.insertText(insert); return true }
+            for _ in 0..<(insert.isEmpty ? deletes : deletes - 1) { client.replaceText(location: 0, length: 1, with: "\u{1}") }
+            if !insert.isEmpty { client.replaceText(location: 0, length: 1, with: insert) }
         case .inline:
             guard deletes > 0 else { client.insertText(insert); return true }
             // Ký tự mồi (bị xoá ngay): phím vừa gõ; khi hết từ thì không dùng dấu cách (fish mở abbreviation).
@@ -4005,7 +4290,9 @@ public final class Session {
     /// Ký tự phím kết thúc chuỗi vừa gõ (⏎ / ⇥): chuỗi sau bắt đầu ngay sau nó (xem `WebChain.expectBefore`).
     private var webNextExpect: Character?
     /// Phím trước của chuỗi là ⌫.
-    private var webLastWasBackspace = false
+    private var webLastWasBackspace = false { didSet { webBackspaces = webLastWasBackspace ? webBackspaces + 1 : 0 } }
+    /// Mấy phím ⌫ liền nhau vừa rồi.
+    private var webBackspaces = 0
     /// Chữ có sẵn ngay sau con trỏ (đọc lúc bộ đệm khớp đúng chuỗi, hay lúc bắt đầu chuỗi): gõ chèn trước nó thì chữ sau con trỏ
     /// trong bộ đệm cũ trùng phần chuỗi chưa báo không phải dấu hiệu click lùi.
     private var webSuffix = ""
@@ -4094,6 +4381,7 @@ public final class Session {
 
     private func resetWeb() {
         web = nil
+        if !webKeepsFull { webFull = nil }
         webFresh = true
         webMovedTo = nil
         webCaughtUp = -1
@@ -5387,6 +5675,10 @@ public final class Session {
                 break                               // phím đầu của từ đã ra chữ khác ("w" → "ư"): chỉ chèn ở con trỏ, chưa nói được gì — đừng coi là ô thường
             case _ where webFitsBoth(client, old, new):
                 break                               // gửi được cho đúng ở cả hai: câu hỏi còn đó, lần sửa sau hỏi lại
+            case nil where client.webAmbiguous && webShadow == nil && webPending == nil && !typed.isUppercase && !old.isEmpty && old.utf16.allSatisfy(XtermField.stays) && client.webInChildFrame:
+                // Từ đầu mở bằng một chữ hoa, ô không có con trỏ trên màn hình: xterm.js giữ chữ hoa nên chữ trong ô chưa nói được gì. Nhưng ô ở trong một khung nhúng của VS Code, mà terminal của
+                // nó thì ở khung chính: sửa như ô thường. (Đợi phím kế tiếp mới biết thì ô chat hiện "D9" một nhịp ở đầu mỗi câu.) Câu hỏi còn đó.
+                trace?("ô web: từ đầu một chữ hoa, ở khung nhúng của VS Code — sửa như ô thường")
             case false? where !old.isEmpty && webRepairPending && webShadow == nil && webPending == nil && (client.webAnswersLate || (!typed.isUppercase && client.webCapitalsOnly)):
                 // Chưa có gì cho thấy ô nuốt phím, nhưng trang đang chậm nên cũng chưa thể có. Thay chữ bây giờ mà ô là terminal vẽ trong trang thì nó in
                 // thêm chữ ("cu5ụ"). Giữ lần sửa tới khi trang trả lời, hay tới phím kế tiếp: chữ vừa gõ cũng chưa hiện ra trước lúc đó.
@@ -5806,9 +6098,29 @@ public final class Session {
                 guard let self, let client, self.webSerial == serial, self.webNeedsProof else { return }
                 client.webLookAgain()
                 guard self.webSerial == serial, self.webNeedsProof else { return }
+                // (Terminal của Orca: phím nào còn đang giữ thì chưa gửi gì; một phần tư giây thì mọi phím đã được nhả.)
+                if delay >= 0.25, self.webRepairForwarded(client) { return }
+                guard self.webSerial == serial, self.webNeedsProof else { return }
                 self.webCatchUp(client, settled: delay > Self.webIdleBreak)
             }
         }
+    }
+
+    /// Terminal có lớp nhận chữ riêng (Orca), từ đang gõ nằm nguyên phím vì lúc gõ chưa đủ bằng chứng (ứng dụng khựng), và không còn phím nào tới: sửa nó trên dòng lệnh, giữa hai phím.
+    private func webRepairForwarded(_ client: TextClient) -> Bool {
+        guard !webGuessFree, !webTerminal, !webInKey, !engine.isEmpty, let raw = webShadow, webOwedValid == nil, webPending == nil, !Self.same(raw, engine.displayed) else { return false }
+        let mark = turn
+        guard client.forwardsNow(), turn == mark else { return false }
+        let have = Array(raw.unicodeScalars), want = Array(engine.displayed.unicodeScalars)
+        let same = zip(have, want).prefix { $0 == $1 }.count
+        enterWebTerminal()
+        inTerminal = true
+        suspect = nil
+        onLine = nil
+        termLastWrite = client.currentTime()
+        log?("terminal có lớp nhận chữ riêng: đã đủ bằng chứng, tay đã nghỉ — sửa \(raw.debugDescription) thành \(engine.displayed.debugDescription) trên dòng lệnh")
+        _ = retype(have.count - same, String(String.UnicodeScalarView(want[same...])), client)
+        return true
     }
 
     /// Chuỗi chưa có bằng chứng vị trí: thử lấy bằng chứng từ bộ đệm; có rồi thì sửa ngay mọi thứ còn nằm nguyên văn trên trang
@@ -5846,7 +6158,7 @@ public final class Session {
                     return turn == mark && Array(t.utf16) == Array(units.suffix(n))
                 }
             }
-            guard proven, turn == mark else { return false }
+            guard proven, turn == mark else { return webFull != nil && webGuessFree && turn == mark && webRepairFull(client, page: page) }
             web?.proven = true
             web?.trusted = true
             page = webShadow ?? engine.displayed            // (`webRebase` có thể vừa bỏ phần không còn ở đó)
@@ -5894,6 +6206,46 @@ public final class Session {
         applyWebEdit(old: page, new: new, client, atPosition: true)
         if unfinished { webResumeArmed = true }
         return true
+    }
+
+    /// Ô chỉ chứa được bấy nhiêu ký tự (maxlength). Bằng chứng là thứ tự: sau một phím ⌫ trang báo chữ NGẮN hơn những gì đã gõ, tức mọi phím trước ⌫ đã được xử lý mà vài phím không vào
+    /// được. nil: chưa thấy gì như vậy.
+    private var webFull: Int?
+    private var webKeepsFull = false
+
+    /// Ô đã đầy, mấy phím cuối không vào được, nên không bao giờ thấy trọn các phím đã gõ: ngay trước con trỏ là đúng các phím ấy trừ vài phím cuối, và sau con trỏ không còn gì. Từ cuối
+    /// đang nằm nguyên phím thì sửa nó; mấy phím không vào được coi như chưa gõ. (Gõ tràn, ⌫⌫ rồi gõ lại "a1": tới 1.16.0 ở Firefox, Safari ra "a1".)
+    private func webRepairFull(_ client: TextClient, page: String) -> Bool {
+        let all = Array((webBefore + page).utf16), mark = turn
+        guard webShadow != nil || webOwedValid != nil, all.count >= 3, let sel = client.selectedRange(), sel.length == 0, sel.location == webFull,
+              (client.text(location: sel.location, length: 1) ?? "").isEmpty, turn == mark else { return false }
+        for cut in 1...min(4, all.count - 2) where sel.location >= all.count - cut {
+            let n = all.count - cut
+            guard let shown = client.text(location: sel.location - n, length: n), Array(shown.utf16) == Array(all.prefix(n)) else { continue }
+            guard turn == mark else { return false }
+            let word = String(shown.reversed().prefix { $0.isLetter || $0.isNumber }.reversed())
+            // Chữ định gõ, kể cả các phím không vào được: sửa xong ngắn đi thì lại vừa ("a1 " thành "á ").
+            var want = ""
+            let typed = Engine()
+            typed.options = engine.options
+            for c in word + String(decoding: all.suffix(cut), as: UTF16.self) where typed.process(c) == nil {
+                let done = typed.finishWord()
+                if case let .replace(_, new) = done.action { want += new } else { want += done.text }
+                want.append(c)
+                typed.reset()
+            }
+            want = String((want + typed.displayed).prefix(word.count))           // (mọi ký tự ở đây là một đơn vị UTF-16)
+            guard !word.isEmpty, want.utf16.count <= word.utf16.count, !Self.same(want, word) else { return false }
+            log?("ô web: ô đã đầy, \(cut) phím cuối không vào được — sửa \(word.debugDescription) thành \(want.debugDescription)")
+            engine.reset()
+            webKeepsFull = true
+            resetWeb()
+            webKeepsFull = false
+            webSerial &+= 1
+            client.replaceText(location: sel.location - word.utf16.count, length: word.utf16.count, with: want)
+            return true
+        }
+        return false
     }
 
     /// Bằng chứng vị trí bằng NỘI DUNG, cho chuỗi mà đầu chuỗi đọc được lúc bộ đệm có thể còn cũ (ngay sau ⌥⌫ / ⌘⌫ / click khi
@@ -6786,6 +7138,9 @@ public final class Session {
                 } else if !webCacheIsOlder(client, sel.location, chain: chain, model: text) {
                     // Bộ đệm cho thấy chữ không có trong chuỗi (⌫ trước đã áp vào chỗ cũ sau một click trang báo muộn…): bỏ chuỗi.
                     log?("ô web: ⌫ — bộ đệm khác chuỗi của bộ gõ, bỏ chuỗi")
+                    // (Chữ đang có là đầu của chuỗi, cụt mất phần đuôi: ô đầy. Trừ các phím ⌫ ngay trước phím này, ô dài đúng bằng giới hạn của nó.)
+                    if webGuessFree, webLastWasBackspace, m > 0, m < text.utf16.count, let shown = client.text(location: chain.start, length: m), text.hasPrefix(shown),
+                       (client.text(location: sel.location, length: 1) ?? "").isEmpty { webFull = sel.location + webBackspaces }
                     engine.reset()
                     web = nil
                 }

@@ -55,6 +55,12 @@ final class KeyWatch {
     private(set) var unseenKeys: [Session.UnseenKey] = []
     /// Vì sao lần đọc gần nhất báo có ngắt (cho nhật ký sự kiện; rỗng: không có ngắt).
     private(set) var lastReason = ""
+    /// Phím vừa rồi bị báo là có ngắt chỉ vì đã lâu không gõ nên thôi đọc trạng thái phím — không thấy phím, click nào cả.
+    private(set) var onlyUncovered = false
+    /// Các phím đặc biệt ứng dụng tự xử lý từ phím trước tới phím này, theo thứ tự.
+    private(set) var passedCodes: [UInt16] = []
+    /// ⇧ được nhấn từ phím trước tới phím này.
+    private(set) var shiftSeen = false
 
     private init() {
         rebase()
@@ -162,6 +168,7 @@ final class KeyWatch {
 
     /// flagsChanged bộ gõ nhận. Phím tắt có ⌘/⌃/⌥ đi vòng bộ gõ (⌘V, Ctrl+A…): sổ phím tính là lỡ ngay, không chờ.
     func noteModifiers(_ flags: NSEvent.ModifierFlags) {
+        if flags.contains(.shift) { shiftSeen = true }
         if !flags.isDisjoint(with: [.command, .control, .option]) { modifierPressed = true }
     }
 
@@ -181,6 +188,10 @@ final class KeyWatch {
         }
         readings += 1
         unseenKeys = []
+        onlyUncovered = false
+        doubtful = []
+        passedCodes = []
+        defer { shiftSeen = false }
         checkTimer?.cancel()
         checkTimer = nil
         let previousStamp = lastKeyAt
@@ -226,6 +237,7 @@ final class KeyWatch {
             }
         }
         if terminal { lastTerminalRead = read }
+        passedCodes = order.taken.sorted { $0.at < $1.at }.compactMap(\.key)
 
         let gap: KeyGap
         switch counterMode {
@@ -323,7 +335,13 @@ final class KeyWatch {
                 gap = .none
             }
             burstCarry = gap == .bypassed
+            onlyUncovered = gap == .bypassed && uncovered && !clicked && order.taken.isEmpty && !order.uncertain && !carried
             if gap == .bypassed, !uncovered, !clicked, !order.uncertain, !carried { noteUnseen(order.taken) }
+            if gap == .bypassed, !uncovered, !clicked, order.uncertain, !carried {
+                let open = live.withLog { $0.pending.filter { $0.after < event.timestamp } }
+                if open.allSatisfy(\.plain) { doubtful = Self.unseen(order.taken + open) ?? [] }
+                doubtAt = event.timestamp
+            }
             #if DEBUG
             if terminal {
                 let pending = live.log.pending.map { $0.key.map(String.init) ?? "click" }
@@ -338,10 +356,24 @@ final class KeyWatch {
         return gap
     }
 
-    private func noteUnseen(_ taken: [PressLog.Press]) {
+    /// Các lần nhấn vừa đọc thấy mà chưa chắc cái cuối là trước hay sau phím này (macOS 27). Ứng dụng cho thấy con trỏ đã lùi đủ bấy nhiêu thì chúng là trước: `tookDoubtful`.
+    private(set) var doubtful: [Session.UnseenKey] = []
+    private var doubtAt = 0.0
+    func tookDoubtful() {
+        let stamp = doubtAt
+        LiveInput.shared.withLog { log in _ = log.take { $0.key != nil && $0.after < stamp } }
+        burstCarry = false
+        doubtful = []
+    }
+
+    private static func unseen(_ presses: [PressLog.Press]) -> [Session.UnseenKey]? {
         let known: [UInt16: Session.UnseenKey] = [51: .backspace, 123: .left, 124: .right]
-        let keys = taken.sorted { $0.at < $1.at }.compactMap { $0.key.flatMap { known[$0] } }
-        guard !taken.isEmpty, keys.count == taken.count else { return }
+        let keys = presses.sorted { $0.at < $1.at }.compactMap { $0.key.flatMap { known[$0] } }
+        return !presses.isEmpty && keys.count == presses.count ? keys : nil
+    }
+
+    private func noteUnseen(_ taken: [PressLog.Press]) {
+        guard let keys = Self.unseen(taken) else { return }
         unseenKeys = keys
         unseenAt = taken.map(\.at).max() ?? 0
         unseenSure = LiveInput.shared.withLog { $0.single(taken) }
@@ -406,6 +438,7 @@ final class KeyWatch {
             return (taken, log.pending.contains { $0.key == nil })
         }
         let missedKeys = taken.filter { $0.key != nil }.count
+        passedCodes = taken.sorted { $0.at < $1.at }.compactMap(\.key)
         let missedClick = taken.contains { $0.key == nil }
         if missedKeys > 0 { ledger.noteBypassed(missedKeys) }
         let clicks = Self.pointerCount()
