@@ -421,6 +421,8 @@ func showManualSetup() {
     }
     let wanted = (wasEnglish ? mode(".en") : nil) ?? mode(".vi")
     if let target = wanted ?? inputSources().first(where: { flag($0, kTISPropertyInputSourceIsSelectCapable) }) {
+        // Đi qua chế độ kia rồi chọn chế độ này liền ngay sau: chọn thẳng thì ứng dụng đang mở không gắn GTV vào ô đang gõ của nó (`InputSources.enter`).
+        if let other = mode(wasEnglish ? ".vi" : ".en"), flag(other, kTISPropertyInputSourceIsEnabled) { TISSelectInputSource(other) }
         TISSelectInputSource(target)
     }
 }
