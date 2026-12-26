@@ -261,6 +261,28 @@ final class ForwardingTerminalWatchTests: XCTestCase {
 
     /// Phím tắt ⌘ (mở ghi chú mới, sang khung khác…) hay click bộ gõ không thấy: focus có thể đã đổi mà bộ đệm vẫn là của
     /// terminal — bằng chứng hết hiệu lực; gõ tiếp ở terminal thì hai ký tự đi thẳng là có lại.
+    /// Ứng dụng khựng đúng lúc gõ từ cuối, tỉnh lại thì không còn phím nào tới: giữa hai phím cũng nói được ô là terminal, với đúng các bằng chứng của phím kế tiếp — không ít hơn.
+    func testTerminalBetweenKeys() {
+        func typed(barrier: Bool, chars: [String] = ["c", "u", "5"]) -> ForwardingTerminalWatch {
+            var w = ForwardingTerminalWatch(), t = 1.0
+            for (i, c) in chars.enumerated() {
+                w.keyBegan(caret: i == 0 ? 1 : i, text: i == 0 ? " " : chars[..<i].joined(), now: t)
+                w.keyEnded(chunk: c, raw: true)
+                t += 0.01
+            }
+            if barrier { w.settled(at: 1.1) }
+            return w
+        }
+        XCTAssertTrue(typed(barrier: true).terminalNow(caret: 1, text: "5", now: 1.3) { false })
+        XCTAssertFalse(typed(barrier: false).terminalNow(caret: 1, text: "5", now: 1.3) { false }, "chưa có rào nào sau phím cuối")
+        XCTAssertFalse(typed(barrier: true).terminalNow(caret: 1, text: "5", now: 1.3) { true }, "có chữ sau con trỏ: ô thường")
+        XCTAssertFalse(typed(barrier: true).terminalNow(caret: 3, text: "cu5", now: 1.3) { false }, "chữ nằm lại trong ô")
+        XCTAssertFalse(typed(barrier: true).terminalNow(caret: 0, text: "", now: 1.3) { false }, "ô rỗng: vừa bị xoá, hay ô khác")
+        XCTAssertFalse(typed(barrier: true, chars: ["5"]).terminalNow(caret: 1, text: "5", now: 1.3) { false }, "mới một ký tự: ô thường nào cũng trông như vậy")
+        let w = typed(barrier: true); _ = w.terminalNow(caret: 1, text: "5", now: 1.3) { false }
+        XCTAssertFalse(w.terminalSeen, "chỉ hỏi, không đổi sổ")
+    }
+
     func testShortcutVoidsTheProof() {
         var w = ForwardingTerminalWatch()
         raw(&w, "l"); w.keyBegan(caret: 1, text: "l", now: now)
