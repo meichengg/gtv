@@ -9,6 +9,7 @@
 // Mỗi lần ứng dụng bị rời đi (lab chuyển sang Finder rồi mở lại) thì xoá chữ, như bảng tìm kiếm kiểu
 // TinyCast / Spotlight: lab gõ ngay khi cửa sổ vừa hiện (phím đầu có thể tới trước lời gọi setValue của InputMethodKit).
 import Cocoa
+import notify
 
 //   field <file> --secure: ô mật khẩu (NSSecureTextField) trên một ô thường (⇥ để sang); <file> ghi "<mật khẩu>|<ô thường>".
 let secureMode = CommandLine.arguments.contains("--secure")
@@ -252,6 +253,10 @@ final class Delegate: NSObject, NSApplicationDelegate, NSTextViewDelegate, NSTex
         try? shown.write(to: out, atomically: true, encoding: .utf8)
     }
 }
+
+/// `notifyutil -p com.gtv.lab.stall`: treo luồng chính 0,3 giây, như một ứng dụng đang bận (`run_deaf` của run.py).
+var stallToken: Int32 = 0
+notify_register_dispatch("com.gtv.lab.stall", &stallToken, .main) { _ in usleep(300_000) }
 
 let app = NSApplication.shared
 let delegate = Delegate()

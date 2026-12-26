@@ -82,6 +82,8 @@ GUARDS = [
      [("safari*", "*burst*"), ("*forms*", "forms-burst*")], 20),
     ("Máy nghẽn, trang cần 40–90 ms cho mỗi phím: fx.sh và xterm.js vẫn ra dấu, \"không rõ là khi cpu cao hay máy lag thì gõ dấu lại không được\" (2026-12-23)",
      [("*wtermslow*", "slowterm-*"), ("*xtermslow*", "slowterm-*")], 28),
+    ("Ứng dụng bận đúng lúc chế độ hay nguồn gõ đổi: biểu tượng V mà gõ ra số (tự tìm ra 2026-12-27)",
+     [("deaf*", "*")], 32),
     ("Ứng dụng GTK, SDL 3, Tk, Emacs: gõ thẳng, không gạch chân (2026-12-26)",
      [("gtk*", "*"), ("sdl3*", "*"), ("tk*", "*"), ("emacs*", "*")], 130),
 ]
