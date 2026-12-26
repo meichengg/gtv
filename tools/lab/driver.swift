@@ -80,6 +80,29 @@ let tapLocation: CGEventTapLocation = ["session": .cgSessionEventTap, "annotated
 let setUnicode = env["DRIVER_UNICODE"] == "1"   // phím có chuỗi unicode gắn sẵn đi vòng qua bộ gõ (IME Lab, lượt dò)
 let keyboardType = env["DRIVER_KBTYPE"].flatMap { Int64($0) }
 
+/// DRIVER_GUARD=1 (chạy trên máy thật): người dùng chạm phím, chuột hay cuộn là dừng ngay (mã 5) — không phím giả nào được rơi vào việc của họ. Chỉ nghe, không chặn gì; sự kiện của
+/// chính driver mang mã tiến trình của nó.
+if env["DRIVER_GUARD"] == "1" {
+    let mask = [CGEventType.keyDown, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel].reduce(CGEventMask(0)) { $0 | 1 << $1.rawValue }
+    let started = DispatchSemaphore(value: 0)
+    Thread.detachNewThread {
+        let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly, eventsOfInterest: mask, callback: { _, type, event, _ in
+            if type != .tapDisabledByTimeout, type != .tapDisabledByUserInput, event.getIntegerValueField(.eventSourceUnixProcessID) != Int64(getpid()) {
+                FileHandle.standardError.write("NGƯỜI DÙNG đang chạm máy: dừng\n".data(using: .utf8)!)
+                for code in [CGKeyCode(55), 56, 58, 59] { CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false)?.post(tap: .cghidEventTap) }
+                exit(5)
+            }
+            return Unmanaged.passUnretained(event)
+        }, userInfo: nil)
+        guard let tap else { FileHandle.standardError.write("không nghe được sự kiện: không chạy trên máy đang có người\n".data(using: .utf8)!); exit(6) }
+        CFRunLoopAddSource(CFRunLoopGetCurrent(), CFMachPortCreateRunLoopSource(nil, tap, 0), .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+        started.signal()
+        CFRunLoopRun()
+    }
+    started.wait()
+}
+
 func front() -> String { NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "" }
 
 func check() {
@@ -207,7 +230,8 @@ func selectInputSource(_ id: String) {
         usleep(250_000)
         return
     }
-    let full = ["vi": "com.gtv.inputmethod.GTV.vi", "en": "com.gtv.inputmethod.GTV.en"][id] ?? id
+    let gtv = env["GTV_ID"] ?? "com.gtv.inputmethod.GTV"
+    let full = ["vi": gtv + ".vi", "en": gtv + ".en"][id] ?? id
     let list = TISCreateInputSourceList([kTISPropertyInputSourceID as String: full] as CFDictionary, true)?
         .takeRetainedValue() as? [TISInputSource] ?? []
     guard let s = list.first else {

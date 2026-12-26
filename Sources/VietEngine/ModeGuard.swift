@@ -258,3 +258,49 @@ public struct ChordProof: Equatable, Sendable {
         return false
     }
 }
+
+/// Máy không ở lại một bàn phím tiếng Anh (ABC, U.S.) mà người dùng không chọn.
+///
+/// Ô mật khẩu làm macOS đổi sang ABC, và rời ô rồi thì có lúc nó không trả lại bộ gõ (Safari: tới khi rời hẳn trang). "Khoá ở Tiếng Việt" thì mọi lần rời GTV sang một bàn phím như thế đều
+/// không phải ý người dùng. Bộ gõ KHÁC (người dùng cài thêm, tự chọn) thì không đụng tới: hệ thống không bao giờ tự chọn một bộ gõ khác.
+public struct SourceKeeper: Sendable {
+    public enum Source: Equatable, Sendable { case gtv, keyboard, otherMethod }
+    /// Hết ô mật khẩu chừng ấy giây mà macOS chưa trả lại bộ gõ thì GTV tự chọn lại mình.
+    public static let settle = 0.4
+    /// Vừa chọn lại đã bị đẩy đi, mấy lần liền: chỗ đang đứng không nhận bộ gõ nào. Đợi tới lần đổi ứng dụng / ô nhập liệu kế tiếp.
+    public static let limit = 3, window = 6.0
+
+    private var pushedAway = false
+    private var calmSince: Double?
+    private var tries: [Double] = []
+
+    public init() {}
+
+    /// Có lần rời GTV nào đang chờ được sửa không.
+    public var watching: Bool { pushedAway }
+
+    /// `pushed`: lần đổi này không phải ý người dùng (ô mật khẩu, màn hình khoá, hay đang khoá ở Tiếng Việt).
+    public mutating func sourceChanged(to source: Source, pushed: Bool) {
+        switch source {
+        case .gtv, .otherMethod: pushedAway = false
+        case .keyboard: pushedAway = pushedAway || pushed
+        }
+        calmSince = nil
+    }
+
+    /// Người dùng sang ứng dụng / ô khác: chỗ mới có thể nhận bộ gõ.
+    public mutating func moved() { tries = [] }
+
+    /// Xem lại, mỗi phần tư giây. `busy`: ô mật khẩu còn đang giữ bàn phím, hay màn hình đang khoá. true: chọn lại GTV ngay bây giờ.
+    public mutating func look(busy: Bool, at t: Double) -> Bool {
+        guard pushedAway else { return false }
+        guard !busy else { calmSince = nil; return false }
+        guard let since = calmSince else { calmSince = t; return false }
+        guard t - since >= Self.settle else { return false }
+        tries.removeAll { t - $0 > Self.window }
+        guard tries.count < Self.limit else { return false }
+        tries.append(t)
+        calmSince = nil
+        return true
+    }
+}

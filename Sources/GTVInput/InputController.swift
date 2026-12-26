@@ -135,6 +135,9 @@ private final class ClientAdapter: TextClient {
     /// Ô nhận chữ ẩn của một trình soạn tự vẽ chữ (`InputController.inSelfDrawnEditor`), và chỗ của nó.
     var selfDrawn = SelfDrawnField()
     var selfDrawnRect = NSRect.zero
+    /// Ô nhận chữ ẩn của Google Docs, Slides (`EditWindow`), và nó có ở trong một trình duyệt Gecko không.
+    var window = EditWindow()
+    var windowInGecko = false
     /// Gọi ngay sau mỗi rào đồng bộ được trang trả lời.
     var afterSettle: (() -> Void)?
     /// Chỗ con trỏ trên màn hình theo trình duyệt, đọc ở đầu phím trước — chỉ khi lúc đó nó chắc chắn đã là chỗ con trỏ THẬT
@@ -796,6 +799,45 @@ private final class ClientAdapter: TextClient {
         geckoCommitted = nil
         geckoCaretShift = 0
         geckoCaretEmulated = true
+    }
+
+    /// Ô đang cho thấy đúng những gì ô nhận chữ ẩn của Google Docs, Slides cho thấy. (Chỉ hỏi thêm chữ khi con trỏ đứng ở 1.)
+    func readWindow() -> EditWindow.Kind? {
+        guard let client else { return nil }
+        let sel = client.selectedRange()
+        guard sel.location == 1, sel.length == 0 else { return nil }
+        func head(_ n: Int) -> String? {
+            client.attributedSubstring(from: NSRange(location: 0, length: n)).flatMap { $0.length == n ? $0.string : nil }
+        }
+        guard let first = head(1), first == "\u{200B}" || first == "_" else { return nil }
+        // (Ô chỉ có chừng ấy: vùng dài hơn thì trình duyệt không trả lời, hay trả lời ngắn hơn.)
+        let two = head(2)
+        return EditWindow.kind(caret: 1, length: 0, head: two == nil ? first : head(3) == nil ? two : nil)
+    }
+
+    var windowEditsLeadKey: Bool { !windowInGecko }
+
+    func replaceInWindow(deleting count: Int, with text: String) -> Bool {
+        if !window.proven {
+            // Dấu "_" có thể là chữ của người dùng trong một ô thường: chỉ trang mới nói được chữ vừa gõ có nằm lại không.
+            guard settle() else { return false }
+            window.answered(readWindow())
+            DebugLog.event("Google Docs: hỏi trang ô có giữ chữ không → \(window.proven ? "không, chỉ phơi ra một ký tự" : "chưa rõ / ô thường")")
+            guard window.proven else { return false }
+        }
+        remembered = nil
+        given += text
+        replacedInKey = true
+        guard count > 0 else {
+            // (Chromium: nhiều ký tự một lần mà không kèm vùng thì trang thấy phím 229 và đổi sang phơi cả đoạn văn giữa chừng.)
+            let at = text.utf16.count > 1 && !windowInGecko ? NSRange(location: 1, length: 0) : notFound
+            send { $0.insertText(text, replacementRange: at) }
+            return true
+        }
+        let one = NSRange(location: 0, length: 1)
+        for _ in 1..<count { send { $0.insertText(EditWindow.eraser, replacementRange: one) } }
+        send { $0.insertText(text.isEmpty ? EditWindow.eraser : text, replacementRange: one) }
+        return true
     }
 
     /// Bỏ `count` đơn vị từ `at` và để con trỏ lại đó: soạn một ký tự không bề rộng đè lên rồi bỏ ngay. (Chèn chuỗi rỗng có vùng thay thì
@@ -1541,6 +1583,7 @@ final class GTVInputController: IMKInputController {
         adapter.pageQueue = PageQueue()
         adapter.keySerial &+= 1
         adapter.selfDrawn = SelfDrawnField()
+        adapter.window = EditWindow()
         adapter.geckoEpoch &+= 1
         adapter.pointerAtLastKey = nil
         hotkeyArmedAt = nil
@@ -1812,7 +1855,9 @@ final class GTVInputController: IMKInputController {
                 commit(client)
             }
             // Phím tắt chuyển Anh/Việt: nhấn rồi nhả tổ hợp phím bổ trợ, không kèm phím nào khác.
-            if let hotkey = settings.hotkey.flags {
+            if settings.vietnameseLock {
+                hotkeyArmedAt = nil             // đang khoá ở Tiếng Việt: không nghe phím tắt
+            } else if let hotkey = settings.hotkey.flags {
                 let stamp = Hotkey.time(of: event)
                 if !flags.isEmpty, Hotkey.modifiersChanged(flags, keyCode: event.keyCode, hotkey: hotkey, at: stamp) {
                     Modes.shared.hotkeyModifierPressed(at: stamp)
@@ -2096,9 +2141,17 @@ final class GTVInputController: IMKInputController {
         #if DEBUG
         if toolkit.gecko, UserDefaults.standard.bool(forKey: "labGeckoDirect") { web = false }   // lượt đối chứng của IME Lab
         #endif
+        // Google Docs, Slides: ô nhận chữ ẩn chỉ phơi ra một ký tự trước con trỏ của tài liệu.
+        let windowed = (web || (webKitView && !forceMarked && terminal == nil)) ? adapter.readWindow() : nil
+        adapter.window.keyBegan(windowed)
+        if windowed != nil {
+            adapter.windowInGecko = toolkit.gecko
+            terminal = .window
+            web = false
+        }
         if web { client = adapter.beginKey(client) }
         session.webGuessFree = web && toolkit.gecko
-        adapter.canSettle = web && !toolkit.gecko
+        adapter.canSettle = (web || windowed == .context) && !toolkit.gecko
         // Orca: terminal của nó là một ô web không giữ chữ — ô nào có bằng chứng như vậy thì gõ kiểu terminal (`Session` hỏi
         // `webTerminal` ở đầu mỗi từ và ở lần sửa đầu của từ). Ở mọi ứng dụng khác ô web chỉ đi đường ô web, như 1.14.1.
         adapter.holdsSends = web
@@ -2385,8 +2438,9 @@ final class GTVInputController: IMKInputController {
         winitRoute = winitNow
         if (javaView == true && !helperRoute) || winitRoute { scheduleIdleCommit(client) }
         // Ô web Chromium: mọi phím đặc biệt (⌫, mũi tên, ⏎) đều qua bộ gõ.
-        webRoute = web
-        let route = web ? (session.webTerminal ? "terminal trong ô web" : "web") : terminal != nil ? "terminal" : forceMarked ? "soạn (marked)"
+        webRoute = web || windowed != nil
+        if windowed != nil { adapter.window.keyEnded(raw: !handled && Self.typedCharacter(event, flags) != nil) }
+        let route = windowed != nil ? "Google Docs" : web ? (session.webTerminal ? "terminal trong ô web" : "web") : terminal != nil ? "terminal" : forceMarked ? "soạn (marked)"
             : helperRoute ? "trực tiếp (trợ thủ Java)" : "trực tiếp"
         #if DEBUG
         // Ô Java trả lời qua luồng sự kiện của nó — hỏi ở mỗi phím làm app chậm: không hỏi.
