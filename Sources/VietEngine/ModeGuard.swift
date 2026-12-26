@@ -265,8 +265,11 @@ public struct ChordProof: Equatable, Sendable {
 /// không phải ý người dùng. Bộ gõ KHÁC (người dùng cài thêm, tự chọn) thì không đụng tới: hệ thống không bao giờ tự chọn một bộ gõ khác.
 public struct SourceKeeper: Sendable {
     public enum Source: Equatable, Sendable { case gtv, keyboard, otherMethod }
-    /// Hết ô mật khẩu chừng ấy giây mà macOS chưa trả lại bộ gõ thì GTV tự chọn lại mình.
-    public static let settle = 0.4
+    /// Hết ô mật khẩu chừng ấy giây mà macOS chưa trả lại bộ gõ thì GTV tự chọn lại mình. (Safari: macOS không bao giờ trả lại cho tới khi rời trang. ⇥ sang ô kế tiếp rồi gõ ngay thì phím đầu
+    /// tới sau chừng một phần mười giây. macOS có trả lại thì cũng là chọn đúng GTV: sớm hơn nó không hại gì.)
+    public static let settle = 0.08
+    /// Xem lại mau như vậy trong chừng ấy giây đầu; sau đó, hay ở màn hình khoá, thì thưa ra.
+    public static let quick = 0.04, slow = 0.25, quickFor = 90.0
     /// Vừa chọn lại đã bị đẩy đi, mấy lần liền: chỗ đang đứng không nhận bộ gõ nào. Đợi tới lần đổi ứng dụng / ô nhập liệu kế tiếp.
     public static let limit = 3, window = 6.0
 
@@ -291,7 +294,7 @@ public struct SourceKeeper: Sendable {
     /// Người dùng sang ứng dụng / ô khác: chỗ mới có thể nhận bộ gõ.
     public mutating func moved() { tries = [] }
 
-    /// Xem lại, mỗi phần tư giây. `busy`: ô mật khẩu còn đang giữ bàn phím, hay màn hình đang khoá. true: chọn lại GTV ngay bây giờ.
+    /// Xem lại đều đặn. `busy`: ô mật khẩu còn đang giữ bàn phím, hay màn hình đang khoá. true: chọn lại GTV ngay bây giờ.
     public mutating func look(busy: Bool, at t: Double) -> Bool {
         guard pushedAway else { return false }
         guard !busy else { calmSince = nil; return false }
