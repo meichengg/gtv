@@ -1,4 +1,5 @@
 import AppKit
+import VietEngine
 
 /// Nhận biết bộ công cụ giao diện của ứng dụng để chọn cách gõ hợp (một lần cho mỗi ứng dụng, ở luồng nền):
 /// - Qt (Telegram Desktop, OBS…): cách thay riêng khi chuỗi thay vào trùng phím vừa bấm (xem `Session.replace`).
@@ -73,6 +74,13 @@ enum AppToolkit {
         var browser = false
         /// Ứng dụng Electron có terminal xterm.js trong gói (VS Code, Cursor, Antigravity, Hyper, Tabby, Claude…).
         var xterm = false
+        /// Ô tự vẽ của bộ công cụ này nhận chữ sửa thẳng được, không cần soạn từng từ (không gạch chân), bằng cách này. nil: không có cách nào.
+        /// - GTK 3.24.24 trở đi: `.before` (`gtkDirect`). SDL 3: `.steps`. Emacs bản NS: nó đưa từng ký tự của chuỗi vào như phím gõ, ký tự xoá là phím ⌫ — `.inlineBare`.
+        /// - SwiftTerm: chuỗi bộ gõ đưa xuống thẳng shell như ở mọi terminal — `.inline`.
+        var direct: TerminalStyle?
+        /// Ứng dụng GTK có nhúng terminal VTE: ô ấy bỏ qua lệnh xoá của bộ gõ (`im_delete_surrounding`: "FIXME: implement this"), và không có gì phân biệt nó với ô văn bản bên cạnh.
+        var vte = false
+        var sdl3 = false
 
         /// Hồ sơ dùng ở một ô CHUẨN của ứng dụng này — ô của AppKit, WebKit hay trình duyệt nhúng, thay chữ đúng vùng như ở mọi ứng
         /// dụng khác: bỏ hết những gì là của bộ công cụ tự vẽ. (Đường phím của winit mà chạy ở trang đăng nhập WKWebView thì trang nhận
@@ -91,7 +99,7 @@ enum AppToolkit {
         var known: Bool { qt || gtk || winit || gecko || flutter || swiftTerm || selfDrawn || markedOnly }
 
         var description: String {
-            "qt=\(qt) gtk=\(gtk) winit=\(winit) gecko=\(gecko) browser=\(browser) xterm=\(xterm) markedOnly=\(markedOnly) selfDrawn=\(selfDrawn) combined=\(combinedCommit) flutter=\(flutter)/\(flutterTerminal) swiftTerm=\(swiftTerm)"
+            "direct=\(direct?.rawValue ?? "-") qt=\(qt) gtk=\(gtk) winit=\(winit) gecko=\(gecko) browser=\(browser) xterm=\(xterm) markedOnly=\(markedOnly) selfDrawn=\(selfDrawn) combined=\(combinedCommit) flutter=\(flutter)/\(flutterTerminal) swiftTerm=\(swiftTerm)"
         }
 
         init() {}
@@ -212,8 +220,89 @@ enum AppToolkit {
             // (Sau GTK / Qt: ứng dụng Qt dùng SDL cho tay cầm vẫn là ứng dụng Qt.)
             p.selfDrawn = true
         }
+        if p.gtk || p.selfDrawn {
+            var files = Set<String>()
+            _ = ProcessImages.first(pid) { if !$0.hasPrefix("/usr/lib/"), !$0.hasPrefix("/System/") { files.insert($0) }; return false }
+            noteDirect(&p, files: files.map { URL(fileURLWithPath: $0) })
+        }
         finish(&p)
         return p
+    }
+
+    // MARK: Ô tự vẽ nhận chữ sửa thẳng
+
+    /// `files`: các file mã máy của ứng dụng (gói của nó, hay những gì tiến trình đã nạp).
+    private static func noteDirect(_ p: inout Profile, files: [URL]) {
+        func has(_ prefixes: [String]) -> [URL] { files.filter { f in prefixes.contains { f.lastPathComponent.hasPrefix($0) } } }
+        if p.gtk {
+            p.vte = !has(["libvte-"]).isEmpty
+            if gtkDirect(files) { p.direct = .before }
+        } else if p.selfDrawn, !has(["SDL3", "libSDL3"]).isEmpty, has(["Tk", "libtk8", "libtcl9tk", "winemac."]).isEmpty {
+            // SDL 2 thật thì bỏ qua vùng thay. (sdl2-compat: tên SDL 2, ruột là SDL 3 — không có lớp nhận chữ nào của riêng nó.)
+            p.sdl3 = has(["SDL2", "libSDL2"]).allSatisfy { search($0, for: ["SDLTranslatorResponder"]).isEmpty }
+        }
+    }
+
+    /// GTK nhận "xoá n ký tự ngay trước con trỏ rồi chèn" từ vùng thay của bộ gõ (3.24.24 trở đi), và mọi ô nhận chữ của ứng dụng đều làm theo: ô nào tự xử lý chữ đang soạn mà không
+    /// biết tới lệnh xoá ấy (ô chữ trên bản vẽ của Inkscape) thì chữ cũ sẽ nằm lại — ứng dụng có ô như vậy thì vẫn soạn từng từ.
+    private static func gtkDirect(_ files: [URL]) -> Bool {
+        var replaces = false
+        for file in files {
+            let name = file.lastPathComponent
+            if isGTK(name) || name == "im-quartz.so" {
+                if name.hasPrefix("libgdk") || name.hasPrefix("libgtk-4"), !search(file, for: ["tic-insert-text-replace-len"]).isEmpty { replaces = true }
+                continue
+            }
+            if name.hasPrefix("im-") || name.hasPrefix("libvte-") || name.contains("mm-") { continue }          // (mô-đun gõ của chính GTK; terminal: `vte`; lớp bọc C++)
+            let found = search(file, for: ["preedit-changed", "preedit_changed", "delete-surrounding", "delete_surrounding"])
+            if !found.isDisjoint(with: ["preedit-changed", "preedit_changed"]), found.isDisjoint(with: ["delete-surrounding", "delete_surrounding"]) { return false }
+        }
+        return replaces
+    }
+
+    /// Các file mã máy trong gói (kể cả thư viện trong thư mục con của Resources/lib), trừ các thư mục chỉ có dữ liệu, script.
+    private static func binaries(_ contents: String) -> [URL] {
+        var out: [URL] = []
+        for root in ["MacOS", "Frameworks", "Resources/lib"] {
+            guard let walker = FileManager.default.enumerator(at: URL(fileURLWithPath: contents + root), includingPropertiesForKeys: [.isRegularFileKey]) else { continue }
+            while let url = walker.nextObject() as? URL {
+                let name = url.lastPathComponent, ext = url.pathExtension
+                if ["python", "perl5", "girepository-1.0", "plug-ins", "locale", "gdk-pixbuf-2.0", "printbackends"].contains(where: { name.hasPrefix($0) }) { walker.skipDescendants(); continue }
+                guard ["dylib", "so", ""].contains(ext), (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { continue }
+                out.append(url)
+                if out.count > 3000 { return out }
+            }
+        }
+        return out
+    }
+
+    /// Ứng dụng GTK / SDL trong gói: tìm một lần cho mỗi bản của nó (các thư viện cộng lại có khi vài trăm MB), nhớ kết quả — lần sau biết ngay từ phím đầu.
+    private static let directKey = "directApps"
+    private static func knownDirect(_ app: URL) -> String? {
+        guard let known = UserDefaults.standard.dictionary(forKey: directKey)?[app.path] as? String, known.hasPrefix(bundleVersion(app) + " ") else { return nil }
+        return String(known.dropFirst(bundleVersion(app).count + 1))
+    }
+    private static func applyDirect(_ p: inout Profile, _ known: String) {
+        if known.hasPrefix("before") { p.direct = .before; p.vte = known.hasSuffix("vte") }
+        if known == "steps" { p.sdl3 = true }
+    }
+    private static func findDirect(_ p: inout Profile, _ app: URL, _ contents: String) {
+        guard p.gtk || p.selfDrawn else { return }
+        if let known = knownDirect(app) { return applyDirect(&p, known) }
+        noteDirect(&p, files: binaries(contents))
+        var all = UserDefaults.standard.dictionary(forKey: directKey) ?? [:]
+        if all.count > 200 { all = [:] }
+        all[app.path] = bundleVersion(app) + " " + (p.direct == .before ? (p.vte ? "before vte" : "before") : p.sdl3 ? "steps" : "-")
+        UserDefaults.standard.set(all, forKey: directKey)
+    }
+
+    /// Có tiến trình con nào không: ứng dụng GTK nhúng VTE thì đó là shell của ô terminal.
+    static func hasChildren(_ bundleID: String) -> Bool {
+        guard let process = ProcessImages.front(bundleID) else { return true }
+        return proc_listchildpids(process.pid, nil, 0) > 0 && {
+            var pids = [pid_t](repeating: 0, count: 64)
+            return proc_listchildpids(process.pid, &pids, Int32(pids.count * MemoryLayout<pid_t>.size)) > 0
+        }()
     }
 
     /// Thư viện của các bộ có view tự vẽ chỉ gõ được bằng marked text: SDL (libSDL2-2.0.0.dylib, libSDL3.0.dylib, "SDL2" / "SDL3" trong
@@ -295,6 +384,8 @@ enum AppToolkit {
             p.combinedCommit = true
         }
         if p.gtk { p.trustMarked = true }
+        if p.selfDrawn, p.sdl3 { p.direct = .steps }
+        if p.swiftTerm { p.direct = .inline }
         if p.winit {
             p.clearAfterCommit = true
             p.plainViaCommit = true
@@ -321,6 +412,7 @@ enum AppToolkit {
         if fm.fileExists(atPath: frameworks + "SwiftTerm.framework") { p.swiftTerm = true }
         if fm.fileExists(atPath: frameworks + "Electron Framework.framework") { p.xterm = knownXterm(app, contents) ?? false }
         noteLibraries(contents, &p)
+        if let known = knownDirect(app) { applyDirect(&p, known) }
         finish(&p)
         return p
     }
@@ -419,9 +511,19 @@ enum AppToolkit {
             if found.contains("WinitView") { p.winit = true }
             if found.contains("_TtC9SwiftTerm12TerminalView") { p.swiftTerm = true }
             if !found.isDisjoint(with: ["SDLTranslatorResponder", "SDL3TranslatorResponder", "TKContentView"]) { p.selfDrawn = true }
+            if found.contains("SDL3TranslatorResponder"), !found.contains("SDLTranslatorResponder"), !found.contains("TKContentView") { p.sdl3 = true }
         }
+        findDirect(&p, app, contents)
+        if bundleID == "org.gnu.Emacs", isEmacsNS(contents) { p.direct = .inlineBare }
         finish(&p)
         return p
+    }
+
+    /// Emacs bản NS (bản chính thức, emacsformacosx, Homebrew). Bản "mac port" có lớp nhận chữ khác, chèn nguyên cả ký tự xoá.
+    private static func isEmacsNS(_ contents: String) -> Bool {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: contents + "MacOS")) ?? []
+        let found = names.filter { $0.hasPrefix("Emacs") }.map { search(URL(fileURLWithPath: contents + "MacOS/" + $0), for: ["ns-working-text", "mac-ts-active-input-overlay"]) }
+        return found.contains { $0.contains("ns-working-text") } && !found.contains { $0.contains("mac-ts-active-input-overlay") }
     }
 
     /// Tìm các chuỗi trong file, đọc theo từng khối 4 MB. Không map file vào bộ nhớ: file trên ổ ngoài bị ngắt, hay bị ghi đè

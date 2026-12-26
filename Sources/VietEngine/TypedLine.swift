@@ -36,6 +36,13 @@ struct TypedLine {
     /// Chữ đứng sau con trỏ, theo đúng thứ tự trên dòng.
     var ahead: String { String(String.UnicodeScalarView(after.reversed())) }
 
+    /// Bỏ mọi thứ từ ký tự thứ `count` tới con trỏ.
+    mutating func cut(to count: Int) {
+        guard count < line.count else { return }
+        line.removeLast(line.count - max(0, count))
+        while let last = words.last, last.end > line.count { words.removeLast() }
+    }
+
     mutating func clear() {
         line.removeAll(keepingCapacity: true)
         words.removeAll(keepingCapacity: true)

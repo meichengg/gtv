@@ -222,7 +222,12 @@ def load(dirs):
         if not found:
             print(f"!! không có results.json trong {d}")
         for path in found:
-            for r in json.load(open(path, encoding="utf-8")):
+            loaded = json.load(open(path, encoding="utf-8"))
+            for r in loaded:
+                if r.get("test") == "never-died" and not r.get("pass") and "bài thử tự tắt" not in (r.get("info") or ""):
+                    # Bài "lock-after-restart" tự tắt bộ gõ mỗi lần chạy: lượt cũ (trước khi run.py biết trừ) tính cả các lần ấy.
+                    own = sum(x.get("test") == "lock-after-restart" for x in loaded)
+                    r["pass"] = own > 0 and int(r.get("final") or 0) <= own
                 r["_run"] = d.rstrip("/").split("/")[-1]
                 r["_sieve"] = sieve
                 rows.append(r)
