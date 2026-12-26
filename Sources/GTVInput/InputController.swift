@@ -1687,6 +1687,15 @@ final class GTVInputController: IMKInputController {
         let chars = event.characters ?? ""
         let op = flags.isEmpty ? chars.first?.wholeNumberValue : nil
         DebugLog.write("LAB phím \(event.keyCode) \(chars.debugDescription) trước: \(state())")
+        if UserDefaults.standard.integer(forKey: "labProbeSet") == 2, let op {
+            // Tern: ký tự hai đơn vị UTF-16 mà shell coi là một chữ — thay trọn nó thì ô cho xoá bao nhiêu?
+            let sets: [Int: (String, NSRange)] = [1: ("\u{1D5D1}", none), 2: ("ỏ", NSRange(location: 0, length: 2)), 3: ("\u{1D5D1}\u{1D5D1}\u{1D5D1}", none), 4: ("ếu", NSRange(location: 0, length: 6)),
+                                                  5: ("\u{E0100}", none), 6: ("ữ", NSRange(location: 0, length: 2)), 7: ("\u{1F600}", none)]
+            guard let (text, range) = sets[op] else { return false }
+            client.insertText(text, replacementRange: range)
+            DebugLog.write("LAB lệnh bộ 2/\(op) sau: \(state())")
+            return true
+        }
         switch op {
         case 1: client.insertText("\u{7f}X", replacementRange: none)
         case 2: client.insertText("y\u{7f}\u{7f}X", replacementRange: none)

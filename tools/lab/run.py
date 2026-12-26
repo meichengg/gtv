@@ -1654,6 +1654,16 @@ def tern_probe(bid, rows):
             return got
         return act
 
+    if os.environ["TERNPROBE"] == "2":
+        # Ký tự hai đơn vị UTF-16 mà shell coi là một chữ: chèn n chữ như thế rồi thay trọn lần chèn thì Tern cho xoá 2n ký tự — sửa được chữ gõ từ trước ⌫? (`labProbeSet` 2.)
+        sh(["defaults", "write", d, "labProbeSet", "-int", "2"])
+        for name, keys in (("letter", "ho12"), ("three", "tieu34"), ("plane14", "mu56"), ("emoji", "ho72"), ("after-bs", "hoc{BS}12"), ("after-left", "ho x{LEFT}{LEFT}12")):
+            row(f"set2-raw-{name}", raw("legacy", keys))
+            row(f"set2-kitty-{name}", raw("kitty", keys))
+            row(f"set2-shell-{name}", shell(keys))
+        sh(["defaults", "delete", d, "labProbeSet"])
+        probing(False)
+        return
     # Lần chèn gần nhất còn nhớ gì sau ⌫, ←, và sau hai lần thay liền nhau (đọc `sel` ở phím kế tiếp trong trace).
     for name, keys in (("chunk-bs", "abc4{BS}d "), ("chunk-left", "abc4{LEFT}d "), ("last-twice", "abc33 d "), ("chunk-tail-twice", "abc455 d ")):
         row(f"raw-{name}", raw("legacy", keys))
@@ -3897,6 +3907,8 @@ def main():
             shot(f"{key}-opened")
             if key == "tern" and os.environ.get("TERNPROBE"):
                 tern_probe(bid, results)
+                if os.environ["TERNPROBE"] == "2":
+                    continue
             for counter_mode in counter_modes:
                 suffix = set_counter_mode(counter_mode)
                 part = []
