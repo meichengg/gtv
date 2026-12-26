@@ -71,4 +71,17 @@ struct InsertEvidence {
     /// Ở chế độ lệnh của vim các chữ này không bao giờ đẩy con trỏ sang phải đúng một ô: lệnh chờ thêm phím, xoá, sang chế độ chèn tại chỗ, lùi, lên xuống. Còn
     /// l, a, p, e, w (và dấu cách) thì có.
     private static let telling = Set("bcdfghijkmnoqrstuvxyzBCDFHJKMNOQRSTUVXYZ123456789")
+
+    /// `line`: những gì đã gõ từ đầu dòng, mỗi chữ đều đã đẩy con trỏ đúng một ô. Từ ký tự thứ mấy trở đi thì chắc chắn là chữ ĐÃ VÀO dòng? Ở chế độ lệnh của vim, "a", "A", "I" cũng có thể
+    /// đẩy con trỏ một ô rồi mới sang chế độ chèn: chúng, và các phím lùi tới trước chúng, có thể là lệnh. "l", "e", "w", "p" thì ở lại chế độ lệnh, mà ở đó chữ kế tiếp trong `telling`
+    /// không bao giờ đẩy con trỏ một ô: chữ ấy đã đẩy được thì chúng cũng là chữ.
+    static func firstText(in line: String) -> Int {
+        var at = 0
+        for (i, ch) in line.enumerated() {
+            let base = ch == "đ" ? "d" : ch == "Đ" ? "D" : ch.unicodeScalars.first.flatMap { String($0).decomposedStringWithCanonicalMapping.unicodeScalars.first }.map(Character.init) ?? ch
+            if telling.contains(base) { break }
+            if "aAI".contains(base) { at = i + 1 }
+        }
+        return at
+    }
 }

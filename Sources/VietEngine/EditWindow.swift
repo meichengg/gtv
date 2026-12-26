@@ -17,5 +17,13 @@ public enum EditWindow {
     static let blanks = "\u{200B}\u{200B}"
 
     /// Ô đang cho thấy đúng hai ký tự giữ chỗ ấy (con trỏ, và tối đa ba đơn vị đầu ô).
-    public static func shows(caret: Int, length: Int, head: String?) -> Bool { caret == 1 && length == 0 && head == blanks }
+    /// `seen`: ở phím trước ô này đã là ô ấy. Trang chậm hơn tay gõ thì Gecko còn đang báo lúc giữa chừng của chính lần sửa trước — vùng thay vừa được chọn, con trỏ chưa về giữa:
+    /// chữ vẫn là hai ký tự ấy thì vẫn là ô ấy. (1.16.0 tưởng đã sang ô khác nên sửa theo kiểu ô thường: "tuyeêệt".)
+    public static func shows(caret: Int, length: Int, head: String?, seen: Bool = false) -> Bool {
+        head == blanks && (caret == 1 && length == 0 || seen && (0...2).contains(caret) && (0...2 - caret).contains(length))
+    }
+
+    /// Chỗ bắt đầu của vùng thay (dài 1) cho lần sửa kế tiếp ở Gecko, khi nó đang nhớ vùng chọn (`location`, `length`). Vùng thay trùng vùng ấy thì Gecko không bảo trang chọn lại,
+    /// chỉ chèn chữ — mà trang thì đã qua vùng đó rồi: chữ rơi vào con trỏ, thành thừa. Với trang, chọn ký tự giữ chỗ nào cũng là "ký tự ngay trước con trỏ của tài liệu".
+    public static func editStart(location: Int, length: Int) -> Int { location == 0 && length == 1 ? 1 : 0 }
 }
