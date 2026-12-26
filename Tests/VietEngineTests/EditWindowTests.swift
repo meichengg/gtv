@@ -97,6 +97,23 @@ final class EditWindowTests: XCTestCase {
         XCTAssertFalse(EditWindow.shows(caret: 1, length: 0, head: nil))
     }
 
+    /// Trang chậm (Zen, LibreWolf trên máy người dùng, 27/12/2026: trang bận 60 ms mỗi phím, tay gõ 40 ms): vùng Gecko đang nhớ là của chính lần sửa trước. Vẫn là ô ấy, và lần
+    /// sửa kế tiếp không được dùng lại đúng vùng ấy.
+    func testOwnEditStillPassing() {
+        let blanks = "\u{200B}\u{200B}"
+        for (caret, length) in [(0, 1), (1, 1), (0, 2), (0, 0), (2, 0), (1, 0)] {
+            XCTAssertTrue(EditWindow.shows(caret: caret, length: length, head: blanks, seen: true), "\(caret) \(length)")
+            XCTAssertEqual(EditWindow.shows(caret: caret, length: length, head: blanks, seen: false), caret == 1 && length == 0, "\(caret) \(length)")
+            for head in ["\u{200B}a", "a\u{200B}", "_", "", nil] { XCTAssertFalse(EditWindow.shows(caret: caret, length: length, head: head, seen: true), "\(caret) \(length)") }
+        }
+        XCTAssertFalse(EditWindow.shows(caret: 2, length: 1, head: blanks, seen: true))
+        XCTAssertFalse(EditWindow.shows(caret: Int.max, length: 0, head: blanks, seen: true))
+        for (now, want) in [((0, 1), 1), ((1, 1), 0), ((1, 0), 0), ((0, 0), 0), ((0, 2), 0), ((Int.max, 0), 0)] {
+            XCTAssertEqual(EditWindow.editStart(location: now.0, length: now.1), want, "\(now)")
+            XCTAssertFalse(now == (want, 1), "\(now)")
+        }
+    }
+
     /// Các câu gõ thật, và mọi thao tác ⌫ / mũi tên / đổi dấu của bảng chung: chữ trong tài liệu đúng, không ký tự lạ.
     func testTypingInDocs() {
         let rows: [(InputMethod, String, String)] = [
