@@ -5,6 +5,7 @@ REPO="$(cd "$(dirname "$0")/../.." && pwd)"; W="${GTV_WORK:-$REPO/build/local}";
 ID=com.gtv.inputmethod.GTVLab; APP="$HOME/Library/Input Methods/GTVLab.app"; IS="$W/local/may/is"
 mkdir -p "$W/local/may"
 [ "$IS" -nt "$REPO/tools/lab/is.swift" ] || swiftc -O -o "$IS" "$REPO/tools/lab/is.swift"
+[ "$W/local/may/drv" -nt "$REPO/tools/lab/driver.swift" ] || swiftc -O -o "$W/local/may/drv" "$REPO/tools/lab/driver.swift"
 pkill -x GTVLabInput 2>/dev/null || true
 if [ "${1:-}" = remove ]; then
   "$IS" disable "$ID.vi" || true; "$IS" disable "$ID.en" || true; "$IS" disable "$ID" || true

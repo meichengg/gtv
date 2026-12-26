@@ -570,6 +570,116 @@ final class GeckoSwallowWatchTests: XCTestCase {
         XCTAssertNil(letter(&r, eager: true, at: 1.3), "trang chậm thì ô nào của nó cũng chậm")
     }
 
+    /// Bằng chứng CHẮC (chữ dò hiện ra một mình rồi mất, mà chữ gõ trước nó cũng không có ở đó) sống qua ⏎, lúc nghỉ và click: ở Gecko chưa gắn lại bộ gõ thì vẫn là ô ấy. Trang chậm
+    /// mà cứ đòi chứng minh lại ở mỗi dòng thì mọi dòng sau ⏎ đầu tiên nằm nguyên phím (fx.sh, 26/12/2026).
+    func testSolidProofOutlivesEnter() {
+        func proven(earlier: Bool) -> GeckoSwallowWatch {
+            var w = GeckoSwallowWatch()
+            if earlier { XCTAssertNil(letter(&w, "x", at: 0.8)) }
+            XCTAssertNotNil(letter(&w, "i", eager: true, at: 1))
+            w.probeCommitted()
+            XCTAssertNil(w.read(head: "i"))
+            XCTAssertEqual(w.read(head: ""), .swallow)
+            w.keyBegan(cacheEmpty: true, now: 1.1); XCTAssertTrue(w.swallowed)
+            return w
+        }
+        for earlier in [true, false] {
+            for what in ["⏎", "nghỉ", "click"] {
+                var w = proven(earlier: earlier)
+                if what == "⏎" { w.keyEnded(.lineEnd, now: 1.1) } else { w.keyEnded(.rawText, letter: true, now: 1.1) }
+                if what == "click" { w.disturbed(now: 1.2) }
+                w.keyBegan(cacheEmpty: true, now: what == "nghỉ" ? 9 : 1.4)
+                XCTAssertEqual(w.swallowed, earlier, "\(what), chữ gõ trước: \(earlier)")
+                // Ô hoá ra giữ chữ: hết ngay, và không quay lại sau ⏎.
+                w.keyEnded(.rawText, letter: true, now: 1.4)
+                w.keyBegan(cacheEmpty: false, now: 9.2); XCTAssertFalse(w.swallowed)
+                w.keyEnded(.lineEnd, now: 9.2)
+                w.keyBegan(cacheEmpty: true, now: 9.4); XCTAssertFalse(w.swallowed, what)
+            }
+            var w = proven(earlier: earlier)
+            w.keyEnded(.lineEnd, now: 1.1)
+            w.reattached()
+            w.keyBegan(cacheEmpty: true, now: 1.4); XCTAssertFalse(w.swallowed, "focus sang ô khác")
+        }
+    }
+
+    /// Con trỏ đang ở chỗ trình duyệt tự tính mà về đầu ô trong khi ô vẫn trống, giữa chừng chỉ có chữ được gõ: trang đã nhận một phần soạn rồi bỏ nó. ⏎, ⌫, click thì không nói lên gì.
+    func testCaretReturningWithoutAProbe() {
+        for between in ["chữ", "⏎", "click", "⌫"] {
+            var w = GeckoSwallowWatch()
+            w.keyBegan(cacheEmpty: true, caretAhead: false, now: 1); w.keyEnded(.rawText, letter: true, now: 1)
+            w.keyBegan(cacheEmpty: true, caretAhead: true, now: 1.1)
+            w.keyEnded(between == "⏎" ? .lineEnd : between == "⌫" ? .keepsFocus : .rawText, letter: between == "chữ", unseen: between == "click", emptier: between == "⏎" || between == "⌫", now: 1.1)
+            XCTAssertEqual(w.keyBegan(cacheEmpty: true, caretAhead: false, now: 1.2), between == "chữ" ? .swallow : nil, between)
+        }
+        var kept = GeckoSwallowWatch()
+        kept.keyBegan(cacheEmpty: false, now: 1); kept.keyEnded(.rawText, letter: true, now: 1)
+        kept.keyBegan(cacheEmpty: true, caretAhead: true, now: 1.1); kept.keyEnded(.rawText, letter: true, now: 1.1)
+        XCTAssertNil(kept.keyBegan(cacheEmpty: true, caretAhead: false, now: 1.2), "ô đã cho thấy chữ")
+    }
+
+    /// Trang chậm hơn tay gõ thì không lần dò nào trong lúc gõ kịp thấy gì: tay nghỉ giữa dòng, ở ô đã nhận một lần sửa đúng cả hai khả năng, thì dò lúc ấy — mỗi dòng nhiều nhất ba lần,
+    /// lần sau để lâu hơn. Ô nào chỉ cần MỘT dấu hiệu là ô thường (đã cho thấy chữ, vừa có việc làm rỗng ô, con trỏ do trang báo) thì không.
+    func testRestProbe() {
+        func slow(_ change: (inout GeckoSwallowWatch) -> Void = { _ in }) -> GeckoSwallowWatch {
+            var w = GeckoSwallowWatch()
+            w.keyBegan(cacheEmpty: true, caretAhead: false, now: 1); w.keyEnded(.rawText, letter: true, now: 1)
+            w.keyBegan(cacheEmpty: true, now: 1.1); w.replacedBothWays(at: 0, length: 1, marks: "x\u{7F}\u{7F}", with: "đ"); w.keyEnded(.chunk, now: 1.1)
+            XCTAssertNil(w.restProbe(caretAhead: true, now: 1.3), "chưa lần dò nào hụt: không có lý do gì để nghĩ trang chậm")
+            w.keyBegan(cacheEmpty: true, caretAhead: true, now: 1.4)
+            XCTAssertNotNil(w.probeWanted("a", eager: false, now: 1.4)); w.keyEnded(.rawText, letter: true, now: 1.4)
+            w.probeCommitted()
+            for _ in GeckoSwallowWatch.readSteps { XCTAssertNil(w.read(head: nil, caretAhead: true)) }
+            w.readsEnded(now: 1.45)
+            change(&w)
+            return w
+        }
+        var w = slow()
+        for (n, dwell) in GeckoSwallowWatch.restDwell.enumerated() {
+            XCTAssertEqual(w.restTries, n)
+            XCTAssertEqual(w.restProbe(caretAhead: true, now: 1.7 + Double(n)), dwell)
+            XCTAssertTrue(w.probing)
+            w.probeCommitted()
+            XCTAssertNil(w.read(head: nil, caretAhead: true))
+            w.readsEnded(now: 1.8 + Double(n))
+        }
+        XCTAssertNil(w.restProbe(caretAhead: true, now: 5), "ba lần là thôi")
+        // Trang nhận ký tự ấy một mình rồi ô rỗng lại: nuốt phím. Có chữ khác: ô giữ chữ.
+        w = slow(); XCTAssertNotNil(w.restProbe(caretAhead: true, now: 1.7)); w.probeCommitted()
+        XCTAssertEqual(w.read(head: "", caretAhead: false), .swallow)
+        w = slow(); XCTAssertNotNil(w.restProbe(caretAhead: true, now: 1.7)); w.probeCommitted()
+        XCTAssertNil(w.read(head: GeckoSwallowWatch.blankOwn))
+        XCTAssertEqual(w.read(head: ""), .swallow)
+        w = slow(); XCTAssertNotNil(w.restProbe(caretAhead: true, now: 1.7)); w.probeCommitted()
+        XCTAssertEqual(w.read(head: "đa"), .keeping)
+        XCTAssertNil(w.restProbe(caretAhead: true, now: 3))
+        for caret in [false, nil] as [Bool?] { w = slow(); XCTAssertNil(w.restProbe(caretAhead: caret, now: 1.7), "\(String(describing: caret))") }
+        w = slow { $0.keyBegan(cacheEmpty: false, now: 1.6); $0.keyEnded(.rawText, letter: true, now: 1.6) }
+        XCTAssertNil(w.restProbe(caretAhead: true, now: 2), "ô đã cho thấy chữ")
+        w = slow { $0.keyBegan(cacheEmpty: true, now: 1.6); $0.keyEnded(.lineEnd, now: 1.6) }
+        XCTAssertNil(w.restProbe(caretAhead: true, now: 2), "⏎ có thể vừa làm rỗng một ô chat")
+        w = slow { $0.reattached() }
+        XCTAssertNil(w.restProbe(caretAhead: true, now: 2), "focus sang ô khác")
+    }
+
+    /// Ký tự không bề rộng của phần dọn một lần sửa trước, trang chậm giờ mới báo, là của bộ gõ: không phải chữ ô giữ lại ("đăngẳng" ở fx.sh, trang mất 80 ms mỗi phím).
+    func testOwnBlankIsNotKeptText() {
+        for blank in ["\u{200B}", "\u{200B}\u{200B}"] {
+            var w = GeckoSwallowWatch()
+            XCTAssertNotNil(letter(&w, "a", eager: true, at: 1))
+            w.probeCommitted()
+            XCTAssertNil(w.read(head: blank))
+            XCTAssertTrue(w.reading, "đọc tiếp")
+            XCTAssertNil(w.read(head: "a"))
+            XCTAssertEqual(w.read(head: ""), .swallow)
+            var v = GeckoSwallowWatch()
+            XCTAssertNotNil(letter(&v, "a", eager: true, at: 1))
+            v.probeCommitted()
+            XCTAssertNil(v.read(head: blank))
+            XCTAssertEqual(v.read(head: "\u{200B}đ"), .keeping, "có chữ đi cùng: ô giữ chữ")
+        }
+    }
+
     func testAbandoned() {
         var w = GeckoSwallowWatch()
         XCTAssertNotNil(letter(&w, eager: true, at: 1))
@@ -2149,6 +2259,31 @@ final class GeckoWebPageTerminalTests: XCTestCase {
                 }
             }
         }
+    }
+
+    /// ⏎ ngay sau một từ tiếng Anh: Gecko đưa ⏎ cho terminal trước mọi chữ bộ gõ chèn trong cùng phím, nên từ phải trở lại các phím đã gõ TRƯỚC ⏎ ("user" ra "ủe" tới 1.16.0).
+    func testEnglishWordThenReturn() {
+        for (keys, want) in [("xin user⏎chaof ", "xin user⏎chào "), ("git status⏎", "git status⏎"), ("yes⏎", "yes⏎"), ("way⏎", "way⏎"), ("swap⏎", "swap⏎"), ("choose⏎", "choose⏎"), ("affair⏎", "affair⏎"),
+                             ("xin users⏎", "xin users⏎"), ("sure⌫⌫⌫⌫cure⏎", "cure⏎"), ("user⌫⌫⌫⌫ddi⏎", "đi⏎"), ("user⌫s⏎", "uses⏎"), ("user⌫⌫⏎", "ú⏎"), ("user⌫⌫⌫owngs⏎", "ướng⏎"), ("tieengs⏎", "tiếng⏎"), ("cheese⌫⌫⌫⌫aof⏎", "chào⏎"),
+                             ("tiesng⏎", "tiesng⏎"), ("chieuf⏎", "chieuf⏎"), ("chieefu⏎", "chiều⏎"), ("xin chaof⏎", "xin chào⏎")] {
+            for ms in [80.0, 130] {
+                let page = GeckoPage(.telex, swallow: true, lag: 0.004, busy: 0.004)
+                page.type("xin baj ", ms: ms); page.pause(400)
+                page.type(keys, ms: ms)
+                page.finish()
+                XCTAssertTrue(page.verdicts.contains(.swallow), keys)
+                XCTAssertEqual(page.lines.map { $0 + "⏎" }.joined() + page.line, "xin bạ " + want, "\(keys) nhịp \(ms)")
+            }
+        }
+    }
+
+    /// Các trạng thái giữa chừng của chữ tiếng Việt không bị trả về phím gõ.
+    func testEndsRaw() {
+        func state(_ keys: String, _ m: InputMethod = .telex) -> Bool { let e = Engine(options: EngineOptions(method: m)); for c in keys { _ = e.process(c) }; return e.endsRaw }
+        for keys in ["user", "yes", "way", "swap", "choose", "cursor", "two⌫", "affair", "sure", "wo", "we", "kings"].map({ $0.replacingOccurrences(of: "⌫", with: "") }) where keys != "two" && keys != "wo" { XCTAssertTrue(state(keys), keys) }
+        for keys in ["tiee", "tiees", "ties", "chieef", "chief".replacingOccurrences(of: "f", with: ""), "nguwow", "nguwowf", "tuw", "tuwow", "uow", "huow", "thuowr", "ddieej", "nghieej", "quyeef", "khuyeen", "hoaf", "tooi", "aw", "aa", "ddaw", "hoaw", "xuaa", "gif", "quas", "rooif", "yee", "yees", "two", "hienr"] { XCTAssertFalse(state(keys), keys) }
+        for keys in ["tie6", "tie61", "tie1", "d9u7", "ngu7o72", "nguo7", "d9ie6", "hoa8", "xua6", "quye6", "ye6", "ye61", "a1", "hue6"] { XCTAssertFalse(state(keys, .vni), keys) }
+        for keys in ["king1", "room1"] { XCTAssertTrue(state(keys, .vni), keys) }
     }
 
     /// Soi một trường hợp (chỉ chạy khi có biến môi trường GTV_DBG): in từng trạng thái của trang và nhật ký phiên gõ.
