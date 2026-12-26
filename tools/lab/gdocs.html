@@ -1,0 +1,153 @@
+<!doctype html><meta charset="utf-8"><title>GTV Lab gdocs</title>
+<style>body{font:16px system-ui;margin:16px}#doc{font:22px Menlo;white-space:pre-wrap;border:1px solid #999;min-height:220px;padding:12px}#doc b{border-left:2px solid #06f;margin-left:-1px}</style>
+<p>Bản sao cách Google Docs / Slides nhận chữ. <span id="how"></span></p><div id="doc"></div>
+<script>
+// Viết lại (không chép) theo cách mã nhập liệu công khai của trang thật chạy, đọc ngày 26/12/2026 — chưa phải trang thật:
+//  · Chromium: EditContext. Lúc đầu nó chỉ chứa "_", con trỏ ở sau; một lần nhập thay (0,1) là thay ký tự ngay trước con trỏ của tài liệu. Bộ gõ chèn chữ ở
+//    một phím mà trang thấy là 229 thì từ đó trang phơi cả đoạn văn ra như một ô thường.
+//  · Gecko, WebKit: một contenteditable ẩn luôn chứa hai ký tự không bề rộng, con trỏ ở giữa. Vùng chọn của nó thành một khoảng (bộ gõ chèn kèm vùng
+//    thay — như lúc giữ phím chọn chữ có dấu) thì trang thay ký tự ngay trước con trỏ của tài liệu.
+//  · Phím in được lấy ở keypress; ⌫, ⏎, mũi tên trang tự làm ngay ở keydown, dù bộ gõ có giữ phím lại. Chữ nhận vào bị lọc ký tự điều khiển và vùng dùng riêng
+//    U+E000…U+F8FF; U+007F thì không.
+// ?defer=1: ô ẩn được đặt lại ở lượt sau, không phải ngay trong lúc xử lý phím. ?slow=N: trang bận N ms ở mỗi phím. ?noec=1: ép nhánh contenteditable. ?ev=1: ghi mọi sự kiện.
+// ?fresh=1: mỗi bài bắt đầu như trang vừa tải (Chromium: chưa phơi đoạn văn nào ra).
+const q = new URLSearchParams(location.search), mac = /Macintosh/.test(navigator.userAgent);
+const chromium = +((navigator.userAgentData?.brands || []).find(b => b.brand == 'Chromium')?.version || 0);
+const useEC = 'EditContext' in window && (!mac || !chromium || chromium >= 118) && !q.get('noec');
+const post = (to, body) => fetch(to, {method: 'POST', body});
+let D = '\u0003\n', caret = 1, sel = null, composing = null, H, target, log = [], TL = [], held = false;
+const text = () => D.slice(1, -1).replace(/\n/g, '\u23ce');
+const strip = s => s.replace(/[\x00-\x08\x0c-\x1f\ue000-\uf8ff]/g, '');
+const seg = new Intl.Segmenter(undefined, {granularity: 'grapheme'});
+const prevCluster = c => { let last = 1; for (const s of seg.segment(D.slice(1, c))) last = 1 + s.index; return last };
+const show = v => v == null ? v : JSON.parse(JSON.stringify(v).replace(/[\u200b\u007f\ue000-\uf8ff]/g, c => '<' + c.charCodeAt(0).toString(16) + '>'));
+const note = (k, x) => { if (q.get('ev')) log.push(JSON.stringify({t: Math.round(performance.now() * 10) / 10, type: k, data: show(x)})) };
+if (q.get('ev')) setInterval(() => { if (log.length) { post('/ev', log.join('\n') + '\n'); log = [] } }, 60);
+let sent, tellCaret = () => {};
+function send() { const v = text(); if (v === sent) return; sent = v; TL.push([Date.now(), v]); post('/t', v) }
+function draw() {
+  const esc = s => s.replace(/[&<]/g, c => c == '&' ? '&amp;' : '&lt;'), t = D.slice(1, -1), c = caret - 1;
+  const u = composing && composing.len ? [composing.at - 1, composing.at - 1 + composing.len] : null;
+  doc.innerHTML = u ? esc(t.slice(0, u[0])) + '<u>' + esc(t.slice(...u)) + '</u>' + esc(t.slice(u[1])) : esc(t.slice(0, c)) + '<b></b>' + esc(t.slice(c));
+  if (u) requestAnimationFrame(() => { if (composing && composing.len) post('/note', 'gạch chân: ' + D.slice(composing.at, composing.at + composing.len)) });   // còn đang soạn lúc vẽ: người dùng thấy
+  send(); tellCaret();
+}
+const slow = +q.get('slow') || 0, work = () => { if (slow) { const e = performance.now() + slow; while (performance.now() < e); } };
+let onSelection = () => {};
+function setCaret(c) { caret = Math.max(1, Math.min(c, D.length - 1)); sel = null; draw(); q.get('defer') ? setTimeout(() => onSelection(), 0) : onSelection() }
+// Chữ `t` vào chỗ `at`, thay vùng [r.start, r.end] (tính cả hai đầu) nếu có; trả về chỗ con trỏ mới.
+function put(t, at, r) { note('vào tài liệu', [t, at, r]); D = r ? D.slice(0, r.start) + t + D.slice(r.end + 1) : D.slice(0, at) + t + D.slice(at); return (r ? r.start : at) + t.length }
+const frame = document.createElement('iframe');
+frame.style.cssText = 'position:absolute;top:-1px;left:0;width:625px;height:1px;opacity:0;border:0';
+document.body.appendChild(frame);
+const W = frame.contentWindow, HD = frame.contentDocument;
+if (mac && navigator.userAgent.includes('Gecko/')) { HD.open(); HD.write('<!doctype html><body></body>'); HD.close() }
+function focusTarget() { W.focus(); H.focus({preventScroll: true}); target.focused() }
+function start() {
+  H = HD.body; H.contentEditable = true; H.spellcheck = false; H.setAttribute('role', 'textbox'); H.setAttribute('aria-label', 'Document content');
+  target = useEC ? editContext() : hidden();
+  HD.addEventListener('keydown', keydown); HD.addEventListener('keypress', keypress);
+  how.textContent = useEC ? 'EditContext' : 'ô ẩn hai ký tự rỗng';
+  addEventListener('mousedown', e => {
+    e.preventDefault(); focusTarget();
+    const p = document.caretPositionFromPoint?.(e.clientX, e.clientY) || document.caretRangeFromPoint?.(e.clientX, e.clientY), n = p && (p.offsetNode || p.startContainer);
+    if (!n || !doc.contains(n) || n == doc) return;
+    let i = 0; for (const c of doc.childNodes) { if (c === n || c.contains(n)) { i += p.offset ?? p.startOffset; break } i += c.textContent.length }
+    setCaret(1 + i);
+  });
+  focusTarget(); draw(); onSelection();
+}
+function keydown(e) {
+  work(); note('keydown', [e.key, e.keyCode]); target.keydown(e);
+  if (e.keyCode == 229 || e.metaKey || e.ctrlKey) return;
+  const k = e.key; let done = true;
+  if (k == 'Backspace') { if (caret > 1) { const p = prevCluster(caret); D = D.slice(0, p) + D.slice(caret); setCaret(p) } }
+  else if (k == 'Enter') { D = D.slice(0, caret) + '\n' + D.slice(caret); setCaret(caret + 1) }
+  else if (k == 'ArrowLeft') setCaret(prevCluster(caret));
+  else if (k == 'ArrowRight') { const s = [...seg.segment(D.slice(caret, -1))][0]; setCaret(caret + (s ? s.segment.length : 0)) }
+  else if (k == 'Home') setCaret(D.lastIndexOf('\n', caret - 1) + 1 || 1);
+  else if (k == 'End') setCaret(D.indexOf('\n', caret));
+  else done = false;
+  if (done) e.preventDefault();
+}
+function keypress(e) {
+  note('keypress', [e.charCode, e.keyCode]);
+  if (e.metaKey || e.ctrlKey) return;
+  if (e.charCode >= 32) { D = D.slice(0, caret) + String.fromCharCode(e.charCode) + D.slice(caret); setCaret(caret + 1) }
+  e.preventDefault();
+}
+function hidden() {
+  const reset = () => {
+    if (H.textContent != '\u200b\u200b') H.textContent = '\u200b\u200b';
+    const r = HD.createRange(), s = W.getSelection(); r.setStart(H.firstChild, 1); r.collapse(true); s.removeAllRanges(); s.addRange(r);
+  };
+  let data = '', range = null;
+  const grab = () => {
+    const s = W.getSelection(); note('vùng chọn ẩn', [s.type, s.anchorOffset, s.focusOffset]);
+    if (sel || s.type != 'Range') return;
+    const p = prevCluster(caret); if (p < caret) sel = {start: p, end: caret - 1};
+  };
+  const begin = () => { grab(); composing = {at: sel ? sel.start : caret, len: 0}; range = sel; sel = null; data = '' };
+  const update = t => { if (!composing) begin(); const end = put(t, composing.at, range); composing.len = t.length; range = t.length ? {start: composing.at, end: composing.at + t.length - 1} : null; data = t; caret = end; draw() };
+  const words = e => e.data ? strip(e.data.replace(/\xa0|[ \t]+/g, ' ')) : '';
+  HD.addEventListener('compositionstart', () => { note('compositionstart'); begin() });
+  HD.addEventListener('compositionupdate', e => { note('compositionupdate', e.data); update(words(e)) });
+  HD.addEventListener('compositionend', e => {
+    note('compositionend', e.data); const t = words(e); if (t != data || !composing) update(t);
+    const at = composing.at + data.length; composing = null; range = null; data = ''; setCaret(at); reset();
+  });
+  HD.addEventListener('beforeinput', e => {
+    note('beforeinput', [e.inputType, e.data]);
+    if (!['insertText', 'insertReplacementText'].includes(e.inputType)) return;
+    const d = e.data ?? e.dataTransfer?.getData('text/plain'); e.preventDefault();
+    if (d) { grab(); const end = put(strip(d), caret, sel); sel = null; setCaret(end) }
+  });
+  onSelection = () => { if (!composing) reset() };
+  return {keydown() {}, focused: reset, fresh() {}};
+}
+function editContext() {
+  const ec = new EditContext(); let full = false, live = false, was229 = false, from = 0, size = 0;
+  H.editContext = ec;
+  const hold = () => { ec.updateText(0, ec.text.length, '_'); ec.updateSelection(1, 1) };
+  const base = () => (live || full) ? from : caret - 1;
+  const mirror = () => {
+    const p = D.lastIndexOf('\n', caret - 1) + 1 || 1, e = D.indexOf('\n', caret); let g, f;
+    if (full) { let h = p; for (let k = 0; k < 5 && D[h - 1] == '\n'; k++) h = D.lastIndexOf('\n', h - 2) + 1 || 1; g = Math.max(h, p - 600); f = Math.min(D.length - 1, e + 600) }
+    else { g = Math.max(caret - 1, p); f = Math.min(caret + 50, e) }
+    const t = D.slice(g, f); from = g; size = t.length; ec.updateText(0, ec.text.length, t); ec.updateSelection(caret - g, caret - g);
+  };
+  ec.addEventListener('textupdate', e => {
+    note('textupdate', [e.updateRangeStart, e.updateRangeEnd, e.text, live, was229]);
+    const g = base(), h = (live || full) ? size : 1, k = g + e.updateRangeStart, l = g + e.updateRangeEnd - 1;
+    if (k < 1 || k < g || k > g + h || l > g + h - 1) return note('ngoài vùng');
+    const p = l >= k ? {start: k, end: l} : null, t = strip(e.text), r = t.length > 0 || p;
+    if (live) { put(t, k, p); composing = {at: k, len: t.length}; size = ec.text.length; caret = g + e.selectionStart; draw(); return }
+    if (r) caret = put(t, k, p);
+    if (was229 && !full) { full = true; note('từ đây phơi cả đoạn văn'); draw(); mirror(); return }
+    if (!full) { hold(); draw(); return }
+    size = ec.text.length; caret = g + e.selectionStart; draw(); if (r) mirror();
+  });
+  // Chỗ con trỏ của tài liệu, báo cho trình duyệt nhiều nhất 100 ms một lần (mã của trang: `updateSelectionBounds` qua một bộ hãm nhịp).
+  let due = 0;
+  tellCaret = () => { if (due) return; due = setTimeout(() => { due = 0; const b = doc.querySelector('b'); if (b) { const r = b.getBoundingClientRect(); ec.updateControlBounds?.(doc.getBoundingClientRect()); ec.updateSelectionBounds(new DOMRect(r.x, r.y, 1, r.height)) } }, 100) };
+  ec.addEventListener('compositionstart', () => { note('compositionstart'); mirror(); live = true });
+  ec.addEventListener('compositionend', () => { note('compositionend'); caret = base() + ec.selectionEnd; live = false; composing = null; if (!full) hold(); draw() });
+  onSelection = () => { if (!live) full ? mirror() : hold() };
+  return {keydown: e => was229 = e.keyCode == 229, focused: () => full ? mirror() : hold(), fresh: () => { full = live = was229 = false }};
+}
+// Lệnh của máy chủ thử (như trang chung của run.py); "clear:<json>" đặt sẵn chữ và chỗ con trỏ.
+async function serve() {
+  for (;;) {
+    try {
+      const c = await (await fetch('/cmd')).text();
+      if (c == 'clear' || c.startsWith('clear:')) { const s = c.length > 5 ? JSON.parse(c.slice(6)) : {}; D = '\u0003' + (s.text || '') + '\n'; composing = null; if (q.get('fresh')) target.fresh(); setCaret(D.length - 1 - (s.back || 0)); sent = undefined; if (!held) focusTarget(); send() }
+      else if (c == 'sync') { const tl = JSON.stringify(TL); TL = []; await post('/tl', tl); post('/t?sync=1', text()) }
+      else if (c == 'blur') { held = true; H.blur(); frame.blur() }
+      else if (c == 'refocus') { held = false; focusTarget() }
+      else if (!held && (document.activeElement !== frame || HD.activeElement !== H)) focusTarget();
+    } catch (e) {}
+    await new Promise(r => setTimeout(r, 100));
+  }
+}
+setTimeout(() => { start(); serve(); post('/ready', how.textContent + ' · ' + navigator.userAgent) }, 300);
+</script>
