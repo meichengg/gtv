@@ -519,4 +519,36 @@ final class ModeGuardTests: XCTestCase {
         XCTAssertEqual(proof.judge(published: { $0 < 10.2 ? UInt32.max : 1 }, received: [10.2, 10.4], modifierAfter: false).verdict, .clean)
         XCTAssertEqual(proof.judge(published: { $0 < 10.2 ? UInt32.max : 1 }, received: [10.2], modifierAfter: false).verdict, .dirty)
     }
+
+    /// Ô mật khẩu đẩy máy sang ABC: đợi hết ô mật khẩu; macOS tự trả lại thì thôi, không trả thì GTV tự về.
+    func testKeyboardLeftBehindByAPasswordField() {
+        var k = SourceKeeper()
+        k.sourceChanged(to: .keyboard, pushed: true)
+        for i in 0..<40 { XCTAssertFalse(k.look(busy: true, at: Double(i) * 0.25), "còn trong ô mật khẩu") }
+        XCTAssertFalse(k.look(busy: false, at: 10))
+        XCTAssertFalse(k.look(busy: false, at: 10.25))
+        XCTAssertTrue(k.look(busy: false, at: 10.5))
+        k.sourceChanged(to: .gtv, pushed: false)
+        XCTAssertFalse(k.watching)
+        XCTAssertFalse(k.look(busy: false, at: 20))
+        // Người dùng tự chọn ABC (không khoá), hay tự chọn một bộ gõ khác: không giành lại.
+        k.sourceChanged(to: .keyboard, pushed: false)
+        for i in 0..<20 { XCTAssertFalse(k.look(busy: false, at: 30 + Double(i))) }
+        k.sourceChanged(to: .keyboard, pushed: true)
+        k.sourceChanged(to: .otherMethod, pushed: true)
+        for i in 0..<20 { XCTAssertFalse(k.look(busy: false, at: 60 + Double(i))) }
+    }
+
+    /// Chỗ đang đứng không nhận bộ gõ nào: thử vài lần rồi thôi, sang chỗ khác thì thử lại.
+    func testKeeperNeverFightsForever() {
+        var k = SourceKeeper(), returned = 0
+        for i in 0..<80 {
+            k.sourceChanged(to: .keyboard, pushed: true)
+            for j in 0..<4 where k.look(busy: false, at: Double(i * 4 + j) * 0.25 * 0.2) { returned += 1 }
+        }
+        XCTAssertTrue(returned <= 9, "\(returned)")
+        k.moved()
+        k.sourceChanged(to: .keyboard, pushed: true)
+        XCTAssertFalse(k.look(busy: false, at: 100)); XCTAssertTrue(k.look(busy: false, at: 100.5))
+    }
 }
