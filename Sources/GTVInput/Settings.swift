@@ -69,6 +69,10 @@ final class Settings {
     var playSwitchSound: Bool {
         didSet { defaults.set(playSwitchSound, forKey: "playSwitchSound") }
     }
+    /// Khoá ở Tiếng Việt: không phím tắt, ứng dụng hay hệ thống nào đưa GTV sang tiếng Anh được (`Modes.locked`).
+    var vietnameseLock: Bool {
+        didSet { defaults.set(vietnameseLock, forKey: "vietnameseLock"); Modes.shared.lockChanged(); changed() }
+    }
     /// GTV.app nằm trong "Mở khi đăng nhập": khi đăng nhập tự chọn GTV nếu đang ở bộ gõ khác.
     /// Gán (kể cả gán lại giá trị cũ) là người dùng vừa chọn trong menu: GTV.app đăng ký / gỡ mục đăng nhập, hoặc mở Cài
     /// đặt hệ thống nếu người dùng đã tắt nó ở đó.
@@ -166,6 +170,7 @@ final class Settings {
         underlineTerminals = Set(defaults.stringArray(forKey: "underlineTerminals") ?? [])
         showStatusIcon = defaults.bool(forKey: "showStatusIcon")
         playSwitchSound = defaults.bool(forKey: "playSwitchSound")
+        vietnameseLock = defaults.bool(forKey: "vietnameseLock")
         selectAtLogin = defaults.bool(forKey: "selectAtLogin")
         excludedApps = Set(defaults.stringArray(forKey: "excludedApps") ?? [])
         options = EngineOptions(
@@ -188,6 +193,7 @@ final class Settings {
         markedApps = Set(defaults.stringArray(forKey: "markedApps") ?? [])
         underlineTerminals = Set(defaults.stringArray(forKey: "underlineTerminals") ?? [])
         excludedApps = Set(defaults.stringArray(forKey: "excludedApps") ?? [])
+        if vietnameseLock != defaults.bool(forKey: "vietnameseLock") { vietnameseLock.toggle() }
         options = EngineOptions(
             method: InputMethod(rawValue: defaults.integer(forKey: "method")) ?? .telex,
             charset: Charset(rawValue: defaults.integer(forKey: "charset")) ?? .unicode,
