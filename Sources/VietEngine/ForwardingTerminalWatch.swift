@@ -197,6 +197,14 @@ public struct ForwardingTerminalWatch {
         return terminalSeen && confirmed && !atWordStart && consistent(caret, text) ? true : nil
     }
 
+    /// Giữa hai phím, tay đã nghỉ, rào sau phím cuối đã xong: ô có phải terminal không — đúng các bằng chứng mà phím kế tiếp sẽ có nếu nó tới lúc này. (Ứng dụng khựng đúng lúc gõ từ cuối:
+    /// lúc nó tỉnh lại đã đủ bằng chứng, mà không còn phím nào để hỏi.)
+    public func terminalNow(caret: Int, text: String?, now: Double, pageHolds: () -> Bool) -> Bool {
+        var next = self
+        next.keyBegan(caret: caret, text: text, now: now)
+        return next.answer(caret: caret, text: text, typedBefore: true, atWordStart: false, pageHolds: pageHolds) == true
+    }
+
     /// Rào sau phím vừa đưa chữ vào ô chưa xong, mà ô đã được biết là giữ chữ và bộ đệm vẫn dài.
     private func unconfirmedPlain(_ caret: Int, _ text: String?) -> Bool {
         lastKeyGave && plainSeen && caret >= 2 && (text.map { !residue($0) } ?? true)

@@ -25,6 +25,8 @@ struct TypedLine {
     /// Các từ đã xong còn nguyên trên dòng: chỗ bắt đầu, chỗ kết thúc trong `line`.
     private var words: [(start: Int, end: Int, word: Word)] = []
     private static let limit = 400
+    /// Bao nhiêu ký tự đầu dòng đã bị bỏ bớt cho gọn.
+    private(set) var trimmed = 0
     /// Chữ con trỏ đã lùi qua, đang đứng SAU nó; ký tự sát con trỏ ở cuối mảng.
     private var after: [Unicode.Scalar] = []
 
@@ -36,10 +38,18 @@ struct TypedLine {
     /// Chữ đứng sau con trỏ, theo đúng thứ tự trên dòng.
     var ahead: String { String(String.UnicodeScalarView(after.reversed())) }
 
+    /// Bỏ mọi thứ từ ký tự thứ `count` tới con trỏ.
+    mutating func cut(to count: Int) {
+        guard count < line.count else { return }
+        line.removeLast(line.count - max(0, count))
+        while let last = words.last, last.end > line.count { words.removeLast() }
+    }
+
     mutating func clear() {
         line.removeAll(keepingCapacity: true)
         words.removeAll(keepingCapacity: true)
         after.removeAll(keepingCapacity: true)
+        trimmed = 0
     }
 
     /// ← / →: con trỏ dời qua đúng một ký tự của sổ. false: ký tự ấy không phải của sổ này (hay không chắc nó chiếm một ô) — không còn biết gì.
@@ -118,6 +128,7 @@ struct TypedLine {
         guard line.count > Self.limit else { return }
         let drop = line.count - Self.limit / 2
         line.removeFirst(drop)
+        trimmed += drop
         words = words.filter { $0.start >= drop }.map { ($0.start - drop, $0.end - drop, $0.word) }
     }
 }

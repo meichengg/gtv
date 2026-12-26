@@ -21,9 +21,10 @@ private final class TernSim: TextClient {
     private var owed: [Session.UnseenKey] = []
     private var unseen: [Session.UnseenKey] = []
     private var lastUnseen = 0.0
-    /// Chương trình in lại chữ chậm mấy phím (con trỏ trên màn hình đứng sau).
+    /// Chương trình in lại chữ chậm (ssh, máy nghẽn): màn hình là trạng thái của `echoLag` × 60 ms trước.
     var echoLag = 0
-    var shownCaret: [Int] = [0]
+    private var states: [(at: Double, column: Int)] = [(0, 0)]
+    private func show() { if states.last!.column != column { states.append((now, column)) } }
     /// Chế độ lệnh của vim: phím chữ không vào dòng, mỗi phím một lệnh.
     var vim = false
     var commands = ""
@@ -37,11 +38,27 @@ private final class TernSim: TextClient {
 
     init(_ m: InputMethod = .vni) { options.method = m }
 
+    /// Trình soạn dòng xoá cả cụm chữ (zsh, bash, fish, vim). false: từng mã chữ một (dòng lệnh của node, python).
+    var clusters = true
+    private static let mark = Character("\u{FE00}")
     private func put(_ s: String) {
+        if vim, moves {
+            for c in s {
+                if !vim { put(String(c)); continue }
+                commands.append(c)
+                if "lewpLEWP aAI".contains(c) { shift += 1 }
+                if "aAIis".contains(c) { vim = false }
+            }
+            return
+        }
         if vim { commands += s; return }
-        line.insert(contentsOf: s, at: caret)
-        caret += s.count
+        for u in s.unicodeScalars {
+            if Character(u) == Self.mark, clusters { XCTAssertGreaterThan(caret, 0); continue }          // (bám vào chữ đứng trước: mất cùng nó)
+            line.insert(Character(u), at: caret)
+            caret += 1
+        }
     }
+    private var column: Int { line[..<caret].filter { $0 != Self.mark }.count + shift }
     private func drop(_ n: Int) {
         deletes += n
         for _ in 0..<n {
@@ -51,12 +68,12 @@ private final class TernSim: TextClient {
             caret -= 1
         }
     }
-    func selectedRange() -> (location: Int, length: Int)? { (stored.count, 0) }
+    func selectedRange() -> (location: Int, length: Int)? { (stored.unicodeScalars.count, 0) }
     func text(location: Int, length: Int) -> String? { nil }
     func replaceText(location: Int, length: Int, with text: String) {
         XCTAssertFalse(text.isEmpty, "InputMethodKit không chuyển chuỗi rỗng đi")
-        XCTAssertEqual(location + length, stored.count, "vùng thay phải kết thúc ở cuối lần chèn gần nhất")
-        if location + length == stored.count { drop(length) }
+        XCTAssertEqual(location + length, stored.unicodeScalars.count, "vùng thay phải kết thúc ở cuối lần chèn gần nhất")
+        if location + length == stored.unicodeScalars.count { drop(length) }
         insertText(text)
     }
     func insertText(_ text: String) {
@@ -75,7 +92,8 @@ private final class TernSim: TextClient {
     func replaceBothWays(location: Int, length: Int, marks: String, with text: String) { XCTFail("không phải ô web") }
     var insertCaret: (x: Double, y: Double, height: Double)? {
         guard showsCaret else { return nil }
-        return (11 + 7.8 * Double(shownCaret[max(0, shownCaret.count - 1 - echoLag)]), 511, 16)
+        let seen = now - Double(echoLag) * 0.06 - 0.002
+        return (11 + 7.8 * Double(states.last { $0.at <= seen }?.column ?? 0), 511, 16)
     }
 
     func wait(_ s: Double) {
@@ -84,9 +102,9 @@ private final class TernSim: TextClient {
             let t = timers.remove(at: i)
             now = max(now, t.at)
             t.work()
+            show()
         }
         now = end
-        if s > 0.2 { shownCaret = [caret] }
     }
     private func wait(gap: Double) { wait(merges ? 0.25 : gap) }
     private func native(_ k: Character) {
@@ -113,7 +131,7 @@ private final class TernSim: TextClient {
             if !lost, !merges || unseen.last != hidden { unseen.append(hidden) }
             native(k)
             lastUnseen = now
-            shownCaret.append(caret)
+            show()
             return wait(gap: 0.1)
         }
         if late, let last = unseen.last {
@@ -139,10 +157,20 @@ private final class TernSim: TextClient {
                 stored = String(k)
             }
         }
-        shownCaret.append(caret)
+        show()
         wait(pause)
     }
     func type(_ keys: String, gap: Double = 0.1) { for k in keys { press(k, gap: gap) } }
+    /// Con trỏ trên màn hình đứng xa hơn chữ của dòng bấy nhiêu ô (các lệnh của vim đã dời nó).
+    private var shift = 0
+    /// vim thật ở chế độ lệnh: "a" sang chế độ chèn sau khi dời con trỏ một ô, "l", "e", "w" dời một ô, "o" mở dòng mới…; phím khác không dời nó.
+    var moves = false
+    /// GTV thấy chắc không có vim, ssh… nào đang chạy ở đó (`ProcessTree`).
+    var plain = false
+    func commandModePossible(since: Double) -> Bool { !plain }
+    /// Chương trình đọc cả dòng một: ⌫ xoá từng mã chữ, và con trỏ trên màn hình vẫn lùi một ô cho mỗi ký tự không bề rộng.
+    var cooked = false
+    func lineEditorSure(since: Double) -> Bool { !cooked }
 }
 
 /// `TerminalStyle.lastInsert`.
@@ -227,7 +255,15 @@ final class LastInsertTests: XCTestCase {
             t.type(keys)
             if keys == "uo7c5 " { XCTAssertTrue(["uo7c5 ", "ược ", "uơc5 "].contains(t.text), t.text) } else { XCTAssertEqual(t.text, want, keys) }
         }
-        // (Mở đầu bằng nguyên âm hay l, p, w: phím dấu ở cuối từ nằm nguyên văn, chữ không sai chỗ.)
+        // Chỉ có shell thường ở đó: mọi từ mở đầu dòng đều nhận dấu gõ muộn.
+        for (keys, want) in [("lam2 ", "làm "), ("anh3 ", "ảnh "), ("am1 ", "ám "), ("an9 ", "an9 "), ("lanh5 ", "lạnh "), ("ang5 ", "ạng "), ("oan1 ", "oán "), ("Anh1 ", "Ánh "), ("la2m ", "làm "), ("ong6 ", "ông ")] {
+            let t = TernSim(.vni)
+            t.plain = true
+            t.wait(0.6)
+            t.type(keys); t.wait(0.6)
+            XCTAssertEqual(t.text, want, keys)
+        }
+        // (Có thể đang có vim: mở đầu bằng "a", "la"… thì phím dấu ở cuối từ nằm nguyên văn, chữ không sai chỗ.)
         for (keys, ok) in [("lam2 ", ["lam2 ", "làm "]), ("anh1 ", ["anh1 ", "ánh "]), ("am1 ", ["am1 ", "ám "])] {
             let t = TernSim(.vni)
             t.type(keys)
@@ -244,6 +280,19 @@ final class LastInsertTests: XCTestCase {
                 t.merges = merges
                 t.type(keys)
                 XCTAssertEqual(t.text, want, "\(keys) nghẽn \(merges)")
+            }
+        }
+    }
+
+    /// Mấy lần ← → liền nhau mà đọc sót: con trỏ và lần chèn Tern còn nhớ cho biết đang ở đâu.
+    func testArrowsReadShort() {
+        for (keys, want) in [("echo lo71n x←←←→2", "echo lờn x"), ("echo lo71n x←←→←2", "echo lờn x"), ("lo71n ←→←2", "lờn "), ("xin cha2o ba5n←←←←←→1", "xin cháo bạn")] {
+            for gap in [0.1, 0.15] {
+                let t = TernSim(.vni)
+                t.merges = true
+                t.wait(0.6)
+                t.type(keys, gap: gap); t.wait(0.8)
+                XCTAssertEqual(t.text, want, "\(keys) nhịp \(gap)")
             }
         }
     }
@@ -289,6 +338,100 @@ final class LastInsertTests: XCTestCase {
                 t.type(keys, gap: 0.03)
                 XCTAssertEqual(Self.letters(t.text).trimmingCharacters(in: .whitespaces), want, "\(keys) trễ \(lag): \(t.text)")
             }
+        }
+    }
+
+    /// Sau ⌫, hay lùi về một từ cũ, phím dấu vẫn sửa được chữ gõ từ TRƯỚC lần chèn gần nhất: ký tự không bề rộng bám vào chữ cũ, trình soạn dòng xoá cả cụm (đo trên Tern thật, IME Lab
+    /// 51949421908). Gõ ở dấu nhắc bình thường: cả bảng thao tác phải đúng, không chừa hàng nào.
+    func testReachesOlderText() {
+        for lead in ["", "xin ", "$ ls ⏎"] {
+            for (name, vni, telex, want) in EditingMatrixTests.rows {
+                for (m, keys) in [(InputMethod.vni, vni), (.telex, telex)] {
+                    for gap in [0.1, 0.16] {
+                        let t = TernSim(m)
+                        t.type(lead)
+                        t.wait(0.6)
+                        t.type(keys, gap: gap)
+                        t.wait(0.8)
+                        // (Từ đã hết, bị trả về phím thô, rồi ⌫ hai lần và hết từ lần nữa: chỉ dấu cách đi thẳng, từ ấy vẫn nguyên phím.)
+                        if name.hasPrefix("gõ nhầm chữ cuối, dấu cách") { XCTAssertEqual(Self.letters(t.text), Self.letters((lead == "xin " ? lead : "") + want), name); continue }
+                        XCTAssertEqual(t.text, (lead == "xin " ? lead : "") + want, "\(name) · \(lead)\(keys) nhịp \(gap)")
+                        XCTAssertEqual(t.dialogs, 0)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Chương trình xoá từng mã chữ một (dòng lệnh của node, python): chữ cũ không xoá được — trả lại như đã gõ, và thôi không thử nữa ở dấu nhắc ấy. In lại chậm mấy phím (ssh) thì cũng
+    /// không bao giờ sai chữ.
+    func testReachUndoneWhereItCannotWork() {
+        for (keys, want) in [("xin hock⌫5 ba5n ", "xin hoc5 bạn "), ("xin tienn⌫6 ", "xin tien6 "), ("xin lonn⌫1 vie65t ", "xin lon1 việt "), ("chao x⌫⌫2 ", "chao2 ")] {
+            let t = TernSim(.vni)
+            t.clusters = false
+            t.wait(0.6)
+            for k in keys { t.press(k, gap: 0.12); if k == "5" || k == "6" || k == "1" || k == "2" { t.wait(0.5) } }
+            XCTAssertEqual(t.text, want, keys)
+            var logged = [String](); t.session.log = { logged.append($0) }
+            t.type("xinh⌫1 "); t.wait(0.6)
+            XCTAssertEqual(t.text, want + "xin1 ", "\(keys): không thử lại")
+            XCTAssertFalse(logged.contains { $0.contains("gõ từ trước") }, "\(keys): không thử lại")
+        }
+        var seed: UInt64 = 11
+        func roll(_ n: Int) -> Int { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Int((seed >> 33) % UInt64(n)) }
+        for _ in 0..<1500 {
+            let t = TernSim([.vni, .telex][roll(2)])
+            (t.clusters, t.echoLag, t.late, t.short, t.lost) = (roll(3) > 0, [0, 0, 1, 2, 3][roll(5)], roll(5) == 0, roll(5) == 0, roll(7) == 0)
+            let words = t.options.method == .vni ? ["hoc", "tien", "lon", "vie65t", "d9a38ng", "anh", "ba5n", "cha2o"] : ["hoc", "tien", "lon", "vieetj", "ddawngr", "anh", "banj", "chaof"]
+            let tones = t.options.method == .vni ? ["1", "2", "5", "6"] : ["s", "f", "j", "r"]
+            var plain = ""
+            if roll(2) == 0 { t.wait(0.6) }
+            for _ in 0..<(1 + roll(4)) {
+                let w = words[roll(words.count)], bs = [0, 1, 1, 2, 3][roll(5)], tone = roll(3) > 0 ? tones[roll(4)] : ""
+                let keys = w + (bs > 0 ? "x" : "") + String(repeating: "⌫", count: bs) + tone + " "
+                for k in keys { t.press(k, gap: [0.03, 0.09, 0.14, 0.3][roll(4)]) }
+                plain += keys
+            }
+            t.wait(0.8)
+            // Chữ gốc (bỏ dấu, bỏ phím dấu) phải đúng bằng các phím đã gõ và đã xoá: không mất, không thừa chữ nào.
+            var raw: [Character] = []
+            for k in plain { if k == "⌫" { if !raw.isEmpty { raw.removeLast() } } else { raw.append(k) } }
+            let typed = Self.letters(String(raw)), got = Self.letters(t.text)
+            // (⌫ xoá phím dấu ở dòng nguyên phím, nhưng xoá cả chữ có dấu ở dòng đã sửa: so số chữ cái không dấu của hai cách, chênh nhau nhiều nhất số lần ⌫.)
+            XCTAssertTrue(abs(typed.count - got.count) <= plain.filter { $0 == "⌫" }.count, "\(plain) → \(t.text) trễ \(t.echoLag) cụm \(t.clusters)")
+            XCTAssertFalse(t.text.unicodeScalars.contains("\u{FE00}"), "không ký tự vô hình nào nằm lại: \(plain)")
+        }
+    }
+
+    /// vim: "a" (chèn sau con trỏ) đẩy con trỏ đúng một ô như một chữ gõ vào dòng. Chữ có sẵn trước đó không bao giờ bị xoá, dù từ gõ sau nó cần dấu ở tận đầu từ.
+    /// (Dấu gõ NGAY sau chữ "a" ấy — "a1" — thì vẫn được sửa: ở dòng lệnh, "à", "á", "ạ" mở đầu câu là chuyện thường ngày.)
+    func testVimAppendThenTone() {
+        for keys in ["anh1 ", "anh⌫h1 ", "anhx⌫1 ", "lan2 ", "lanh5 ", "lang2x⌫ ", "ang5 ", "em1x⌫⌫m1 ", "lon1 ", "wang2 ", "ean1 ", "Anh1 ", "Ian1 ", "a anh1 ", "ean1h⌫⌫n2 "] {
+            for gap in [0.1, 0.3, 0.6] {
+                let t = TernSim(.vni)
+                t.type("xin ")
+                t.press("⎋"); (t.vim, t.moves) = (true, true); t.wait(0.6)
+                t.type(keys, gap: gap); t.wait(0.8)
+                XCTAssertTrue(t.text.hasPrefix("xin "), "\(keys) nhịp \(gap): \(t.text)")
+            }
+        }
+    }
+
+    /// Chương trình đọc cả dòng một: màn hình không nói đúng dòng còn gì, nên chữ gõ từ trước ⌫ không bao giờ bị đụng tới ("chàoáo" trong Tern thật, IME Lab 51962070927).
+    func testWholeLineProgramsKeepTheText() {
+        for (keys, want) in [("cha2o⌫o1 ", "chào1 "), ("xin hock⌫5 ", "xin hoc5 "), ("chao x⌫⌫2 ", "chao2 "), ("d9a38ng ca61p ", "đẳng cấp ")] {
+            let t = TernSim(.vni)
+            (t.cooked, t.clusters) = (true, false)
+            t.wait(0.6); t.type(keys); t.wait(0.8)
+            XCTAssertFalse(t.line.contains(Character(Session.reachMark)), keys)
+            XCTAssertEqual(Self.letters(t.text), Self.letters(want), keys)
+            if !keys.hasPrefix("cha2o") { XCTAssertEqual(t.text, want, keys) }
+        }
+    }
+
+    func testFirstCertainText() {
+        for (line, want) in [("anh1", 1), ("lan2", 2), ("em1", 0), ("lon1", 0), ("lớ2", 0), ("đươc5", 0), ("xin anh1", 0), ("a la1", 4), ("a xa1", 1), ("ảnh", 1), ("Ánh", 1), ("l", 0), ("", 0), ("ă1", 1)] {
+            XCTAssertEqual(InsertEvidence.firstText(in: line), want, line)
         }
     }
 
