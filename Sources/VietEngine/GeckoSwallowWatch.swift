@@ -107,6 +107,8 @@ public struct GeckoSwallowWatch {
     public static let dwell: [Double] = [0.020, 0.040]
     /// … và khi ở dòng trước có lần dò chẳng thấy gì: trang vẽ mỗi khung hình lâu hơn thế (máy quá tải, fx.sh ở Firefox: IME Lab 51565730967).
     public static let slowDwell: [Double] = [0.040, 0.060]
+    /// … và khi trang chậm hơn cả thế, ở một ô gần như chắc là terminal (`probeWanted`).
+    public static let patientDwell = 0.15
     /// Các mốc hỏi "ô có thêm chữ khác không" trong lúc chữ cái còn đang soạn (giây kể từ lúc soạn).
     public static let ackSteps: [Double] = [0.003, 0.006, 0.009, 0.013, 0.018, 0.024, 0.031, 0.039, 0.048]
     /// Các mốc đọc lại đầu ô sau khi chốt (giây kể từ lúc chốt; lần đọc đầu tiên là ngay lúc chốt).
@@ -179,6 +181,8 @@ public struct GeckoSwallowWatch {
     private var inquiring = false
     /// Chữ cái của lần dò (đang soạn, hay vừa chốt).
     private var own = ""
+    /// Phím của nó tới lúc nào.
+    private var ownAt = -Double.infinity
     /// Chữ cái của lần dò vừa được chốt và bộ đệm chưa cho thấy gì khác kể từ đó: nó có thể còn hiện một mình trong ô.
     private var ownEcho = false
     /// Sau khi chốt đã đọc thấy đúng chữ cái ấy đứng một mình trong ô.
@@ -194,6 +198,8 @@ public struct GeckoSwallowWatch {
     /// … và vẫn vậy tới hết các lần đọc: đầu phím kế tiếp cho biết (`keyBegan(caretAhead:)`).
     private var aheadAtEnd = false
     private var aheadAt = -Double.infinity
+    /// Ở đầu phím trước ô trống và con trỏ đứng sau đầu ô, và phím ấy chỉ đưa chữ vào.
+    private var aheadLast = false
     /// Lúc gần nhất có việc có thể làm rỗng một ô thường (xem `caretSettle`).
     private var emptierAt = -Double.infinity
     /// Phím gần nhất làm RỖNG được một ô thường (⏎ ở ô chat, ⌫, phím tắt) — không tính click.
@@ -659,8 +665,14 @@ public struct GeckoSwallowWatch {
     public var clearsHere: Bool { provenHere && !keepsSome && (clearsItself || vanished) }
     private var vanished = false
 
+    /// Bằng chứng CHẮC ô này là terminal tự xoá trắng ô nhập: chữ cái của lần dò hiện ra một mình rồi mất, trong khi các chữ gõ trước nó trên cùng dòng cũng không có ở đó — ô giữ
+    /// chữ mà trang tự xoá thì phải xoá đúng hai lần giữa một từ. Focus sang ô khác thì Gecko luôn gắn lại bộ gõ, nên tới lúc đó nó vẫn là ô này: ⏎, ngừng gõ, click không làm mất
+    /// bằng chứng nữa. (Trang chậm hơn tay gõ thì lần dò ở dòng sau không bao giờ kịp: mọi dòng sau ⏎ đầu tiên nằm nguyên phím.) Ô cho thấy một chữ thường là hết.
+    private var solid = false
+
     /// Bỏ mọi thứ đã biết về ô (bộ gõ vừa rời ô / được gắn lại: focus đã sang ô khác).
     public mutating func focusMayHaveMoved() {
+        solid = false
         home = nil
         strayedAt = nil
         latched = false
@@ -700,6 +712,7 @@ public struct GeckoSwallowWatch {
 
     /// Bằng chứng hết vì một lý do không kèm dấu hiệu focus đổi (⏎, ngừng gõ lâu).
     private mutating func lapse() {
+        if solid, latched, !kept { return }
         let likely = latched || suspect
         let keeping = kept || calm
         // (Chữ đã vào ô từ trước ⏎ mà ô chưa từng hiện chữ nào: điều ấy vẫn đúng ở dòng sau — chữ cái ĐẦU của nó đã được soạn hộ, không đợi chữ thứ hai.)
@@ -788,6 +801,11 @@ public struct GeckoSwallowWatch {
         hadText = false
         caretKnown = caretAhead != nil
         if waited, !kept, !latched { return letterVanished() }
+        // Con trỏ lúc trước còn ở chỗ trình duyệt tự tính, giờ ở đầu ô mà ô vẫn trống, và từ đó chỉ có chữ được đưa vào: trang vừa nhận một phần soạn của bộ gõ (chữ dò, hay phần dọn của
+        // lần sửa đúng cả hai khả năng) rồi bỏ nó. Ô giữ chữ thì báo chữ về, không báo một ô trống.
+        let returned = aheadLast && caretAhead == false
+        aheadLast = caretAhead == true
+        if returned, !kept, !latched, !lettersSeen, !emptiedUnseen, rawEmptyAt != nil || bothAt != nil { return letterVanished() }
         if caretAhead == true {
             // Vẫn "đã chốt, trang chưa báo gì": chờ tiếp (trong hạn), chưa có gì mới.
             aheadAtEnd = waitedAhead
@@ -802,8 +820,10 @@ public struct GeckoSwallowWatch {
         missedLast = false
         vanishes += 1
         guard !emptiedUnseen || vanishes > 1 else { return nil }
+        let earlier = rawEmptyAt.map { ownAt - $0 >= Self.secondKeyGap } ?? false
         apply(.swallow)
         vanished = true
+        solid = earlier && !keepsSome
         return .swallow
     }
 
@@ -841,6 +861,22 @@ public struct GeckoSwallowWatch {
         return nil
     }
 
+    /// Như phần đọc đầu ô của `keyBeganDuringProbe`, cho phím chốt chữ dò ở CUỐI phím.
+    @discardableResult
+    public mutating func probeShown(head: String?, caretAhead: Bool?, now: Double) -> Verdict? {
+        let head = head ?? ""
+        if !head.isEmpty, head != own {
+            apply(.keeping)
+            emptyAtKey = false
+            return .keeping
+        }
+        aloneAtEnd = !head.isEmpty
+        aloneAt = now
+        aheadAtEnd = head.isEmpty && caretAhead == true && caretProof
+        aheadAt = now
+        return nil
+    }
+
     /// Phím đang xử lý sắp đi thẳng vào ô (phiên gõ không giữ, không sửa gì), ký tự của nó là `ch` — một CHỮ CÁI, hay một
     /// DẤU CÁCH: bộ gõ có nên SOẠN chính ký tự đó thay vì trả phím cho ứng dụng không. Trả về thời gian để nó nằm trong ô rồi
     /// chốt (giây); nil: phím đi thẳng như thường. `eager`: con trỏ của ô nằm đúng chỗ một terminal vẽ trong trang đã biết;
@@ -862,7 +898,11 @@ public struct GeckoSwallowWatch {
         // rồi mất y như ở terminal.
         guard suspect || now - wipeAt >= Self.caretSettle else { return nil }
         let stale = rawEmptyAt.map { now - $0 >= Self.secondKeyGap } ?? false
-        if bothWays {
+        // Ô đã có lần được thấy là terminal tự xoá trắng, mà lần dò trước chẳng thấy gì (trang chậm): được dò thêm, và để chữ nằm tới phím kế tiếp (`patientDwell`). Ô chưa biết là gì thì
+        // không: phím kế tiếp hay là phím dấu, mà trong phím chốt chữ dò thì không sửa được gì (đo trên bộ mô phỏng: đúng thêm ở trang chậm, đổi lại có từ bị lặp chữ).
+        let patient = (missedLast || slowPage) && suspect && (clearsItself || vanished)
+        if bothWays, patient, ch != " " {
+        } else if bothWays {
             // (Không đủ chỗ trước phím kế tiếp thì để chữ cái sau: phím ấy tới lúc chữ còn đang soạn thì không sửa ngay trong nó được. Đủ chỗ thì soạn ngay: gõ đều tay
             // thì chữ cái nào cũng chừng ấy chỗ, đòi rộng hơn là hết dòng vẫn chưa biết ô là gì và từ đầu của dòng sau ⏎ nằm nguyên phím.)
             guard ch != " ", !askedOnce, stale || bothAt.map({ now - $0 >= Self.secondKeyGap }) ?? false else { return nil }
@@ -875,6 +915,7 @@ public struct GeckoSwallowWatch {
         }
         probing = true
         own = ch
+        ownAt = now
         sawAlone = false
         aloneAtEnd = false
         sawAhead = false
@@ -886,9 +927,34 @@ public struct GeckoSwallowWatch {
         // phần soạn và lần chốt ấy trong cùng một nhịp) đều được: lần chốt này lại đặt con trỏ ra sau chữ (không bao giờ là
         // đầu ô), nên sau đó con trỏ ở đầu ô vẫn chỉ có thể do trang báo.
         caretProof = caretKnown && !emptiedUnseen && (suspect || now - emptierAt >= Self.caretSettle)
+        // (Phím kế tiếp tự chốt nó. Chốt sớm hơn thì trang nhận phần soạn và lần chốt trong cùng một nhịp, không bao giờ có gì để thấy.)
+        if patient { return Self.patientDwell }
         // Phím kế tiếp nhiều phần không tới sớm hơn nhịp vừa rồi: chốt trước lúc đó.
         return min((slowPage ? Self.slowDwell : Self.dwell)[min(attempts, Self.dwell.count - 1)], max(0.012, gapBefore * 0.6))
     }
+
+    /// Tay đang nghỉ giữa dòng, ở một ô đã nhận một lần sửa đúng cả hai khả năng mà vẫn chưa cho thấy chữ nào, sau một lần dò chẳng thấy gì — trang chậm hơn tay gõ, chỉ lúc này nó mới đuổi
+    /// kịp. Bộ gõ soạn một ký tự không bề rộng (`blankOwn`, như phần dọn của chính lần sửa ấy) rồi bỏ đi: ô giữ chữ thì lúc đó phải có cả các chữ đã gõ; ô chỉ có đúng nó, hay trống lại,
+    /// là ô nuốt phím. Trả về thời gian để nó nằm trong ô (giây); nil: không dò. `caretAhead`: con trỏ đang ở chỗ trình duyệt tự tính (lần sửa ấy để lại).
+    public mutating func restProbe(caretAhead: Bool?, now: Double) -> Double? {
+        guard !latched, !probing, !reading, !kept, !lettersSeen, !keepsSome, !maybeXterm, emptyAtKey, missedLast || slowPage, bothAt != nil, !emptiedUnseen, caretAhead == true,
+              restTries < Self.restDwell.count else { return nil }
+        restTries += 1
+        probing = true
+        own = Self.blankOwn
+        ownAt = now
+        sawAlone = false
+        aloneAtEnd = false
+        sawAhead = false
+        aheadAtEnd = false
+        caretProof = true
+        return Self.restDwell[restTries - 1]
+    }
+    public static let blankOwn = "\u{200B}"
+    /// Nghỉ ngần này giây sau phím cuối thì dò lần thứ nhất, thứ hai…; và để ký tự ấy nằm trong ô bao lâu.
+    public static let restAfter: [Double] = [0.2, 0.25, 0.4], restDwell: [Double] = [0.06, 0.13, 0.25]
+    /// Số lần đã dò như vậy ở dòng này.
+    public private(set) var restTries = 0
 
     /// Trong lúc chữ cái còn đang soạn, bộ đệm cho thấy ô có THÊM chữ khác (hai ký tự đầu ô đọc được): ô giữ chữ. GTVInput
     /// chốt chữ cái ngay sau lời gọi này.
@@ -910,9 +976,10 @@ public struct GeckoSwallowWatch {
         stamp(now)
         let wipes = emptier ?? (kind == .other || kind == .lineEnd)
         if wipes { wipeAt = now }
-        if kind == .lineEnd { enterAt = now }
+        if kind == .lineEnd { (enterAt, restTries) = (now, 0) }
         if unseen || wipes { emptierAt = now }
         if wipes, owesText { (emptiedUnseen, vanishes) = (true, 0) }
+        if unseen || wipes || kind == .other || kind == .lineEnd { aheadLast = false }
         if unseen || kind == .other || kind == .lineEnd { lapse() }
         // Chữ cái của lần dò đang chờ phím kế tiếp cho biết: chỉ một CHỮ CÁI gõ thêm mới chắc không làm ô thường tự bỏ chữ đang
         // có (⌫ xoá nó; dấu cách / dấu phẩy làm ô nhập thẻ, ô người nhận… gom chữ thành thẻ rồi tự xoá trắng). Phím dấu còn bị giữ lại (`held`) thì ô chưa
@@ -975,6 +1042,8 @@ public struct GeckoSwallowWatch {
             sawAlone = true
             return nil
         }
+        // (Ký tự không bề rộng của phần dọn một lần sửa trước, trang chậm giờ mới báo: của bộ gõ, không phải chữ ô giữ lại.)
+        if head.utf16.allSatisfy({ $0 == Self.blank }) { return nil }
         reading = false
         apply(.keeping)
         return .keeping
