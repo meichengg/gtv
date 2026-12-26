@@ -421,6 +421,8 @@ func showManualSetup() {
     }
     let wanted = (wasEnglish ? mode(".en") : nil) ?? mode(".vi")
     if let target = wanted ?? inputSources().first(where: { flag($0, kTISPropertyInputSourceIsSelectCapable) }) {
+        // Chọn lại chính bộ gõ đang dùng rồi chọn GTV liền ngay sau: chọn thẳng thì ứng dụng đang mở không gắn GTV vào ô đang gõ của nó (`InputSources.join`).
+        if let current = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue() { TISSelectInputSource(current) }
         TISSelectInputSource(target)
     }
 }
