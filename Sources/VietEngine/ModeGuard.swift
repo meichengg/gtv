@@ -304,3 +304,35 @@ public struct SourceKeeper: Sendable {
         return true
     }
 }
+
+/// Máy vừa rời GTV sang một bàn phím của macOS: hệ thống đẩy đi, hay người dùng chọn?
+///
+/// Ô mật khẩu giữ bàn phím thì chắc chắn là hệ thống — kể cả khi lát nữa GTV mới xét, lúc nó đã nhả. Ngoài ra, sau khi GTV tự về mà ứng dụng (Safari vừa rời ô mật khẩu)
+/// không nhận nó, macOS đẩy máy sang ABC / U.S. lần nữa, có khi ô mật khẩu đã nhả từ lâu: không ai làm thao tác chọn bộ gõ nào thì đó vẫn là lần đẩy cũ. Tưởng là người dùng
+/// chọn thì GTV không bao giờ tự về nữa (IME Lab 52046668654, 27/12/2026).
+public struct LeaveJudge: Sendable {
+    /// Còn coi là chuyện của ô mật khẩu chừng này giây sau lần cuối thấy nó giữ bàn phím; của lần GTV tự về chừng này giây; của lần chọn chưa thấy kết quả chừng này giây.
+    public static let secureFor = 1.0, returnFor = 3.0, enterFor = 2.0
+
+    private var secureAt = -Double.infinity, cameBackAt = -Double.infinity, enteredAt = -Double.infinity, landedAt = -Double.infinity
+
+    public init() {}
+
+    /// Đang có ô mật khẩu giữ bàn phím.
+    public mutating func secureSeen(at t: Double) { secureAt = t }
+    /// GTV tự chọn mình (`returning`: từ một bộ gõ khác về).
+    public mutating func entered(at t: Double, returning: Bool) {
+        enteredAt = t
+        if returning { cameBackAt = t }
+    }
+    /// Máy đang ở GTV.
+    public mutating func landed(at t: Double) { landedAt = t }
+
+    /// `userActed(since)`: từ lúc ấy tới giờ người dùng có làm thao tác chọn bộ gõ nào không.
+    public func pushed(at t: Double, userActed: (Double) -> Bool) -> Bool {
+        if t - secureAt <= Self.secureFor { return true }
+        if t - cameBackAt <= Self.returnFor { return !userActed(cameBackAt) }
+        if t - enteredAt <= Self.enterFor, landedAt < enteredAt { return !userActed(enteredAt) }
+        return false
+    }
+}

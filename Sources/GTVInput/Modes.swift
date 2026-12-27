@@ -233,6 +233,7 @@ final class Modes {
     /// tới lần đổi ứng dụng kế tiếp thì chế độ "tự nhảy"). Một lần đổi cũng thường báo nhiều lần. Nên chờ một nhịp rồi xử lý
     /// một lần, theo trạng thái đã yên.
     private func sourceChangeNotified() {
+        if IsSecureEventInputEnabled() { leave.secureSeen(at: Self.now) }         // (tới lúc xét thì ô mật khẩu có thể đã nhả bàn phím)
         sourceCheck?.cancel()
         let work = DispatchWorkItem { [weak self] in
             self?.sourceCheck = nil
@@ -242,7 +243,12 @@ final class Modes {
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.sourceSettle, execute: work)
     }
 
+    /// Máy rời GTV do hệ thống hay do người dùng (`LeaveJudge`).
+    private var leave = LeaveJudge()
+
     private func systemInputSourceChanged() {
+        if IsSecureEventInputEnabled() { leave.secureSeen(at: Self.now) }
+        if Self.now - enteredAt < 0.5, !InputSources.isGTVSelected { return sourceChangeNotified() }         // còn đang đi qua bàn phím của macOS (`enter`): xem lại khi đã yên
         // Phím gõ ở bộ gõ khác / phím đổi bộ gõ không tới GTV: đặt lại sổ phím — trừ khi đây chỉ là lần GTV tự chọn lại chế độ
         // của nó (không có phím nào đi vòng; đặt lại sẽ quên phím đi vòng vừa thấy, vd. ⌫ ở Terminal.app).
         let own = InputSources.currentID.map(ownSelection) ?? false
@@ -252,7 +258,10 @@ final class Modes {
         let wasGTV = lastSourceIsGTV
         lastSourceIsGTV = InputSources.isGTVSelected
         sourceNotified = true
-        keeper.sourceChanged(to: InputSources.currentKind, pushed: locked || IsSecureEventInputEnabled())
+        if lastSourceIsGTV { leave.landed(at: Self.now) }
+        let kind = InputSources.currentKind
+        let pushed = kind == .keyboard && leave.pushed(at: Self.now) { Self.userInput(since: $0) }
+        keeper.sourceChanged(to: kind, pushed: locked || pushed)
         watchSource()
         if !suspended, !lastSourceIsGTV, front == "com.apple.loginwindow" || Self.isScreenLocked {
             // Màn hình khoá đã chuyển sang ABC mà thông báo khoá chưa tới — hoặc không bao giờ tới (máy macOS 27 của người dùng:
@@ -261,10 +270,11 @@ final class Modes {
             watchLock(seen: true)
         }
         if wasGTV && !lastSourceIsGTV {
+            link.reattached()                   // về lại GTV thì ứng dụng phải báo lại chế độ, dù là chế độ nó đã báo trước đó
             leftForSecureInput = IsSecureEventInputEnabled()
             secureWaits = 0
             leftGTVBySystem = suspended || front == "com.apple.loginwindow" || Self.isScreenLocked
-                || leftForSecureInput || appSwitchedBySystem
+                || leftForSecureInput || pushed || appSwitchedBySystem
             DebugLog.mode("rời GTV: \(leftGTVBySystem ? "do hệ thống" : "người dùng chọn bộ gõ khác")")
         }
         if !suspended && front != "com.apple.loginwindow" && !Self.isScreenLocked {
@@ -277,6 +287,17 @@ final class Modes {
             }
         }
         guard InputSources.isGTVSelected, let id = InputSources.currentID else { return }
+        if isPassing(id, reported: false) {
+            if !wasGTV { watchUnattached() }
+            return
+        }
+        defer {
+            watchLink()
+            if !wasGTV {
+                returnedAt = Self.now
+                watchUnattached()
+            }
+        }
         guard id == InputSources.vietnameseID || id == InputSources.englishID else {
             syncSystemMode()   // bộ gõ "cha" được chọn: chọn lại chế độ
             return
@@ -364,7 +385,202 @@ final class Modes {
         selfSelected.removeAll { now - $0.at >= 1 }
         selfSelected.append((id, now))
         LiveInput.shared.keep(for: 1.5)                       // xem `ownSelection`
-        InputSources.selectMode(id)
+        if InputSources.isGTVSelected { InputSources.selectMode(id) } else { enter() }
+        watchLink()
+    }
+
+    /// Về chế độ đang dùng sao cho ô đang gõ được gắn. Ô chỉ được gắn khi chính ứng dụng đổi thật (xem `InputSources.enter`), nên GTV đã từng có một phiên nhập ở ứng dụng đang nhận phím thì nhờ
+    /// nó chọn, qua phiên ấy (cách của InputMethodKit): máy đã ở GTV mà ô điếc thì qua chế độ kia rồi về (100 / 100 lần, macOS 15, 26, 27); từ một bộ gõ khác về thì chọn thẳng chế độ đang dùng,
+    /// chỉ macOS 27 nghe (17 / 17; macOS 15, 26: 0 / 16). Còn lại thì chọn từ tiến trình bộ gõ.
+    private func enter() {
+        let now = Self.now, id = wantedID, other = unwantedID, inside = InputSources.isGTVSelected
+        entries = now - enteredAt < 3 ? entries + 1 : 0
+        // (Vừa nhờ xong mà máy vẫn chưa về GTV: phiên ấy không còn chọn được gì. Đã nhờ hai lần mà ô vẫn điếc, hay người dùng đã gỡ chế độ kia: cách khác.)
+        let field = (inside ? entries % 3 != 2 && InputSources.isEnabled(other) : Self.asksFromElsewhere && now - askedAt > 3) ? frontField : nil
+        (enteredAt, returnedAt) = (now, now)
+        leave.entered(at: now, returning: !inside)
+        selfSelected += [(other, now), (id, now)]
+        LiveInput.shared.keep(for: 3)                       // xem `userInput(since:)`
+        if let field {
+            askedAt = now
+            if inside {
+                flips.passed(other, at: now)
+                field.selectInApp(other)
+            }
+            field.selectInApp(id)
+            // (Phiên ấy có thể đã chết theo cửa sổ của nó.)
+            if !inside {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                    guard let self, self.enteredAt == now, !InputSources.isGTVSelected, !self.suspended, !Self.userInput(since: now) else { return }
+                    self.enter()
+                }
+            }
+        } else if InputSources.enter(id, through: entries % 2 == 0 ? other : nil) {
+            flips.passed(other, at: now)
+        }
+        watchUnattached(after: 0.45, sure: field != nil && !inside)
+        // Ứng dụng chết hay treo giữa hai lần chọn thì hệ thống còn ở chế độ kia: xem lại khi đã yên.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) { [weak self] in self?.syncSystemMode() }
+    }
+    /// Lúc GTV đi qua chế độ kia hay một bàn phím của macOS lần gần nhất (`enter`): hệ thống có thể còn đang ở đó (ứng dụng bận đọc lời nhắn muộn). Chọn chen vào giữa thì lại làm ô điếc.
+    private var enteredAt = -Double.infinity
+    /// Lúc nhờ chính ứng dụng chọn lần gần nhất, và số lần đã chọn liên tiếp.
+    private var askedAt = -Double.infinity, entries = 0
+    private var flips = FlipLedger()
+    private static let asksFromElsewhere: Bool = { if #available(macOS 27, *) { true } else { false } }()
+    /// Phiên nhập gần nhất của GTV ở từng ứng dụng, đang gắn hay không.
+    private struct Field { weak var controller: GTVInputController? }
+    private var fields: [String: Field] = [:]
+    /// … ở ứng dụng đang nhận phím. (Vừa mở khoá máy thì ô được gắn gần nhất có khi là ô mật khẩu của chính macOS.)
+    private var frontField: GTVInputController? {
+        let app = Settings.passwordHosts.contains(clientBundleID) ? NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "" : currentApp
+        return fields[app]?.controller
+    }
+
+    /// Chế độ `id` vừa thấy chỉ là GTV đang đi qua: không ai chọn nó. Đã yên rồi mà còn thấy thì đưa hệ thống về chế độ đang dùng.
+    private func isPassing(_ id: String, reported: Bool) -> Bool {
+        let now = Self.now
+        guard flips.claims(id, reported: reported, at: now, userActed: { Self.userInput(since: now - 1) }) else { return false }
+        if now - enteredAt > 0.8 { syncSystemMode() }
+        return true
+    }
+
+    // MARK: - Ứng dụng có còn đưa phím không (`LinkWatch`)
+
+    private var link = LinkWatch()
+    /// Bộ điều khiển của ô đang gắn với bộ gõ (từ `activateServer` tới `deactivateServer`).
+    private weak var linked: GTVInputController?
+    private var linkedAt = -Double.infinity
+    /// Số lần liên tiếp một ứng dụng không báo lại chế độ, kể cả sau khi được chọn lại: tới ba lần thì thôi.
+    private var silent: [String: Int] = [:]
+
+    func attached(_ controller: GTVInputController, bundleID: String) {
+        noteField(controller, bundleID)
+        linkedAt = Self.now
+        link.reattached()
+        if !neverAttach.isEmpty, let app = NSWorkspace.shared.frontmostApplication { neverAttach.remove(app.processIdentifier) }
+    }
+    private func noteField(_ controller: GTVInputController, _ bundleID: String) {
+        linked = controller
+        if fields.count > 40 { fields = fields.filter { $0.value.controller != nil } }
+        if !bundleID.isEmpty { fields[bundleID] = Field(controller: controller) }
+    }
+    func detached(_ controller: GTVInputController) {
+        guard linked === controller else { return }
+        linked = nil
+        link.reattached()
+        let now = Self.now
+        if !lastSourceIsGTV, now - linkedAt < 0.15 {
+            watchUnattached(after: 0.03, field: true)       // vừa gắn đã gỡ, lúc máy còn chưa kịp báo là đã về GTV: một công cụ chọn GTV từ ngoài. Chắc chắn có ô đang được gõ
+        } else if now - enteredAt < 0.5 {
+            watchUnattached(after: 0.45, field: true)       // chính GTV vừa đi qua chế độ kia: phải thấy ô ấy gắn lại
+        } else if now - returnedAt < 5 {
+            watchUnattached()                               // ứng dụng bận: tới giờ nó mới thôi phiên của lần đổi sang bộ gõ khác, sau khi máy đã về GTV
+        }
+    }
+    /// Bộ gõ vừa nhận một sự kiện từ ứng dụng. (Bộ gõ khởi động lại lúc ô đang mở — sau khi cập nhật — thì không có `activateServer` cho ô đó: sự kiện đầu tiên là bằng chứng nó đang gắn.)
+    func eventArrived(_ controller: GTVInputController, bundleID: String) {
+        if linked == nil { noteField(controller, bundleID) }
+        link.eventArrived()
+        returnedAt = -Double.infinity
+    }
+    /// Lúc máy vừa về GTV từ một bộ gõ khác, tới khi có sự kiện đầu tiên từ ứng dụng.
+    private var returnedAt = -Double.infinity
+
+    private var wantedID: String { vietnamese ? InputSources.vietnameseID : InputSources.englishID }
+    private var unwantedID: String { vietnamese ? InputSources.englishID : InputSources.vietnameseID }
+
+    /// Nguồn gõ vừa thành một chế độ của GTV: ứng dụng đang gắn phải báo lại chế độ ấy.
+    private func watchLink() {
+        #if DEBUG
+        if Self.labNoRejoin { return }
+        #endif
+        let id = wantedID
+        guard linked != nil, silent[clientBundleID, default: 0] < 3, InputSources.currentID == id, let serial = link.changed(to: id) else { return }
+        lookAtLink(serial, after: LinkWatch.patience)
+    }
+
+    private func lookAtLink(_ serial: Int, after delay: TimeInterval) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self else { return }
+            // (Hỏi thì chờ ứng dụng trả lời: chỉ khi nó đang là nơi nhận phím — người dùng đã sang ứng dụng khác thì không bắt chỗ mới chờ theo.)
+            guard let field = self.linked, self.currentApp == self.clientBundleID else { return }
+            guard InputSources.currentID == self.wantedID else {
+                if Self.now - self.enteredAt < 1 { self.lookAtLink(serial, after: 0.2) }          // còn đang đi qua chế độ kia
+                return
+            }
+            switch self.link.look(serial) {
+            case .done: return
+            case let .ask(after):
+                field.pokeField()
+                self.lookAtLink(serial, after: after)
+            case let .rejoin(after):
+                DebugLog.mode("\(self.clientBundleID) không báo lại chế độ \(self.vietnamese ? "vi" : "en"): có thể đã thôi đưa phím, chọn lại để nó gắn")
+                self.enter()
+                self.lookAtLink(serial, after: after)
+            case .giveUp:
+                self.silent[self.clientBundleID, default: 0] += 1
+                DebugLog.mode("\(self.clientBundleID): đã chọn lại mà vẫn không báo lại (lần \(self.silent[self.clientBundleID]!))")
+            }
+        }
+    }
+
+    /// Máy vừa về GTV từ một bộ gõ khác mà ứng dụng đang có bàn phím không gắn GTV vào ô nào: một công cụ (`im-select`, `macism`, LockIME…) chọn GTV từ ngoài thì ô điếc (`InputSources.enter`), hay chỉ là
+    /// không có ô nào đang được gõ. `field`: chắc chắn có ô (nó vừa được gắn rồi gỡ ra ngay): chọn lại tới khi gắn. Không chắc thì chọn lại MỘT lần (không thấy gì trên màn hình), rồi chỉ chọn nữa khi có
+    /// phím được gõ mà không phím nào tới GTV.
+    private struct Unattached { let pid: pid_t, until: TimeInterval; var keys: UInt32, field: Bool, joins = 0 }
+    private var unattached: Unattached?
+    private var unattachedLook = 0
+    /// Ứng dụng đã thử đủ mà không bao giờ gắn: nó không đưa phím cho bộ gõ nào cả (máy ảo, điều khiển từ xa, trò chơi).
+    private var neverAttach: Set<pid_t> = []
+
+    private static func keyDowns() -> UInt32 { CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown) }
+
+    #if DEBUG
+    /// IME Lab: chọn GTV từ bộ gõ khác đúng như lúc GTV tự về; và so các cách chọn mà không để GTV tự chọn lại xen vào (`labNoRejoin`).
+    func labEnter() { select(wantedID) }
+    static var labNoRejoin: Bool { UserDefaults.standard.bool(forKey: "labNoRejoin") }
+    #endif
+
+    /// `sure`: vừa nhờ chính ứng dụng chọn, cách ấy không hụt: ô không gắn là vì không có ô nào đang được gõ.
+    private func watchUnattached(after delay: TimeInterval? = nil, field: Bool = false, sure: Bool = false) {
+        #if DEBUG
+        if Self.labNoRejoin { return }
+        #endif
+        guard linked == nil, let app = NSWorkspace.shared.frontmostApplication, !neverAttach.contains(app.processIdentifier) else { return }
+        if unattached?.pid == app.processIdentifier {
+            guard field, unattached?.field == false else { return }          // đang chờ rồi
+            unattached?.field = true
+        } else {
+            unattached = Unattached(pid: app.processIdentifier, until: Self.now + 30, keys: Self.keyDowns(), field: field, joins: sure ? 1 : 0)
+        }
+        // Người dùng chọn GTV (menu, ⌃Space, 🌐) thì ứng dụng tự mở phiên, lần đầu có khi mất vài trăm mili giây; GTV tự về thì đã chọn đúng cách rồi. Còn lại là một chương trình khác chọn.
+        let ours = Self.now - enteredAt < 1 || Self.userInput(since: Self.now - 1.2)
+        lookAtUnattached(after: delay ?? (ours ? 0.6 : 0.15))
+    }
+
+    private func lookAtUnattached(after delay: TimeInterval) {
+        unattachedLook += 1
+        let look = unattachedLook
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, look == self.unattachedLook, let u = self.unattached else { return }
+            guard self.linked == nil, Self.now < u.until, !self.suspended, InputSources.isGTVSelected, !IsSecureEventInputEnabled(),
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == u.pid else { self.unattached = nil; return }
+            // (Phím tắt của ứng dụng không bao giờ tới bộ gõ, và một phím lẻ thì chưa nói lên gì.)
+            let typed = Self.keyDowns() &- u.keys >= 2 && CGEventSource.flagsState(.combinedSessionState).isDisjoint(with: [.maskCommand, .maskControl])
+            guard u.joins < (u.field ? 3 : 1) || typed else { return self.lookAtUnattached(after: 0.25) }
+            guard u.joins < 6 else {
+                DebugLog.mode("ứng dụng không gắn bộ gõ lần nào: thôi")
+                self.unattached = nil
+                self.neverAttach.insert(u.pid)
+                return
+            }
+            DebugLog.mode("đã ở GTV mà ứng dụng (\(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "-")) không gắn bộ gõ vào ô nào\(typed ? ", có phím được gõ" : ""): chọn lại để nó gắn")
+            self.unattached?.joins += 1
+            self.unattached?.keys = Self.keyDowns()
+            self.enter()
+            self.lookAtUnattached(after: u.field ? 0.45 : 0.6)
+        }
     }
 
     /// Hệ thống báo chế độ `id` mà chính GTV vừa chọn (`select`, trong 1 giây — thường tới 2 lần: setValue và thông báo
@@ -665,7 +881,13 @@ final class Modes {
     }
 
     /// macOS báo đổi chế độ (menu bộ gõ, phím 🌐, Ctrl+Space, hoặc do chính GTV gọi `selectMode`).
-    func modeSelected(_ modeID: String) {
+    func modeSelected(_ modeID: String, by bundleID: String) {
+        // (Một ứng dụng khác báo thì không nói gì về ô đang gắn.)
+        if bundleID.isEmpty || bundleID == clientBundleID {
+            link.reported(modeID)
+            silent[clientBundleID] = nil
+        }
+        if isPassing(modeID, reported: true) { return }
         let firstReport = awaitingFirstReport && Self.now - activatedAt < Self.firstReportWindow
         awaitingFirstReport = false
         if ownSelection(modeID) {
@@ -695,7 +917,7 @@ final class Modes {
             DebugLog.mode("toggle khi đang ở \(InputSources.currentID ?? "-"): chọn GTV tiếng Việt")
             restoreVietnamese = false
             set(true, updateSystem: false)
-            InputSources.selectMode(InputSources.vietnameseID)
+            enter()
             return
         }
         let app = currentApp
@@ -811,6 +1033,8 @@ final class Modes {
         }
         vietnamese = on
         modeChanges &+= 1
+        unattached = nil
+        flips.forget()                                  // chế độ được đổi thật: lần đi qua đang dở cho chế độ cũ không còn nghĩa gì
         if !keepsUnused { unused.modeChanged() }
         // Lưu chế độ người dùng muốn: chế độ tiếng Anh tạm thời ở ứng dụng loại trừ không tính.
         UserDefaults.standard.set(on || restoreVietnamese, forKey: "vietnameseMode")

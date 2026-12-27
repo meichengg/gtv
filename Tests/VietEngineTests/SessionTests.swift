@@ -1212,7 +1212,9 @@ final class Shell: TextClient {
 
     var text: String { String(String.UnicodeScalarView(line.flatMap { $0.unicodeScalars })) }
 
-    func selectedRange() -> (location: Int, length: Int)? { (0, 0) }
+    /// Ô tự vẽ chữ (Emacs bản NS): báo một con số khác 0 mà không cho đọc chữ nào.
+    var drawsItself = false
+    func selectedRange() -> (location: Int, length: Int)? { (drawsItself ? line.count : 0, 0) }
     func text(location: Int, length: Int) -> String? { nil }
     func replaceText(location: Int, length: Int, with text: String) { XCTFail("terminal: không thay được chữ") }
     /// Kiểu `.deferred` (Ghostty): chỉ được dùng marked text rỗng U+200B (không hiện) để giữ phím.

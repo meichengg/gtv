@@ -552,3 +552,53 @@ final class ModeGuardTests: XCTestCase {
         XCTAssertFalse(k.look(busy: false, at: 100)); XCTAssertTrue(k.look(busy: false, at: 100.5))
     }
 }
+
+/// Máy rời GTV: hệ thống đẩy đi hay người dùng chọn (`LeaveJudge`).
+final class LeaveJudgeTests: XCTestCase {
+    private let nobody: (Double) -> Bool = { _ in false }
+
+    /// Ô mật khẩu giữ bàn phím lúc có thông báo mà lúc xét đã nhả (tự điền mật khẩu, trang tải lại): vẫn là hệ thống.
+    func testPasswordFieldAlreadyGone() {
+        var j = LeaveJudge()
+        j.landed(at: 10)
+        j.secureSeen(at: 20)
+        XCTAssertTrue(j.pushed(at: 20.5, userActed: { _ in true }))
+        XCTAssertFalse(j.pushed(at: 22, userActed: nobody))
+    }
+
+    /// IME Lab 52046668654: Safari vừa rời ô mật khẩu. GTV tự về (146,59), ô không gắn nên chọn lại (147,05 rồi 147,66), macOS đẩy sang U.S. ngay sau lần ấy; xét lúc 148,21.
+    func testSafariPushesAgainAfterThePasswordField() {
+        var j = LeaveJudge()
+        j.secureSeen(at: 141)
+        j.entered(at: 146.59, returning: true)
+        j.landed(at: 146.72)
+        j.entered(at: 147.05, returning: false)
+        j.landed(at: 147.16)
+        j.entered(at: 147.66, returning: false)
+        XCTAssertTrue(j.pushed(at: 148.21, userActed: nobody))
+        XCTAssertFalse(j.pushed(at: 148.21, userActed: { $0 <= 148 }), "người dùng vừa bấm ⌃Space hay mở menu bộ gõ: họ chọn")
+    }
+
+    /// Lần chọn của chính GTV không tới nơi: máy đang ở bàn phím nó đi ngang qua.
+    func testOwnPassNeverLanded() {
+        var j = LeaveJudge()
+        j.landed(at: 50)
+        j.entered(at: 100, returning: false)
+        XCTAssertTrue(j.pushed(at: 100.6, userActed: nobody))
+        j.landed(at: 100.7)
+        XCTAssertFalse(j.pushed(at: 101, userActed: nobody), "đã về tới GTV rồi mới đổi: có ai đó chọn")
+        XCTAssertFalse(j.pushed(at: 103, userActed: nobody))
+    }
+
+    /// vim với `im-select`: Esc thì chọn ABC. GTV vừa tự nối lại ô cho lần chọn trước của chính công cụ ấy cũng không được giành lại.
+    func testToolThatSelectsABC() {
+        var j = LeaveJudge()
+        j.landed(at: 10)                                    // công cụ chọn GTV
+        j.entered(at: 10.2, returning: false)               // ô điếc: GTV chọn lại
+        j.landed(at: 10.3)
+        XCTAssertFalse(j.pushed(at: 10.9, userActed: nobody))
+        XCTAssertFalse(j.pushed(at: 60, userActed: nobody))
+    }
+
+    func testNothingHappened() { XCTAssertFalse(LeaveJudge().pushed(at: 5, userActed: nobody)) }
+}
