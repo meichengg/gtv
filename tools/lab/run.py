@@ -439,8 +439,7 @@ ADV_TESTS = [
     ("adv-cold-plain", "vni", "{COLD}hello abc", "h|e|l|l|o| |a|b|c", 90),
     ("adv-cold-fast", "vni", "{COLD}kx7q2m", "k|x|7|q|2|m", 30),
 ]
-# Ô tự viết lại `value` ở mỗi lần nhập (tự viết hoa): trang kết thúc mọi lần soạn giữa chừng. Chữ không dấu phải y nguyên;
-# các bài có dấu chỉ ghi (đường ô web đối chiếu chữ thường với chữ trang đã viết hoa — so với lượt đối chứng).
+# Ô tự viết lại `value` ở mỗi lần nhập (tự viết hoa): trang kết thúc mọi lần soạn giữa chừng, và chữ trên trang không bao giờ là chữ vừa gõ.
 UPPER_TESTS = [
     ("upper-plain", "vni", "hello abc ", "HELLO ABC ", 90),
     ("upper-name", "vni", "nguyen van a ", "NGUYEN VAN A ", 90),
@@ -448,8 +447,19 @@ UPPER_TESTS = [
     ("upper-roll", "vni", "{MS:8}hello abc ", "HELLO ABC ", 8),
     ("upper-code", "vni", "ab12 cd34 ", "AB12 CD34 ", 90),
     ("upper-cold-plain", "vni", "{COLD}hello abc ", "HELLO ABC ", 90),
-    ("upper-vni", "vni", "xin cha2o ", None, 110),
-    ("upper-telex", "telex", "xin chaof ", None, 110),
+    ("upper-vni", "vni", "xin cha2o ", "XIN CHÀO ", 110),
+    ("upper-telex", "telex", "xin chaof ", "XIN CHÀO ", 110),
+    ("upper-vni-name", "vni", "Nguye64n Thi5 Hoa2 ", "NGUYỄN THỊ HÒA ", 90),
+    ("upper-telex-name", "telex", "traanf thij hoaf ", "TRẦN THỊ HÒA ", 90),
+    ("upper-vni-street", "vni", "so61 12 d9u7o7ng2 le6 lo7i5 ", "SỐ 12 ĐƯỜNG LÊ LỢI ", 60),
+    ("upper-vni-bs", "vni", "tie61ng{BS}{BS}{BS}e65t ", "TIỆT ", 110),
+    ("upper-vni-d9", "vni", "d9a38ng ca61p ", "ĐẲNG CẤP ", 90),
+    # Các ô còn lại của trang, vào bằng ⇥: ô họ tên tự viết hoa chữ đầu mỗi từ, ô chỉ viết hoa chữ đầu. (Tới 1.18.0 ở Chromium: "Le6 Thi5 Hoa2".)
+    ("upper-tab-title", "vni", "xin cha2o {TAB}le6 thi5 hoa2 ", "XIN CHÀO |Lê Thị Hòa |", 90),
+    ("upper-tab-title-telex", "telex", "tooi {TAB}nguyeenx vawn anhs ", "TÔI |Nguyễn Văn Ánh |", 90),
+    ("upper-tab-sentence", "vni", "xin {TAB}abc {TAB}o73 d9a6y ", "XIN |Abc |Ở đây ", 90),
+    ("upper-tab-letters", "vni", "d9i {TAB}y1 a1i {TAB}a1 a5 ", "ĐI |Ý Ái |Á ạ ", 90),
+    ("upper-tab-fast", "vni", "d9i {TAB}ha2 no65i {TAB}xin cha2o ", "ĐI |Hà Nội |Xin chào ", 45),
 ]
 # Lượt đo (LAB_PROBE=own): mỗi phím SỐ được bộ gõ soạn (marked text) đúng ký tự của nó rồi chốt lại sau một lúc
 # (`runOwnCharProbe` trong InputController) — không ký tự lạ nào vào trang. Số lẻ / chẵn: lúc trang đòi chốt giữa chừng thì
@@ -2326,13 +2336,27 @@ if (q.get('ec')) {
   clear = () => { for (const c of cells) c.value = ''; cells[0].focus(); };
   focus = () => { if (!cells.includes(document.activeElement)) cells[0].focus(); };
 } else if (q.get('upper')) {
-  // ?upper=1: ô tự viết hoa — trình xử lý input viết lại value (mọi lần soạn đang có bị kết thúc ngay).
-  t.addEventListener('input', () => {
-    const v = t.value.toUpperCase();
-    if (v !== t.value) { const at = t.selectionStart; t.value = v; t.setSelectionRange(at, at); }
-    send();
+  // ?upper=1: ô tự viết hoa — trình xử lý input viết lại value (mọi lần soạn đang có bị kết thúc ngay). Dưới nó là hai ô họ tên: viết hoa chữ đầu mỗi từ, và chỉ chữ đầu.
+  // Kết quả "<ô viết hoa>|<mỗi từ>|<đầu câu>", chỉ ô viết hoa nếu hai ô kia còn trống.
+  const shapes = [v => v.toUpperCase(), v => v.replace(/(^| )([^ ])/g, (_, a, b) => a + b.toUpperCase()), v => v.slice(0, 1).toUpperCase() + v.slice(1)];
+  const cells = [t];
+  for (let i = 1; i < 3; i++) {
+    const c = document.createElement('input');
+    c.type = 'text'; c.autocomplete = 'off'; c.spellcheck = false; c.style = 'display:block;width:640px;font-size:18px;margin-top:12px';
+    cells[i - 1].after(c);
+    cells.push(c);
+  }
+  cells.forEach((c, i) => {
+    c.addEventListener('input', () => {
+      const v = shapes[i](c.value);
+      if (v !== c.value) { const at = c.selectionStart; c.value = v; c.setSelectionRange(at, at); }
+      send();
+    });
+    if (slow) c.addEventListener('keydown', () => { const e = performance.now() + slow; while (performance.now() < e) {} });
   });
-  if (slow) t.addEventListener('keydown', () => { const e = performance.now() + slow; while (performance.now() < e) {} });
+  value = () => cells[1].value || cells[2].value ? cells.map(c => c.value).join('|') : t.value;
+  clear = () => { for (const c of cells) c.value = ''; t.focus(); };
+  focus = () => { if (!cells.includes(document.activeElement)) t.focus(); };
 } else if (q.get('wterm')) {
   if (slow) document.addEventListener('keydown', () => { const t0 = performance.now() + slow; while (performance.now() < t0) {} }, true);
   // ?wterm=1: terminal trong trang kiểu wterm (fx.sh). Lớp nhận chữ chép theo mã của trang đó:

@@ -931,12 +931,21 @@ final class GeckoPage: TextClient {
 
     /// Như `ClientAdapter.selectedRange`: bộ đệm chưa có chữ nào thì con trỏ trình duyệt tự tính sau lần chốt không phải thứ
     /// phiên gõ được đọc.
-    func selectedRange() -> (location: Int, length: Int)? {
+    func selectedRange() -> (location: Int, length: Int)? { ask(nil) { selection() } }
+    func text(location: Int, length: Int) -> String? { ask(nil) { reported(location, length) } }
+    /// Phím tới giữa một câu hỏi (`NestedKey`).
+    let nest = NestedKey()
+    private func ask<T>(_ none: T, _ answer: () -> T) -> T { nest.ask(none, inKey: inKey, answer) }
+    func typeNesting(_ keys: String, ms: Double) {
+        nest.type(keys, wait: { tick(to: now + ms / 1000) }) { k in keyNow(k == "⌫" ? .backspace : k == "⏎" ? .enter : .char(k)) }
+        tick(to: now + 4)
+    }
+    private func selection() -> (location: Int, length: Int)? {
         let sel = widgetSelection()
         if watching, wOwn == nil, wSel != nil, sel.location > 0, sel.length == 0, (imk(0, 1) ?? "").isEmpty { return (0, 0) }
         return sel
     }
-    func text(location: Int, length: Int) -> String? {
+    private func reported(_ location: Int, _ length: Int) -> String? {
         if wOwn != nil { return length == 0 ? "" : imk(location, length) }
         guard location >= 0, length >= 0, location + length <= cUnits.count else { return nil }
         return String(decoding: cUnits[location..<(location + length)], as: UTF16.self)
@@ -1282,7 +1291,7 @@ final class GeckoPage: TextClient {
         while let next = timers.filter({ $0.at <= end }).min(by: { ($0.at, $0.order) < ($1.at, $1.order) }) {
             timers.removeAll { $0.order == next.order }
             now = max(now, next.at)
-            next.work()
+            nest.timer(next.work)
         }
         now = end
     }
@@ -1321,6 +1330,9 @@ final class GeckoPage: TextClient {
 
     private func key(_ stroke: Stroke, ms: Double) {
         tick(to: now + ms / 1000)
+        keyNow(stroke)
+    }
+    private func keyNow(_ stroke: Stroke) {
         var style: TerminalStyle?
         var collision = false
         session.webTerminalStrict = watching

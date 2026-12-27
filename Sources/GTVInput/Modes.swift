@@ -80,6 +80,8 @@ final class Modes {
         var pasteboard = 0
         /// Chế độ lúc nhấn là tiếng Việt: lần nhấn này đổi sang tiếng Anh.
         var fromVietnamese = true
+        /// Chỉ đổi khi bộ đếm nói rõ không có phím nào xen vào (`PressLog.TapVerdict.unsure`).
+        var strict = false
     }
     private var pendingTap: PendingTap?
     /// Lúc bộ gõ nhận tổ hợp đủ phím của lần nhấn phím tắt gần nhất.
@@ -682,7 +684,13 @@ final class Modes {
     /// dùng — phím tắt còn đang chờ đối chiếu thì có tác dụng ngay từ phím này.
     func keyTyped(plain: Bool) {
         if plain, let p = pendingTap, !p.applied {
-            if Self.now >= p.proof.readAt { checkTap(p.serial) } else { applyPendingTap() }
+            if Self.now >= p.proof.readAt {
+                checkTap(p.serial)
+            } else if p.strict {
+                pendingTap = nil                // (máy bận, chưa chắc là phím tắt mà người dùng đã gõ tiếp: không đổi chế độ giữa chừng)
+            } else {
+                applyPendingTap()
+            }
         }
         unused.keyTyped()
     }
@@ -750,7 +758,8 @@ final class Modes {
     /// Phím tắt vừa được nhấn rồi nhả mà chưa biết có phím chữ nào xen vào không (`Hotkey.tap` trả lời "không biết"). `quick`: nhấn rồi
     /// nhả rất nhanh — đổi ngay. Không thì chờ: phím kế tiếp được gõ là đổi (người dùng đã gõ tiếp), không thì đợi mốc công bố
     /// bộ đếm. Có phím xen vào (⌘⇧C, ⌘⇧4…) thì không phải phím tắt: không đổi gì, hay đổi lại.
-    func tapped(_ proof: ChordProof, receivedAt received: TimeInterval, quick: Bool, lead: Double?) {
+    /// `strict`: máy bận nên lúc giữ có quãng không ai đọc phím — bộ đếm nói rõ là không có phím nào xen vào thì mới đổi.
+    func tapped(_ proof: ChordProof, receivedAt received: TimeInterval, quick: Bool, lead: Double?, strict: Bool = false) {
         if vietnamese, ChordProof.endsSwitch(lead: lead, from: chordApp, to: currentApp) {
             DebugLog.mode("tổ hợp phím tắt nhả ra lúc đang chuyển ứng dụng (\(chordApp) → \(currentApp), phím đầu giữ sẵn \(lead.map { "\(Int($0 * 1000)) ms" } ?? "?")): không phải lần đổi Anh/Việt")
             return
@@ -758,7 +767,7 @@ final class Modes {
         tapSerial += 1
         chordArmedAt = received
         let serial = tapSerial
-        pendingTap = PendingTap(proof: proof, serial: serial, pasteboard: chordPasteboard, fromVietnamese: vietnamese)
+        pendingTap = PendingTap(proof: proof, serial: serial, pasteboard: chordPasteboard, fromVietnamese: vietnamese, strict: strict)
         LiveInput.shared.keep(for: proof.readAt - Self.now + 0.3)       // đọc bộ đếm ở mốc đó
         if vietnamese { watchForSlip(.unknown) }
         if quick {
@@ -805,9 +814,9 @@ final class Modes {
                 unused.confirmed()
             case .dirty: p.clean = false
             // Không rõ phím ấy của lần nào: ở lại (hay về) tiếng Việt. Chữ gõ ra số ở ứng dụng kế tiếp mà không biết vì sao thì tệ hơn phải bấm lại phím tắt.
-            case .unclear: p.clean = !p.fromVietnamese || p.applied
+            case .unclear: p.clean = !p.strict && (!p.fromVietnamese || p.applied)
             // Bộ gõ bị khựng, hay ứng dụng giao muộn mà quanh đó có gõ chữ: coi là phím tắt thật.
-            case .unknown: p.clean = true
+            case .unknown: p.clean = !p.strict
             }
             pendingTap = p
             DebugLog.mode("đối chiếu phím tắt: hệ thống đếm \(found.counted.map(String.init) ?? "?") phím, bộ gõ nhận \(found.seen)\(after ? ", ⌘ đã nhấn lại" : "")\(copied ? ", vừa có lệnh chép" : "") → \(found.verdict)")
@@ -886,6 +895,14 @@ final class Modes {
         if bundleID.isEmpty || bundleID == clientBundleID {
             link.reported(modeID)
             silent[clientBundleID] = nil
+        }
+        if modeID == wantedID, Self.now - enteredAt < 0.85 {
+            // GTV vừa đi ngang chế độ kia để ô được gắn (`enter`), và ứng dụng đã báo tới chế độ đang dùng: nó xử lý xong cả hai lời nhắn. Nguồn chung mà còn kẹt ở chế độ kia thì sửa
+            // ngay, đừng để biểu tượng hiện E gần một giây.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                guard let self, self.linked != nil, InputSources.isGTVSelected, InputSources.currentID != self.wantedID else { return }
+                self.syncSystemMode()
+            }
         }
         if isPassing(modeID, reported: true) { return }
         let firstReport = awaitingFirstReport && Self.now - activatedAt < Self.firstReportWindow
