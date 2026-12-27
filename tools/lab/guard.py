@@ -84,6 +84,10 @@ GUARDS = [
      [("*wtermslow*", "slowterm-*"), ("*xtermslow*", "slowterm-*")], 28),
     ("Ứng dụng bận đúng lúc chế độ hay nguồn gõ đổi: biểu tượng V mà gõ ra số (tự tìm ra 2026-12-27)",
      [("deaf*", "*")], 32),
+    ("Ô tự viết hoa, ô họ tên, ô mã giảm giá: tên ra dấu, mã giữ nguyên số (tự tìm ra 2026-12-27)",
+     [("*upper*", "upper-*")], 60),
+    ("Java (Burp Suite): lùi về từ vừa gõ rồi bấm phím dấu ngay (tự tìm ra 2026-12-27)",
+     [("swingattach*", "caret-left*")], 7),
     ("Ứng dụng GTK, SDL 3, Tk, Emacs: gõ thẳng, không gạch chân (2026-12-26)",
      [("gtk*", "*"), ("sdl3*", "*"), ("tk*", "*"), ("emacs*", "*")], 130),
 ]
@@ -125,15 +129,7 @@ KNOWN_LIMITS = [
     ("tern*", "*-typo", "Tern, chương trình không phải shell: sau ⌫ không sửa được chữ gõ từ trước, phím dấu nằm nguyên văn"),
     ("tern*", "vni-cap-typo-*", "Tern, chương trình không phải shell: sau ⌫ không sửa được chữ gõ từ trước, phím dấu nằm nguyên văn"),
     ("tern*", "fish-left-*", "Tern tự xử lý ⌫, ←, →: máy ảo chậm thì có lúc đọc sót một lần bấm, phím dấu nằm nguyên văn (không sửa nhầm) — có từ 1.17.0"),
-    ("swingattach*", "caret-left-fast", "Java: ô chưa kịp dời con trỏ theo ← lúc phím dấu tới, phím dấu nằm nguyên văn (không đoán chỗ)"),
-    ("swingattach*", "caret-left-many", "Java: ô chưa kịp dời con trỏ theo ← lúc phím dấu tới, phím dấu nằm nguyên văn (không đoán chỗ)"),
     ("swingattach*", "last-cmdbs-again", "Ô chữ của Java Swing không có ⌘⌫: chữ cũ còn nguyên, từ mới vẫn đúng dấu"),
-    ("helium*upper*", "upper-vni*", "Ô tự viết hoa ở trình duyệt nhân Chromium: chữ trang có không bao giờ là chữ đã gõ, phím dấu nằm nguyên văn (có từ trước 1.18.0)"),
-    ("helium*upper*", "upper-telex*", "Ô tự viết hoa ở trình duyệt nhân Chromium: chữ trang có không bao giờ là chữ đã gõ, phím dấu nằm nguyên văn (có từ trước 1.18.0)"),
-    ("chrome*upper*", "upper-vni*", "Ô tự viết hoa ở trình duyệt nhân Chromium: chữ trang có không bao giờ là chữ đã gõ, phím dấu nằm nguyên văn (có từ trước 1.18.0)"),
-    ("chrome*upper*", "upper-telex*", "Ô tự viết hoa ở trình duyệt nhân Chromium: chữ trang có không bao giờ là chữ đã gõ, phím dấu nằm nguyên văn (có từ trước 1.18.0)"),
-    ("brave*upper*", "upper-vni*", "Ô tự viết hoa ở trình duyệt nhân Chromium: chữ trang có không bao giờ là chữ đã gõ, phím dấu nằm nguyên văn (có từ trước 1.18.0)"),
-    ("brave*upper*", "upper-telex*", "Ô tự viết hoa ở trình duyệt nhân Chromium: chữ trang có không bao giờ là chữ đã gõ, phím dấu nằm nguyên văn (có từ trước 1.18.0)"),
 ]
 
 
