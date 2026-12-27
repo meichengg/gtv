@@ -4,6 +4,22 @@ Mỗi phiên bản là một mục `## <phiên bản> — <ngày>`. Nội dung c
 note trên trang GitHub Releases (workflow `Release`). Phiên bản phải khớp `MARKETING_VERSION` trong
 `project.yml`.
 
+## 1.20.0 — 2026-12-28
+
+**Tóm tắt.** Ô tự viết hoa trên web ("HỌ VÀ TÊN", tên trên thẻ, ô họ tên viết hoa chữ đầu) gõ được dấu ở mọi trình duyệt. Burp Suite, Ghidra và các ứng dụng Java khác: lùi về từ vừa gõ rồi bấm phím dấu ngay thì ra dấu.
+
+### Sửa lỗi
+- **Ô tự viết hoa ở Chrome, Helium, Brave, Edge và ứng dụng Electron: "nguye64n va8n a" ra "NGUYE64N VA8N A".** Trang đặt lại chữ trong ô sau mỗi phím, nên chữ trên trang không bao giờ giống chữ vừa gõ và GTV không nhận ra nó. Nay
+  nhận ra, kể cả ô chỉ viết hoa chữ đầu mỗi từ, chỉ chữ đầu câu, hay đổi hết sang chữ thường. Firefox, Zen, LibreWolf: các ô ấy trước đây sai khi trang hơi chậm ("ĐAƯNGR CÁ AP"), nay cũng đúng.
+- **Ô mã giảm giá, mã đặt chỗ ở Firefox, Zen, LibreWolf: "giam20" kiểu VNI ra "GIAM", mất con số.** Các ô ấy cũng tự viết hoa. Ở ô viết hoa mọi chữ, con số dính liền từ đầu tiên nay luôn là con số: "GIAM20", "HE2026", "LE1111".
+- **Java (Burp Suite, Ghidra, JMeter…): gõ "lớn", dấu cách, ←, rồi 2 liền tay ra "lớn2".** Java dời con trỏ trước khi bộ gõ thấy phím mũi tên, và GTV từng đợi 0,15 giây mới tin con trỏ. Nay không đợi nữa: ra "lờn" dù bấm nhanh cỡ nào.
+- **Tern qua ssh chậm, hay lúc máy khựng: ← rồi phím dấu có khi thay nhầm chữ** ("hoan", ←, 2 ra "oànn"). Màn hình chưa kịp dời con trỏ thì GTV không tin nó nữa; không chắc thì để nguyên con số.
+- **Tern: máy khựng đúng lúc bấm ← xen với ⌫ thì phím dấu có khi nằm nguyên con số** ("lờ" ra "lớ2"). Ở dấu nhắc mà GTV đã sửa được chữ cũ một lần, nó suy ra số lần bấm từ chỗ con trỏ trên màn hình.
+
+### Cần biết
+- Ở ô viết hoa mọi chữ, từ đầu tiên mà gõ đè một dấu thanh khác ngay sau dấu thanh cũ ("hoa21") thì được hiểu là mã và nằm nguyên con số. Muốn đổi dấu thì xoá chữ có dấu rồi gõ lại. Từ sau trở đi vẫn đổi dấu như thường.
+- Mã gõ y hệt một chữ Việt thì vẫn thành chữ ấy, như ở mọi ô khác: "le6" ra "LÊ". Gõ mã kiểu đó thì chuyển sang E (⌘⇧).
+
 ## 1.19.0 — 2026-12-27
 
 **Tóm tắt.** Hết cảnh từ cuối nằm nguyên con số cho tới khi gõ thêm một phím ("cu5", thêm "t" mới ra "cụt"): ứng dụng trả lời rồi mà macOS quên đánh thức bộ gõ. Ô nhập mã từng ký tự, và từ đầu tiên lúc Orca hay VS Code vừa mở cũng ra dấu.

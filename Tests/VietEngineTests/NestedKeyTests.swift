@@ -45,6 +45,7 @@ final class NestedKey {
 final class NestedKeyTests: XCTestCase {
     private struct Kind {
         let name: String
+        var upper = false
         let set: (ChromiumField) -> Void
     }
     private static let kinds = [
@@ -52,6 +53,9 @@ final class NestedKeyTests: XCTestCase {
         Kind(name: "ô web Chromium có chỗ con trỏ") { $0.promptReports = true; $0.canSettle = true; $0.showsPlace = true },
         Kind(name: "ô web Chromium được theo dõi") { $0.promptReports = true; $0.canSettle = true; $0.showsPlace = true; $0.swallowWatch = true },
         Kind(name: "ô web Chromium, trang chậm") { $0.lag = 1; $0.canSettle = true; $0.showsPlace = true; $0.swallowWatch = true },
+        Kind(name: "ô tự viết hoa", upper: true) { $0.promptReports = true; $0.canSettle = true; $0.showsPlace = true; $0.uppercases = true },
+        Kind(name: "ô tự viết hoa được theo dõi", upper: true) { $0.promptReports = true; $0.canSettle = true; $0.showsPlace = true; $0.swallowWatch = true; $0.uppercases = true },
+        Kind(name: "ô tự viết hoa, trang chậm", upper: true) { $0.lag = 1; $0.canSettle = true; $0.showsPlace = true; $0.swallowWatch = true; $0.uppercases = true },
         Kind(name: "ô thường của Orca") { $0.promptReports = true; $0.canSettle = true; $0.forwards = true; $0.xtermApp = true },
         Kind(name: "ô web Gecko") { $0.gecko = true; $0.promptReports = true },
         Kind(name: "ô web Gecko, trang chậm") { $0.gecko = true; $0.lag = 1 },
@@ -76,7 +80,8 @@ final class NestedKeyTests: XCTestCase {
     func testKeyInsideEveryQuestion() {
         var runs = 0
         for kind in Self.kinds {
-            for (m, keys, want) in Self.rows {
+            for (m, keys, plainWant) in Self.rows {
+                let want = kind.upper ? plainWant.uppercased() : plainWant
                 for step in [40.0, 60, 80, 110, 170, 420] {
                     let plain = run(kind, m, keys, step: step, nest: 0, late: false, loses: false)
                     guard plain.text == want else { continue }          // (nhịp này ô này vốn đã không ra: không phải việc của bài này)

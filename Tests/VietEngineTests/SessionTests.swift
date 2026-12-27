@@ -1595,6 +1595,10 @@ final class JavaDirectField: TextClient {
     private var edited = false        // AWT gốc: đã có lần chèn của bộ gõ trong phím này
     let session = Session()
     var options = EngineOptions()
+    /// Mỗi phím cách phím trước bấy nhiêu giây.
+    var gap = 0.0
+    private var now = 100.0
+    func currentTime() -> Double { now }
 
     init(jbr: Bool, _ method: InputMethod) {
         self.jbr = jbr
@@ -1635,6 +1639,7 @@ final class JavaDirectField: TextClient {
     /// "<" = ⌫, "\n" = ⏎.
     func type(_ keys: String) {
         for k in keys {
+            now += gap
             typed = nil
             edited = false
             if k == "<" {
@@ -1647,8 +1652,9 @@ final class JavaDirectField: TextClient {
                 let handled = session.handle(.char("\r"), self, options: options, forceMarked: false)
                 if jbr || !(handled || edited) { over("\n") }
             } else if k == "←" || k == "→" {
-                XCTAssertFalse(session.handle(.char(k == "←" ? Session.leftArrow : Session.rightArrow), self, options: options, forceMarked: false))
+                // (AWT đưa mũi tên cho Java trước, rồi bộ gõ mới thấy nó: `AWTView.performKeyEquivalent`.)
                 sel = (k == "←" ? max(0, sel.location - 1) : min(units.count, sel.location + 1), 0)
+                XCTAssertFalse(session.handle(.char(k == "←" ? Session.leftArrow : Session.rightArrow), self, options: options, forceMarked: false))
             } else if !session.handle(.char(k), self, options: options, forceMarked: false) {
                 if jbr { typed = String(k) } else { over(String(k)) }       // hệ thống chèn chữ của phím
             }

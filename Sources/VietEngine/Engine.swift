@@ -7,6 +7,8 @@ public final class Engine {
     /// Caps Lock đang bật: phím `[ ]` của Telex không tự mang chữ hoa như phím chữ, nên phải báo riêng ("NG][IF" → "NGƯỜI", trước
     /// 1.15.7: "NGườI"). `{ }` (có ⇧) luôn ra chữ hoa, như ⇧ + phím chữ lúc Caps Lock bật trên macOS.
     public var capsLock = false
+    /// Ô tự viết hoa: chữ dính số ở đó hầu như luôn là một mã ("giam20", "he2026" ở ô mã giảm giá), nên con số được nhận ra sớm hơn — xem `codeRun`.
+    public var codes = false
     /// Những phím làm đổi chữ ngay ở ĐẦU từ (Telex: w → ư, [ ] { } → ơ ư Ơ Ư). Mọi phím khác ở đầu từ đều đi nguyên văn, ở cả hai
     /// kiểu gõ.
     public static let wordStartEdits: Set<Character> = ["w", "W", "[", "]", "{", "}"]
@@ -45,6 +47,7 @@ public final class Engine {
     func become(_ other: Engine) {
         options = other.options
         capsLock = other.capsLock
+        codes = other.codes
         displayed = other.displayed
         chars = other.chars
         tone = other.tone
@@ -216,6 +219,12 @@ public final class Engine {
             return finish(old, ch)
         }
 
+        if codes, !isLetter, codeRun() {
+            restoreRaw()
+            restoredAt = raw.utf8.count
+            literalOnly = true
+            return finish(old, ch)
+        }
         switch transform(key, upper: upper) {
         case .applied:
             break
@@ -298,6 +307,20 @@ public final class Engine {
         var i = u.count - 1
         while i > 0, digit(u[i - 1]) { i -= 1 }
         return i > 0 && !u[..<i].contains(where: digit)
+    }
+
+    /// VNI, ở ô mà chữ dính số thường là mã (`codes`): phím vừa gõ là số, đến ngay sau một số vừa được nhận làm dấu, mà hai số ấy không phải một dấu mũ / móc và một thanh ("e64" của "NGUYỄN", "a26").
+    /// Ở ô thường đó là bỏ dấu, đổi dấu, gõ lặp để huỷ dấu ("giam20" ra "giam", "he22" ra "he2"); ở đây thì đó là một con số.
+    private func codeRun() -> Bool {
+        guard options.method == .vni, options.autoRestore, rawValid, !finished else { return false }
+        let run = Array(raw.utf8.reversed().prefix { (48...57).contains($0) })          // (phím vừa gõ đứng đầu)
+        guard run.count >= 2, run.count < raw.utf8.count else { return false }
+        func isTone(_ digit: UInt8) -> Bool { (49...53).contains(digit) }
+        // (Từ mở đầu bằng d: số 9 của nó là chữ đ, đi cùng nhiều nhất một dấu mũ / móc và một thanh — họ Đặng, Đỗ, Điêu gõ mọi dấu ở cuối: "dang985", "do964".)
+        let rest = run.filter { $0 != 57 }
+        if raw.utf8.first.map({ $0 | 0x20 }) == UInt8(ascii: "d"), run.count - rest.count == 1, !rest.contains(48),
+           rest.count < 2 || (rest.count == 2 && isTone(rest[0]) != isTone(rest[1])) { return false }
+        return run.count > 2 || run[0] == 48 || isTone(run[0]) == isTone(run[1])
     }
 
     /// Xoá lùi một ký tự của từ hiện tại.

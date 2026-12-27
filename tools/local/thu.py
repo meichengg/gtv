@@ -95,6 +95,7 @@ def clear(web, out):
 
 # --- Ứng dụng tự vẽ (không phải trình duyệt)
 def app_tests(app):
+    if app == "swingattach": return [t for t in lab.JAVA_HELPER_TESTS if "{FOCUS" not in t[2]]
     direct = lab.DELETE_RETYPE_TESTS + lab.LAST_TESTS + lab.CARET_TESTS
     tests = lab.SELFDRAWN_TESTS + direct
     return [t for t in tests if app == "cherrytree" or not re.search(r"\{(OPT|CMD|HOME|END|UP|DOWN)", t[2])]
@@ -115,6 +116,12 @@ def gtk_app():
     return [str(exe)]
 
 
+def swing_app():
+    """Ô chữ Swing của phòng thử, chạy bằng một JDK gốc có sẵn trên máy; GTV Lab tự nạp trợ thủ của nó vào máy ảo ấy."""
+    jdks = sorted(pathlib.Path.home().glob(".local/share/mise/installs/java/sapmachine-*/bin/java")) + sorted(pathlib.Path("/Library/Java/JavaVirtualMachines").glob("*/Contents/Home/bin/java"))
+    return [str(jdks[-1]), str(HERE.parent / "lab/SwingField.java")] if jdks else None
+
+
 class App:
     """Một ứng dụng thử: tiến trình riêng, xoá và đọc chữ qua tệp (`tools/lab/*_field.*`), hay CherryTree — bản CHÉP của ứng dụng trên máy này, thư mục nhà và tài liệu tạm."""
     def __init__(self, app):
@@ -129,11 +136,11 @@ class App:
             self.proc, self.bundle = subprocess.Popen([str(copy / "Contents/MacOS/CherryTree"), str(self.out)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL), "net.giuspen.CherryTree"
         else:
             self.home = None
-            cmd = gtk_app() if app.startswith("gtk") else lab.self_drawn_app(app)
+            cmd = gtk_app() if app.startswith("gtk") else swing_app() if app == "swingattach" else lab.self_drawn_app(app)
             if not cmd: raise Stop(f"không dựng được ứng dụng thử {app}")
             env = os.environ | ({"GTK_IM_MODULE_FILE": str(WORK / "gtk/immodules.cache")} if app.startswith("gtk") else {})
             self.proc = subprocess.Popen(cmd + [str(self.out)] + (["entry"] if app == "gtkentry" else []), env=env, stdout=subprocess.DEVNULL, stderr=open(WORK / "o-app.err", "w"))
-            self.bundle = "org.python.python" if app == "tk" else ""
+            self.bundle = "org.python.python" if app == "tk" else ("com.sap.openjdk.java" if "sapmachine" in cmd[0] else "net.java.openjdk.java") if app == "swingattach" else ""
         self.bid = f"pid:{self.proc.pid}"
 
     def wait(self):
@@ -184,6 +191,12 @@ def one_app(a, t):
     if ret and first: drv(a.bid, first, ms); must_hear(mark, a.bundle); keys = ret + rest
     drv(a.bid, keys, ms); pause(0.6); must_hear(mark, a.bundle)
     if os.environ.get("CHUP"): sh(["screencapture", "-x", "-o", "-l", str(window_of(a.proc.pid)), str(WORK / f"anh-{a.app}-{test}.png")])       # (CherryTree không ghi tệp ngay: xem bằng mắt)
+    if a.app == "swingattach":              # (Java có lúc khựng cả giây mỗi phím: đợi chữ đứng yên)
+        want_keys = len(re.sub(r"\{[^}]*\}", "", ret + rest if ret and first else keys)) + (len(first) if ret else 0)
+        end, still, got = time.time() + 25, time.time(), a.text()
+        while time.time() < end and (time.time() - still < 0.9 or len(re.findall(r"phím \d+ '", lab.log_since(mark).replace("\0", ""))) < want_keys):
+            pause(0.1); now = a.text()
+            if now != got: got, still = now, time.time()
     log = lab.log_since(mark).replace("\0", ""); got = a.text()
     composed = sum("[soạn (marked)" in l for l in log.splitlines())
     r = {"browser": a.app, "kind": "", "test": test, "final": got, "expect": want, "pass": want is None or (got == want and not composed)}
