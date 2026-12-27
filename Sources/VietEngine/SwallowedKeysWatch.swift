@@ -125,6 +125,9 @@ public struct SwallowedKeysWatch {
     private var intact = false
     /// Ở lần xem gần nhất: rào sau phím trước đã xong.
     private var confirmed = false
+    /// Phím (`keys`) đã đưa chuỗi có ký tự xoá gần nhất. `chunkUnread`: chưa có rào nào đặt từ phím ấy trở đi được trả lời.
+    private var chunkKey = 0
+    private var chunkUnread: Bool { chunkKey > 0 && (barrier?.key ?? -1) < chunkKey }
     /// Ô đã có bằng chứng ĐỦ RÀO trong chính dòng đang gõ (từ ⏎ gần nhất, không click / phím tắt / phím dời chỗ nào xen giữa). Từ đó, còn bằng chứng
     /// (`intact`: trang chưa một lần báo chữ về) thì các từ sau không đợi rào của từng phím nữa: trang chậm hơn tay gõ thì rào không bao giờ kịp,
     /// mà không có gì vừa xảy ra để focus sang chỗ khác. (Lỡ có, thì ô giữ chữ tự lộ ra ở phím sau: `stained`.)
@@ -281,6 +284,7 @@ public struct SwallowedKeysWatch {
 
     /// Focus có thể đã sang ô khác mà bộ gõ không được gắn lại (phím tắt ⌘, click, chuột dời): những gì đã ghi là của ô trước.
     public mutating func focusMayHaveMoved() {
+        chunkKey = 0
         keepsText = false
         intact = false
         heldReleased = false
@@ -729,7 +733,9 @@ public struct SwallowedKeysWatch {
             older = nil
             // (`stays`: cả ô thường lẫn xterm.js đều có thể đang có đúng chữ đó — chưa nói lên gì.)
             pageReported = hadPrevious && !echo && !emptied && !cleared && stays == nil && !ours && !rests
-            showsPlainText = pageReported && !before.contains(0x7f)
+            // (Chuỗi có ký tự xoá vừa đưa mà trang chưa đọc tới — rào sau nó chưa xong —, và trước con trỏ chỉ có những thứ xterm.js giữ lại: lần báo này là của lúc
+            // TRƯỚC chuỗi ấy, VS Code vừa mở còn đang nghẽn. Tưởng ô giữ chữ thì từ đầu tiên ra "đa5i": t9-vst118.)
+            showsPlainText = pageReported && !before.contains(0x7f) && !(chunkUnread && before.allSatisfy(XtermField.stays))
         }
         if inOrder { showsPlainText = true }
         if !unbroken {
@@ -843,6 +849,7 @@ public struct SwallowedKeysWatch {
         erased = keepsFocus && !enter && passed && !unseen
         erases = erased ? erases + 1 : 0
         if enter {
+            chunkKey = 0
             keepsText = false
             sure = false
             heldReleased = false
@@ -870,6 +877,7 @@ public struct SwallowedKeysWatch {
             }
             lastByUs = !passed
             given.note(text)
+            if text.contains(0x7f) { chunkKey = keys }
             xterm.inserted(text, composed: byCapital)
             if !keepsSome, pressedAt - enterAt < Self.clearsWithin {
                 if !xterm.unknown { sinceEnter = true }

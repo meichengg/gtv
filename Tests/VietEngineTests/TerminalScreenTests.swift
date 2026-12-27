@@ -692,3 +692,67 @@ final class TerminalScreenTests: XCTestCase {
         XCTAssertFalse(u.mark)
     }
 }
+
+/// Terminal của Apple tự xử lý ⌫, ←, →; GTV đọc trạng thái phím để biết chúng, và máy đứng thì đọc sót. Đọc sót lần nào cũng không được làm hỏng chữ khác trên dòng:
+/// phím dấu hoặc ra đúng, hoặc nằm nguyên con số.
+final class MissedPressTests: XCTestCase {
+    private func bytes(_ k: Session.UnseenKey) -> String { k == .backspace ? "\u{7f}" : k == .left ? "\u{1b}[D" : "\u{1b}[C" }
+
+    private func signs(_ keys: [Session.UnseenKey]) -> String { keys.map { $0 == .backspace ? "⌫" : $0 == .left ? "←" : "→" }.joined() }
+
+    /// Gõ `typed`, các lần nhấn `real` đi thẳng tới shell mà GTV chỉ thấy `seen`, rồi phím `last` sau `quiet` giây. `latency`: shell in lại chậm chừng ấy giây.
+    private func run(_ typed: String, _ real: [Session.UnseenKey], seen: [Session.UnseenKey], _ last: Character, quiet: Double, sure: Bool = true, latency: Double = 0) -> (String, String) {
+        let t = LagTerm(.vni)
+        t.latency = latency
+        t.type(typed, echoed: latency == 0, ms: 90)
+        for (i, k) in real.enumerated() { t.bypass(bytes(k), ms: i == real.count - 1 ? quiet * 1000 : 60); if latency == 0 { t.echo() } }
+        let raw = { () -> String in var c = t.cells; c.insert(contentsOf: String(last).unicodeScalars, at: t.cursor); return String(String.UnicodeScalarView(c)) }()
+        let known = seen.isEmpty ? false : t.session.pressedUnseen(seen, t, options: t.options, quiet: quiet, sure: sure)
+        t.key(last, known ? .unverified : .bypassed, echoed: latency == 0)
+        return (t.line, raw)
+    }
+
+    /// "echo lớn x", ← ←, ⌫, 2 mà chỉ đọc thấy một lần ←: từng ra "echo ờn x" (IME Lab 52035096542, máy ảo macOS 15).
+    func testOneLeftMissed() {
+        for latency in [0, 0.02, 0.06, 0.1] {
+            for quiet in [0.15, 0.25, 0.39, 0.6] {
+                let (line, _) = run("echo lo71n x", [.left, .left, .backspace], seen: [.left, .backspace], "2", quiet: quiet, latency: latency)
+                XCTAssertEqual(line, "echo lờ x", "phím dấu sau \(quiet) giây, shell in lại sau \(latency)")
+            }
+        }
+    }
+
+    func testRandomMisses() {
+        var seed: UInt64 = 7
+        func below(_ n: Int) -> Int { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Int((seed >> 33) % UInt64(n)) }
+        var right = 0, raw = 0, other = 0
+        for round in 0..<20000 {
+            let words = ["lo71n", "cha2o", "ba5n", "tie61ng", "d9a8ng", "xin", "vie65t", "o6", "a", "ho5c"]
+            let typed = "echo " + (0..<(1 + below(3))).map { _ in words[below(words.count)] }.joined(separator: " ") + (below(2) == 0 ? " x" : below(2) == 0 ? " " : "")
+            var real: [Session.UnseenKey] = []
+            for _ in 0..<(1 + below(3)) { real += Array(repeating: [.left, .left, .backspace, .right][below(4)], count: 1 + below(3)) }
+            let seen = real.filter { _ in below(5) != 0 }
+            let last: Character = ["1", "2", "3", "5", "6", "7"][below(6)]
+            let quiet = [0.07, 0.12, 0.18, 0.25, 0.45, 1.0][below(6)]
+            let lags = [0, 0.02, 0.06, 0.1, 0.16].filter { $0 + 0.02 < quiet }, latency = lags[below(lags.count)]        // (màn hình đã in lại xong khi phím dấu tới)
+            // (→ ở cuối dòng, ← ở đầu dòng, ⌫ ở đầu dòng: không làm gì cả.)
+            let spot = LagTerm(.vni)
+            var effective: [Session.UnseenKey] = []
+            spot.type(typed, ms: 90)
+            for k in real {
+                let was = (spot.cells, spot.cursor)
+                spot.bypass(bytes(k))
+                if was.1 != spot.cursor || was.0 != spot.cells { effective.append(k) }
+            }
+            let all = run(typed, effective, seen: effective, last, quiet: 1).0
+            let (line, plain) = run(typed, real, seen: seen, last, quiet: quiet, latency: latency)
+            // Chữ đứng trước từ sát con trỏ và mọi thứ sau con trỏ phải còn nguyên.
+            let start = spot.cells[..<spot.cursor].lastIndex(of: " ").map { $0 + 1 } ?? 0
+            let head = String(String.UnicodeScalarView(spot.cells[..<start])), tail = String(String.UnicodeScalarView(spot.cells[spot.cursor...]))
+            if line == all { right += 1 } else if line == plain { raw += 1 } else if line.hasPrefix(head), line.hasSuffix(tail), line.count > head.count + tail.count { other += 1 } else {
+                XCTFail("\(round) \(typed.debugDescription) thật \(signs(real)) thấy \(signs(seen)) phím \(last) sau \(quiet) trễ \(latency): \(line.debugDescription) — \(all.debugDescription) / \(plain.debugDescription)")
+            }
+        }
+        print("đọc sót: \(right) lượt ra đúng, \(raw) lượt để thô, \(other) lượt đổi đúng từ ấy theo cách khác")
+    }
+}
