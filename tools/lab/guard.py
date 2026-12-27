@@ -36,7 +36,7 @@ GUARDS = [
     ("Ô có gợi ý tự điền: gợi ý dính lại thành chữ thật (\"á xyz\")",
      [("*ac*", "ac-*")], 30),
     ("Firefox / Zen / LibreWolf: ký tự vô hình của bộ gõ nằm lại trong ô nhập mã từng ký tự, ô tự viết lại chữ (tự tìm ra 2026-12-17)",
-     [("*adv*", "adv-*"), ("*upper*", "upper-*")], 75),       # một lượt mỗi trình duyệt: 5 × (10 + 6 hàng được chấm)
+     [("*adv*", "adv-*"), ("*upper*", "upper-*")], 75),       # một lượt mỗi trình duyệt: 5 × (10 + 6 hàng được chấm ở mọi trình duyệt)
     ("Chế độ tự nhảy sang English khi chuyển ứng dụng nếu không có LockIME (2026-12-22): ⌘⇧+chữ, ⌘Tab bấm hụt thành ⌘⇧",
      [("modes*", "cmdshift-letter-*"), ("modes*", "slip-*"), ("modes*", "cmdtab-*"), ("modes*", "locker-*"),
       ("modes*", "slow-tap-*"), ("modes*", "toggle-*"), ("modes*", "hotkey-*"), ("modes*", "switcher-*")], 80),      # một lượt, hai kiểu bộ đếm: 88 hàng
@@ -119,24 +119,21 @@ KNOWN_LIMITS = [
     # macOS 27 đổi sang bàn phím U.S. khi ô mật khẩu của Safari được focus. GTV tự chọn lại mình được sau đó, nhưng Safari không gắn bộ gõ vào ô đang gõ cho tới khi ô ấy mất focus rồi có lại
     # (IME Lab 51956276074: không có activateServer nào). Chỉ bộ gõ nằm trong /Library/Input Methods mới được ở lại suốt (đo 2026-12-22: 1.15.4 cũng vậy).
     ("safari*pass*", "pass-*then-text", "Safari: sau ô mật khẩu, macOS giữ bàn phím U.S. tới khi rời trang — với mọi bộ gõ cài trong thư mục người dùng"),
-    # Chromium không gắn lại bộ gõ khi trang tự nhảy focus sang ô kế tiếp: hai chữ giống nhau gõ liền (Telex "aa", "dd")
-    # rơi vào hai ô một ký tự nhưng bộ gõ vẫn coi là một từ. Lượt đối chứng tắt mọi phần theo dõi cho đúng kết quả này
-    # (`h-reg-off`, `g-reg-off`), các lượt từ `fin-helium` trở về trước cũng vậy — không phải thứ bản này làm hỏng.
     # Tern chỉ cho sửa trong lần chèn gần nhất; chữ gõ từ trước ⌫ thì GTV sửa được khi chương trình ở đó tự soạn dòng (shell: các hàng "fish-…"). Các bài này gõ vào chương trình ghi phím của
     # lab, xoá từng mã chữ: màn hình không nói đúng dòng còn gì, nên phím dấu nằm nguyên con số. Chữ không bao giờ sai chỗ.
     ("tern*", "*-bs-words*", "Tern, chương trình không phải shell: sau ⌫ không sửa được chữ gõ từ trước, phím dấu nằm nguyên văn"),
     ("tern*", "*-typo", "Tern, chương trình không phải shell: sau ⌫ không sửa được chữ gõ từ trước, phím dấu nằm nguyên văn"),
     ("tern*", "vni-cap-typo-*", "Tern, chương trình không phải shell: sau ⌫ không sửa được chữ gõ từ trước, phím dấu nằm nguyên văn"),
+    ("tern*", "fish-left-*", "Tern tự xử lý ⌫, ←, →: máy ảo chậm thì có lúc đọc sót một lần bấm, phím dấu nằm nguyên văn (không sửa nhầm) — có từ 1.17.0"),
     ("swingattach*", "caret-left-fast", "Java: ô chưa kịp dời con trỏ theo ← lúc phím dấu tới, phím dấu nằm nguyên văn (không đoán chỗ)"),
     ("swingattach*", "caret-left-many", "Java: ô chưa kịp dời con trỏ theo ← lúc phím dấu tới, phím dấu nằm nguyên văn (không đoán chỗ)"),
     ("swingattach*", "last-cmdbs-again", "Ô chữ của Java Swing không có ⌘⌫: chữ cũ còn nguyên, từ mới vẫn đúng dấu"),
-    ("vscodeterm*", "vni-cap-typo-raw", "Terminal của VS Code: từ đầu chỉ gồm một chữ hoa và phím dấu, rồi dừng tay — phím kế tiếp mới ra dấu"),
-    ("helium*adv*", "adv-telex",
-     "Telex gõ hai chữ giống nhau liền nhau vào ô một ký tự tự nhảy ô ở Chromium — có từ trước 1.15.4, chưa sửa"),
-    ("chrome*adv*", "adv-telex",
-     "Telex gõ hai chữ giống nhau liền nhau vào ô một ký tự tự nhảy ô ở Chromium — có từ trước 1.15.4, chưa sửa"),
-    ("brave*adv*", "adv-telex",
-     "Telex gõ hai chữ giống nhau liền nhau vào ô một ký tự tự nhảy ô ở Chromium — có từ trước 1.15.4, chưa sửa"),
+    ("helium*upper*", "upper-vni*", "Ô tự viết hoa ở trình duyệt nhân Chromium: chữ trang có không bao giờ là chữ đã gõ, phím dấu nằm nguyên văn (có từ trước 1.18.0)"),
+    ("helium*upper*", "upper-telex*", "Ô tự viết hoa ở trình duyệt nhân Chromium: chữ trang có không bao giờ là chữ đã gõ, phím dấu nằm nguyên văn (có từ trước 1.18.0)"),
+    ("chrome*upper*", "upper-vni*", "Ô tự viết hoa ở trình duyệt nhân Chromium: chữ trang có không bao giờ là chữ đã gõ, phím dấu nằm nguyên văn (có từ trước 1.18.0)"),
+    ("chrome*upper*", "upper-telex*", "Ô tự viết hoa ở trình duyệt nhân Chromium: chữ trang có không bao giờ là chữ đã gõ, phím dấu nằm nguyên văn (có từ trước 1.18.0)"),
+    ("brave*upper*", "upper-vni*", "Ô tự viết hoa ở trình duyệt nhân Chromium: chữ trang có không bao giờ là chữ đã gõ, phím dấu nằm nguyên văn (có từ trước 1.18.0)"),
+    ("brave*upper*", "upper-telex*", "Ô tự viết hoa ở trình duyệt nhân Chromium: chữ trang có không bao giờ là chữ đã gõ, phím dấu nằm nguyên văn (có từ trước 1.18.0)"),
 ]
 
 
