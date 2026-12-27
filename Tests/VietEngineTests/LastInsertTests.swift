@@ -12,6 +12,7 @@ private final class TernSim: TextClient {
     var editor = false
     /// Máy nghẽn: nhiều lần nhấn liền nhau của cùng một phím chỉ đọc thấy một.
     var merges = false
+    var mergeGap = 0.25
     /// macOS 27, hai phím sát nhau: chưa nói được lần nhấn cuối nằm trước hay sau phím kế tiếp, nên nó được báo ở phím sau nữa.
     var late = false
     /// Lần nhấn quá ngắn, không lần đọc nào thấy nó.
@@ -106,7 +107,7 @@ private final class TernSim: TextClient {
         }
         now = end
     }
-    private func wait(gap: Double) { wait(merges ? 0.25 : gap) }
+    private func wait(gap: Double) { wait(merges ? mergeGap : gap) }
     private func native(_ k: Character) {
         switch k {
         case "⌫":
@@ -295,6 +296,60 @@ final class LastInsertTests: XCTestCase {
                 XCTAssertEqual(t.text, want, "\(keys) nhịp \(gap)")
             }
         }
+    }
+
+    /// Một dòng trước đó ở cùng dấu nhắc, có sửa chữ gõ từ trước lần chèn gần nhất: đã biết chương trình nhận cách ấy.
+    private func prove(_ t: TernSim) {
+        t.wait(0.6)
+        t.type("lon x", gap: 0.15); t.wait(0.5); t.type("⌫⌫"); t.wait(0.4)
+        t.type(t.options.method == .vni ? "2" : "f"); t.wait(1.4)
+        XCTAssertEqual(t.text, "lòn")
+        t.type("⏎"); t.wait(0.8)
+    }
+
+    /// ← và ⌫ xen nhau mà đọc sót một lần (IME Lab 52107423407: "← ← ⌫" chỉ thấy "← ⌫"): phần đứng trước con trỏ vẫn biết chắc, phím dấu sửa đúng từ ấy.
+    func testArrowsAndBackspaceReadShort() {
+        for (m, keys, want) in [(InputMethod.vni, "echo lo71n x←←⌫2", "echo lờ x"), (.telex, "echo lowns x←←⌫f", "echo lờ x"), (.vni, "xin cha2o ba5n⌫⌫←←←1", "xin cháo b"),
+                                (.vni, "di ho5c x⌫⌫←1", "di hóc")] {
+            for gap in [0.12, 0.15, 0.25] {
+                let t = TernSim(m)
+                prove(t)
+                (t.merges, t.mergeGap) = (true, gap)
+                t.type(keys, gap: gap); t.wait(0.8)
+                XCTAssertEqual(t.text, want, "\(keys) nhịp \(gap)")
+            }
+        }
+    }
+
+    /// Như vậy, ngẫu nhiên, chương trình in lại nhanh hay chậm, nhận hay không nhận cách sửa ấy: ra đúng chữ như lúc đọc đủ và màn hình không trễ, hay phím dấu nằm nguyên văn đúng chỗ. Không bao
+    /// giờ đụng tới chữ khác.
+    func testPressesReadShortNeverCorrupt() {
+        var seed: UInt64 = 20261227
+        func roll(_ n: Int) -> Int { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Int((seed >> 33) % UInt64(n)) }
+        let words = ["lo71n", "cha2o", "ba5n", "vie65t", "nam", "d9i", "ho5c", "xin", "to6i", "x", "quye63n", "a"], tones = ["1", "2", "3", "4", "5"]
+        var right = 0, raw = 0, rounds = 0
+        for _ in 0..<3000 {
+            let line = (0..<(2 + roll(3))).map { _ in words[roll(words.count)] }.joined(separator: " ")
+            let presses = (0..<(1 + roll(5))).map { _ in roll(2) == 0 ? "←" : "⌫" }.joined(), tone = tones[roll(tones.count)]
+            let gap = [0.08, 0.12, 0.15, 0.25][roll(4)], lag = roll(3), proven = roll(4) > 0
+            func run(_ merges: Bool, _ keys: String, lag: Int) -> String {
+                let t = TernSim(.vni)
+                if proven { prove(t) }
+                (t.merges, t.mergeGap, t.echoLag) = (merges, gap, lag)
+                t.wait(0.6)
+                t.type(line, gap: 0.15); t.wait(0.5); t.type(keys, gap: gap); t.wait(1.2)
+                XCTAssertEqual(t.dialogs, 0)
+                return t.text
+            }
+            let got = run(true, presses + tone, lag: lag), ideal = run(false, presses + tone, lag: 0), before = run(true, presses, lag: 0)
+            rounds += 1
+            let digit = Character(tone), at = got.firstIndex(of: digit)
+            if got == ideal { right += 1 } else if let at, String(got[..<at] + got[got.index(after: at)...]) == before { raw += 1 } else {
+                XCTFail("\(line)\(presses)\(tone) nhịp \(gap) trễ \(lag) đã biết \(proven): \(got.debugDescription), đúng ra là \(ideal.debugDescription)")
+            }
+        }
+        print("Tern đọc sót: \(right) lượt ra đúng, \(raw) để thô, trong \(rounds)")
+        XCTAssertGreaterThan(right, rounds * 13 / 20)
     }
 
     /// Gõ nhầm một chữ rồi ⌫ ngay: từ còn nguyên dấu, gõ nốt được.
