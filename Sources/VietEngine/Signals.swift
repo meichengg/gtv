@@ -932,6 +932,8 @@ public struct PressLog {
         /// Không thấy gì xen vào, nhưng đồng hồ HID không chạy theo thời gian thực nên không nói được gì về phím chữ: phải đối
         /// chiếu với bộ đếm hệ thống (`ChordProof`).
         case unknown
+        /// Máy bận, luồng đọc bỏ trống một quãng giữa lúc giữ: phải đối chiếu, và chỉ bộ đếm nói rõ là không có phím nào thì mới là phím tắt.
+        case unsure
     }
 
     /// Đồng hồ HID có ghi từng phím của lần nhấn này không: cả lần nhấn đủ tổ hợp lẫn lần nhả phím bổ trợ cuối cùng phải hiện ra
@@ -950,14 +952,22 @@ public struct PressLog {
 
     /// Như `hotkeyTapClean`, phân biệt "không trơn" với "không biết".
     public func hotkeyTap(armedAt: Double, lastKeyAt: Double, heldSince: Double? = nil) -> TapVerdict {
-        guard hidActive, let since = hidSince, lastSample != nil, covered(since: since) else { return .dirty }
+        guard hidActive, let since = hidSince, lastSample != nil else { return .dirty }
         if touched(since: min(armedAt, armChange?.at ?? armedAt, heldSince ?? armedAt)) { return .dirty }
+        guard covered(since: since) else { return .unsure }
         guard hidLive(armedAt: armedAt) else { return .unknown }
         if let heldSince {
             let verdict = holdVerdict(from: heldSince, armedAt: armedAt, lastKeyAt: lastKeyAt)
             if verdict != .clean { return verdict }
         }
         return noForeignEvents(armedAt: armedAt, lastKeyAt: lastKeyAt, since: since) ? .clean : .dirty
+    }
+
+    /// Vì sao lần nhấn ấy không trơn (cho nhật ký).
+    public func tapReasons(armedAt: Double, heldSince: Double?) -> String {
+        guard hidActive, let since = hidSince, lastSample != nil else { return "giữ quá lâu" }
+        if touched(since: min(armedAt, armChange?.at ?? armedAt, heldSince ?? armedAt)) { return "có phím đặc biệt hay click" }
+        return covered(since: since) ? "có sự kiện bàn phím lạ" : "máy bận, đọc phím bị hở"
     }
 
     /// Không có sự kiện HID nào từ lúc đủ tổ hợp ngoài các lần đổi phím bổ trợ.
@@ -992,7 +1002,7 @@ public struct PressLog {
     /// không có sự kiện HID nào ngoài các lần đổi phím bổ trợ.
     private func holdVerdict(from heldSince: Double, armedAt: Double, lastKeyAt: Double) -> TapVerdict {
         guard armedAt - heldSince > Self.slowChord else { return .clean }
-        guard let since = holdSample, covered(since: since) else { return .dirty }
+        guard let since = holdSample, covered(since: since) else { return .unsure }
         // Ứng dụng giao phím bổ trợ muộn: đoạn đầu của lần giữ không ai đọc — để bộ đếm trả lời.
         guard since <= heldSince + 0.05 else { return .unknown }
         var changes = flagChanges.filter { $0.at >= since }

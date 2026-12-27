@@ -378,8 +378,16 @@ final class ChromiumField: TextClient {
     /// Trang báo về ngay (trong 10 ms) chứ không đợi tới sát phím kế tiếp.
     var promptReports = false
 
-    func selectedRange() -> (location: Int, length: Int)? { (cCaret, cLen) }
-    func text(location: Int, length: Int) -> String? {
+    /// Phím tới giữa một câu hỏi (`NestedKey`).
+    let nest = NestedKey()
+    private func ask<T>(_ none: T, _ answer: () -> T) -> T { nest.ask(none, inKey: inKey, answer) }
+    func typeNesting(_ keys: String) {
+        nest.type(keys, wait: { tick(stepMS) }) { k in if k == "⌫" { backspaceNow() } else { pressNow(k) } }
+    }
+
+    func selectedRange() -> (location: Int, length: Int)? { ask(nil) { (cCaret, cLen) } }
+    func text(location: Int, length: Int) -> String? { ask(nil) { cached(location, length) } }
+    private func cached(_ location: Int, _ length: Int) -> String? {
         let lo = max(0, location), hi = min(cUnits.count, location + length)
         guard lo < hi else { return length == 0 ? "" : nil }
         return String(decoding: cUnits[lo..<hi], as: UTF16.self)
@@ -400,6 +408,8 @@ final class ChromiumField: TextClient {
     /// Phần nối với phiên gõ làm đúng như InputController.
     var swallowWatch = false
     var swallow = SwallowedKeysWatch()
+    /// Trang viết lại `value` bằng chữ hoa ở mỗi sự kiện nhập (biểu mẫu "HỌ VÀ TÊN").
+    var uppercases = false
     /// Ô căn phải: con trỏ trên màn hình đứng yên khi gõ (chữ dài ra về bên trái).
     var rightAligned = false
     /// Ô cho biết chỗ con trỏ trên màn hình: theo chính trang, kể cả lúc nó tự xoá ô mà không báo gì.
@@ -407,7 +417,8 @@ final class ChromiumField: TextClient {
     /// Đầu ô nằm ở đâu trên màn hình; `placeStays`: đã có chữ thì con trỏ báo ra đứng yên một chỗ, gõ gì hay ô bị xoá cũng vậy — kế bên chỗ của nó lúc ô mới
     /// mở (ô chữ trong VS Code: 332 lúc đầu, 340 mãi về sau — IME Lab 51335285031).
     var placeAt = (x: 100.0, y: 500.0), placeStays = false, placeStuck = false
-    var webCaretPlace: (x: Double, y: Double)? {
+    var webCaretPlace: (x: Double, y: Double)? { ask(nil) { caretPlace } }
+    private var caretPlace: (x: Double, y: Double)? {
         guard showsPlace else { return nil }
         if placeStays, caret > 0 { placeStuck = true }
         return (placeAt.x + (placeStays ? (placeStuck ? 8 : 0) : 7 * Double(caret)), placeAt.y)
@@ -454,6 +465,7 @@ final class ChromiumField: TextClient {
     /// Bộ đệm đang là đúng thứ trang báo lần cuối (chưa có chữ đoán nào chồng lên).
     var cacheReported = true
     func webTerminal(typedBefore: Bool, atWordStart: Bool) -> Bool? {
+        if nest.gone { return false }
         terminalAsks += 1
         if swallowWatch {
             if atWordStart { return swallow.plausible ? nil : false }
@@ -475,6 +487,7 @@ final class ChromiumField: TextClient {
     var swallowed = 0
 
     func replaceText(location: Int, length: Int, with t: String) {
+        if nest.gone { return }
         deletesSent += t.unicodeScalars.filter { $0 == "\u{7f}" }.count
         givenInKey += t
         replacedInKey = true
@@ -512,7 +525,9 @@ final class ChromiumField: TextClient {
             return false
         }
         XCTAssertFalse(inKey, "không hỏi đồng bộ trong lúc xử lý phím (chữ của phím chưa tới trang)")
+        if nest.gone { return false }
         settleCalls += 1
+        _ = ask(0) { 0 }
         forced += snapshots
         snapshots = []
         watch.settled(at: now)
@@ -541,6 +556,7 @@ final class ChromiumField: TextClient {
     var queued: [String] = []
 
     func insertText(_ t: String) {
+        if nest.gone { return }
         deletesSent += t.unicodeScalars.filter { $0 == "\u{7f}" }.count
         givenInKey += t
         if !gecko {
@@ -647,6 +663,7 @@ final class ChromiumField: TextClient {
     func currentTime() -> Double { now }
 
     func snapshot() {
+        if uppercases { units = Array(String(decoding: units, as: UTF16.self).uppercased().utf16) }
         snapshots.append(Snap(units: units, caret: caret, due: lag, len: selLen))
         shown.append(text)
         if promptReports, lag == 0 {
@@ -673,7 +690,7 @@ final class ChromiumField: TextClient {
             }
             let due = timers.filter { $0.at <= now + 1e-9 }
             timers.removeAll { $0.at <= now + 1e-9 }
-            due.forEach { $0.work() }
+            for t in due { nest.timer(t.work) }
         }
         let ready = snapshots.filter { $0.due <= 0 }
         snapshots = snapshots.filter { $0.due > 0 }.map { Snap(units: $0.units, caret: $0.caret, due: $0.due - 1, len: $0.len) }
@@ -686,6 +703,9 @@ final class ChromiumField: TextClient {
 
     func press(_ k: Character) {
         tick(stepMS)
+        pressNow(k)
+    }
+    private func pressNow(_ k: Character) {
         typedNow = String(k)
         if !key({ session.handle(.char(k), self, options: options, forceMarked: false, web: true, webTerminalStyle: termStyle) }) {
             insertText(String(k))
@@ -703,6 +723,9 @@ final class ChromiumField: TextClient {
     /// `gap`: sổ phím báo có click / phím tắt bộ gõ không thấy trước phím này.
     func backspace(gap: KeyGap = .none) {
         tick(stepMS)
+        backspaceNow(gap: gap)
+    }
+    private func backspaceNow(gap: KeyGap = .none) {
         keepsFocusNow = true
         guard !key({ session.handle(.backspace, self, options: options, forceMarked: false, gap: gap, web: true, webTerminalStyle: termStyle) }) else { return }
         if selLen > 0 {
@@ -1645,7 +1668,7 @@ final class JavaDirectField: TextClient {
 ///   nguyên bản) thêm ký tự của phím thật.
 /// Nhận ra terminal: bản nguyên bản — ô không có con trỏ trên màn hình (trả lời ngay); Orca — qua bộ đệm, đúng bộ theo dõi
 /// thật (`ForwardingTerminalWatch`), với bộ đệm như đo được: chỉ có lần nhận gần nhất (một ký tự vừa gõ: "con trỏ 1").
-private final class XtermField: TextClient {
+final class XtermField: TextClient {
     enum Kind { case stock, orca }
     let kind: Kind
     let session = Session()
@@ -1692,13 +1715,23 @@ private final class XtermField: TextClient {
         options.method = method
     }
 
-    func selectedRange() -> (location: Int, length: Int)? { (cache.count, 0) }
-    func text(location: Int, length: Int) -> String? {
+    /// Phím tới giữa một câu hỏi (`NestedKey`).
+    let nest = NestedKey()
+    private var inKey = false
+    private func ask<T>(_ none: T, _ answer: () -> T) -> T { nest.ask(none, inKey: inKey, answer) }
+    func typeNesting(_ keys: String, ms: Double) {
+        nest.type(keys, wait: { tick(ms) }) { k in keyNow(k == "⌫" ? .backspace : .char(k), bytes: k == "⌫" ? "\u{7f}" : String(k)) }
+    }
+
+    func selectedRange() -> (location: Int, length: Int)? { ask(nil) { (cache.count, 0) } }
+    func text(location: Int, length: Int) -> String? { ask(nil) { cached(location, length) } }
+    private func cached(_ location: Int, _ length: Int) -> String? {
         let lo = max(0, location), hi = min(cache.count, location + length)
         guard lo < hi else { return length == 0 ? "" : nil }
         return String(decoding: cache[lo..<hi], as: UTF16.self)
     }
     func webTerminal(typedBefore: Bool, atWordStart: Bool) -> Bool? {
+        if nest.gone { return false }
         asks += 1
         if kind == .stock { return true }
         // (Có chữ sau con trỏ không: ô terminal bị xoá trắng sau mỗi lần nhận — không; trừ chữ đoán còn sót lúc phím dồn.)
@@ -1707,11 +1740,14 @@ private final class XtermField: TextClient {
                             atWordStart: atWordStart) { after }
     }
     func insertText(_ t: String) {
+        if nest.gone { return }
         given.append(t)
         inserted += t
     }
     func replaceText(location: Int, length: Int, with t: String) {
+        if nest.gone { return }
         given.append(t)
+        if !inKey { shell(t); cache = []; return }          // (ngoài phím: tới trang ngay, ô vừa bị xoá trắng: chữ xuống shell, không xoá gì)
         ranged.append(t)
     }
     func replaceViaMarkedText(location: Int, length: Int, with t: String) { replaceText(location: location, length: length, with: t) }
@@ -1719,6 +1755,8 @@ private final class XtermField: TextClient {
     func currentTime() -> Double { now }
     func schedule(after delay: Double, _ work: @escaping () -> Void) { timers.append((now + delay, work)) }
     func settle() -> Bool {
+        if nest.gone { return false }
+        _ = ask(0) { 0 }
         watch.settled(at: now)
         return true
     }
@@ -1744,7 +1782,7 @@ private final class XtermField: TextClient {
         while let i = timers.indices.filter({ timers[$0].at <= end }).min(by: { timers[$0].at < timers[$1].at }) {
             let next = timers.remove(at: i)             // (hai hẹn giờ cùng lúc: cả hai đều chạy, đúng thứ tự đặt)
             now = max(now, next.at)
-            next.work()
+            nest.timer(next.work)
         }
         now = end
     }
@@ -1752,9 +1790,14 @@ private final class XtermField: TextClient {
     /// Một phím: `bytes` là thứ xterm.js gửi xuống shell khi tự xử lý phím đó (ký tự của phím, DEL cho ⌫, CR cho ⏎).
     private func key(_ k: Key, bytes: String, gap: KeyGap = .none, ms: Double) {
         tick(ms)
+        keyNow(k, bytes: bytes, gap: gap)
+    }
+    private func keyNow(_ k: Key, bytes: String, gap: KeyGap = .none) {
         watch.keyBegan(caret: cache.count, text: String(decoding: cache, as: UTF16.self), now: pressedAt ?? now)
         inserted = ""
         ranged = []
+        inKey = true
+        defer { inKey = false }
         let handled = session.handle(k, self, options: options, forceMarked: false, gap: gap, legacy: bytes, web: true,
                                      webTerminalStyle: style)
         let printable = bytes.unicodeScalars.count == 1 && bytes.unicodeScalars.first!.value >= 0x20
