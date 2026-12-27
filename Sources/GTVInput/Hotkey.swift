@@ -134,9 +134,20 @@ enum Hotkey {
             } ? .clean : .dirty
         case .coarse:
             let lastKeyAt = KeyWatch.shared.lastKeyAt
-            return live.sampled { log in log.hotkeyTap(armedAt: armed, lastKeyAt: lastKeyAt, heldSince: heldSince) }
+            return live.sampled { log in
+                lastReason = log.tapReasons(armedAt: armed, heldSince: heldSince)
+                return log.hotkeyTap(armedAt: armed, lastKeyAt: lastKeyAt, heldSince: heldSince)
+            }
         }
     }
+
+    /// Vì sao lần nhấn vừa xong không phải phím tắt (cho nhật ký). Gọi ngay sau `tap`.
+    static func whyNot(since armed: TimeInterval) -> String {
+        if hold.used { return "có phím tới bộ gõ lúc đang giữ" }
+        if heldAtArm { return "đang giữ sẵn một phím khác" }
+        return lastReason
+    }
+    private static var lastReason = ""
 
     /// Nhấn đủ tổ hợp rồi nhả hết trong chừng này giây: hầu như không kịp bấm thêm phím nào — đổi chế độ ngay, đối chiếu sau.
     static let quickTap = 0.1
