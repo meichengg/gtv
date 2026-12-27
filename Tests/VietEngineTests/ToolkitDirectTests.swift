@@ -287,3 +287,27 @@ final class ToolkitDirectTests: XCTestCase {
         }
     }
 }
+
+/// Emacs bản NS: `selectedRange` là một con số khác 0, `attributedSubstring` luôn rỗng; sửa bằng ký tự xoá nằm trong chuỗi.
+final class SelfDrawnShellTests: XCTestCase {
+    /// Tay dừng, hay máy đứng, nửa giây giữa từ: từ ấy vẫn được gõ tiếp.
+    func testPauseInsideAWord() {
+        for style in [TerminalStyle.inlineBare, .inline] {
+            for pause in [0.3, 0.45, 1, 3] {
+                for at in 1..<7 {
+                    let s = Shell()
+                    s.style = style
+                    s.drawsItself = true
+                    s.options.method = .vni
+                    for round in 0..<3 {
+                        for (i, k) in "d9a38ng ".enumerated() {
+                            s.now += i == at ? pause : 0.1
+                            s.type(String(k))
+                        }
+                        XCTAssertEqual(s.text, String(repeating: "đẳng ", count: round + 1), "dừng \(pause) giây trước phím \(at), lần \(round)")
+                    }
+                }
+            }
+        }
+    }
+}
