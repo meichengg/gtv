@@ -104,6 +104,8 @@ public struct SwallowedKeysWatch {
         /// Phần đầu bộ đệm đã đọc: từ 0 tới con trỏ, và đoạn sau con trỏ đã đối chiếu.
         var known: [UInt16]
         var caret: Int
+        /// Lúc ấy trang đã xử lý xong mọi phím trước đó.
+        var settled = false
     }
 
     /// Bộ đệm ở lần xem gần nhất (đầu phím trước, hay lần `recheck` sau đó).
@@ -125,6 +127,11 @@ public struct SwallowedKeysWatch {
     private var intact = false
     /// Ở lần xem gần nhất: rào sau phím trước đã xong.
     private var confirmed = false
+    /// Phím (`keys`) đã đưa chuỗi có ký tự xoá gần nhất. `chunkUnread`: chưa có rào nào đặt từ phím ấy trở đi được trả lời.
+    private var chunkKey = 0, chunkAt = -Double.infinity
+    private var chunkUnread: Bool { chunkKey > 0 && (barrier?.key ?? -1) < chunkKey }
+    /// Chỉ trong chừng này giây (giờ bấm phím): không ai kịp bấm sang ô khác rồi gõ tiếp trong ngần ấy; lâu hơn thì ô rỗng có thể là một ô khác vừa được focus.
+    private static let unreadFor = 0.4
     /// Ô đã có bằng chứng ĐỦ RÀO trong chính dòng đang gõ (từ ⏎ gần nhất, không click / phím tắt / phím dời chỗ nào xen giữa). Từ đó, còn bằng chứng
     /// (`intact`: trang chưa một lần báo chữ về) thì các từ sau không đợi rào của từng phím nữa: trang chậm hơn tay gõ thì rào không bao giờ kịp,
     /// mà không có gì vừa xảy ra để focus sang chỗ khác. (Lỡ có, thì ô giữ chữ tự lộ ra ở phím sau: `stained`.)
@@ -281,6 +288,8 @@ public struct SwallowedKeysWatch {
 
     /// Focus có thể đã sang ô khác mà bộ gõ không được gắn lại (phím tắt ⌘, click, chuột dời): những gì đã ghi là của ô trước.
     public mutating func focusMayHaveMoved() {
+        chunkKey = 0
+        wholeShown = nil
         keepsText = false
         intact = false
         heldReleased = false
@@ -466,6 +475,12 @@ public struct SwallowedKeysWatch {
     /// Phím đang xử lý tới dồn cục (GTVInput: `ClientAdapter.keysCrowd`): các phím sau đang đứng ngay sau nó. xterm.js đọc chuỗi bộ gõ đưa bằng một hẹn giờ mà trình duyệt hoãn tới khung
     /// hình kế tiếp, còn chữ gõ thẳng thì nó gửi đi ngay: sửa bây giờ là chữ sau vượt lên trước ("dẳng", "tuờng" — đo trên trang thật, IME Lab 51531591198).
     public var crowded = false
+    /// Trang vừa trả lời câu hỏi gần nhất quá chậm (GTVInput đặt trước mỗi lần xem): lần báo tới lúc này có thể là của trước chuỗi vừa đưa.
+    public var pageLate = false
+    /// Chữ của ô ở lần trang báo gần nhất, nếu đó đúng là mọi chữ đã gõ vào một ô giữ chữ.
+    private var wholeShown: [UInt16]?
+    /// Trình duyệt không cho biết con trỏ của ô ở đâu trên màn hình (GTVInput đặt trước mỗi lần xem): ô nhập ẩn của xterm.js trong VS Code.
+    public var hidesCaret = false
     /// Ở phím đang xử lý đủ bằng chứng để gõ kiểu terminal.
     public var provenNow: Bool { !crowded && known }
     /// Đã biết ô là terminal, dù lúc này có gửi được chuỗi sửa hay không.
@@ -700,9 +715,17 @@ public struct SwallowedKeysWatch {
         if !inOrder, ahead, unbroken, !intact, pending.count == 1, pending[0].count == 1, pending[0][0] != 0x7f, let previous, caret == previous.caret + 1 {
             inOrder = true
         }
+        // Trang vừa báo ô có đúng MỌI chữ đã gõ, kể cả chữ thường và lần thay có vùng lên chữ thường ấy ("Hà"): ô nhập ẩn của xterm.js chỉ có dấu cách, chữ hoa và các chuỗi bộ gõ đưa, của wterm
+        // thì trống. Một ô thường; các phím sau đó mà nó không nhận thì là vì nó đã ĐẦY (`full`).
+        if !unbroken {
+            let whole = start == 0 && hadPrevious && atEnd && stays == nil && !ours && !echo && !cleared && !emptied && !rests && !xterm.unknown && !before.contains(0x7f)
+                && before == xterm.whole && !before.allSatisfy(XtermField.stays)
+            wholeShown = whole ? before : nil
+        }
         // ⌫ vừa rồi xoá thật một ký tự trang đã báo từ trước: ô giữ chữ. Ô nhập ẩn của terminal không đổi gì ở ⌫ (xterm.js, wterm đều chặn phím ấy); nó chỉ tự
         // xoá trắng, nên ô thành RỖNG thì chưa nói lên gì. (Khung chat của VS Code đang có sẵn "chợ ": ⌫, 3 phải ra "chở" ngay — 1.15.7 làm được.)
-        if !inOrder, erased, !guessing, !unbroken, pending.isEmpty, !before.isEmpty, let previous, before.count < previous.caret,
+        // (Chữ vừa gõ còn là chữ đoán mà lúc ⌫ tới trang đã xử lý xong nó, bộ đệm vẫn y nguyên: lần báo ngắn đi sau đó cũng chỉ có thể là do ⌫.)
+        if !inOrder, erased, !guessing || (hidesCaret && previous?.settled == true), !unbroken, pending.isEmpty, !before.isEmpty, let previous, before.count < previous.caret,
            previous.known.starts(with: before),
            String(decoding: previous.known[before.count..<previous.caret], as: UTF16.self).count <= erases {
             inOrder = true
@@ -729,7 +752,9 @@ public struct SwallowedKeysWatch {
             older = nil
             // (`stays`: cả ô thường lẫn xterm.js đều có thể đang có đúng chữ đó — chưa nói lên gì.)
             pageReported = hadPrevious && !echo && !emptied && !cleared && stays == nil && !ours && !rests
-            showsPlainText = pageReported && !before.contains(0x7f)
+            // (Chuỗi có ký tự xoá vừa đưa mà trang chưa đọc tới — rào sau nó chưa xong —, và trước con trỏ chỉ có những thứ xterm.js giữ lại: lần báo này là của lúc
+            // TRƯỚC chuỗi ấy, VS Code vừa mở còn đang nghẽn. Tưởng ô giữ chữ thì từ đầu tiên ra "đa5i": IME Lab 52038314418.)
+            showsPlainText = pageReported && !before.contains(0x7f) && !(pageLate && chunkUnread && now - chunkAt < Self.unreadFor && before.allSatisfy(XtermField.stays))
         }
         if inOrder { showsPlainText = true }
         if !unbroken {
@@ -755,7 +780,10 @@ public struct SwallowedKeysWatch {
             // (`focusMayHaveMoved`), nhưng ký tự ấy vẫn là thứ duy nhất trước con trỏ. Như trên.
             alone = true
         }
-        let pair = confirmed && reversed && !keepsText
+        // (Ô đầy: "Hà " ở ô tối đa ba ký tự nuốt mọi phím sau, trông y như terminal. Tưởng là terminal thì ký tự xoá theo sang cả ô kế tiếp: "Ha2␡␡à". Trình duyệt chèn chữ đoán ở chỗ trang
+        // báo lần cuối: mọi thứ đứng trước chỗ ấy là chữ trang đã nhận.)
+        let full = start == 0 && last.map { last in wholeShown.map { known.prefix(max(0, caret - last.count)).starts(with: $0) } ?? false } ?? false
+        let pair = confirmed && reversed && !keepsText && !full
         // Docs: trang đã xử lý xong một chữ gõ thẳng, và báo ô vẫn chỉ có "_".
         // Hay chữ ấy (trình duyệt đoán ở TRƯỚC "_") vẫn còn đứng trước nó: ô giữ chữ thì trang đã báo chữ nằm sau "_".
         let typedOne = pending.count == 1 && pending[0].count == 1 && lastAlone && !lastByUs
@@ -769,6 +797,10 @@ public struct SwallowedKeysWatch {
         hasOwnMarks = !keepsText && tailShown.contains(0x7f)
         // (Gõ nhầm chữ đầu, ⌫, gõ lại "a1": không coi đây là ô còn chưa biết thì không có rào nào sau chữ ấy, và phím dấu đi kiểu ô thường.)
         let unerased = erased && unbroken && !before.isEmpty
+        // ⌫ đã tới trang, trang đã xử lý xong mọi phím, mà chữ đứng ngay trước con trỏ còn nguyên: ô giữ chữ thì chữ ấy đã mất, và trang luôn báo. ("A", gõ nhầm "g", ⌫, 2 ở
+        // terminal của VS Code từng nằm "A2": xterm.js giữ chữ hoa y như ô thường.) Chỉ ở ô không cho biết con trỏ: trình soạn tự xử lý ⌫ rồi viết lại ô bằng script thì trình duyệt
+        // cũng không được báo, nhưng ô của chúng có con trỏ.
+        if unerased, hidesCaret, confirmed, barrier?.sure == true, !keepsText, previous != nil { (intact, swallowed, sure) = (true, true, true) }
         // (Cả ô chỉ có dấu cách và chữ hoa: đúng những thứ xterm.js giữ lại của một dòng lệnh đã gõ. Click vào đó rồi gõ "d9a38ng" thì chưa gì cho thấy nó là
         // terminal cả, tới phím dấu đầu tiên phải hỏi.)
         let leftovers = !keepsText && start == 0 && !before.isEmpty && before.allSatisfy(XtermField.stays) && read(caret, 1) == nil
@@ -784,7 +816,7 @@ public struct SwallowedKeysWatch {
             if vanished >= 2 { drawsItself = true }
         }
         if !before.isEmpty { drawsItself = false }
-        previous = Snapshot(known: known, caret: caret)
+        previous = Snapshot(known: known, caret: caret, settled: confirmed)
         pending = []
         ahead = !keepsText && !intact && !(read(caret, 1) ?? "").isEmpty
         // (Docs: dấu "_" không phải thứ nằm lại của một dòng lệnh. Mọi vị trí tính từ đầu ô.)
@@ -843,6 +875,7 @@ public struct SwallowedKeysWatch {
         erased = keepsFocus && !enter && passed && !unseen
         erases = erased ? erases + 1 : 0
         if enter {
+            chunkKey = 0
             keepsText = false
             sure = false
             heldReleased = false
@@ -870,6 +903,7 @@ public struct SwallowedKeysWatch {
             }
             lastByUs = !passed
             given.note(text)
+            if text.contains(0x7f) { (chunkKey, chunkAt) = (keys, pressedAt) }
             xterm.inserted(text, composed: byCapital)
             if !keepsSome, pressedAt - enterAt < Self.clearsWithin {
                 if !xterm.unknown { sinceEnter = true }
