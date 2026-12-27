@@ -138,6 +138,8 @@ public protocol TextClient: AnyObject {
     /// không báo gì cho bộ gõ — con trỏ và chữ đọc được vẫn là của tin cũ —, nhưng con trỏ trên màn hình thì đã về đầu ô. nil: không biết, hay trình
     /// duyệt báo mọi thay đổi (Gecko).
     var webCaretPlace: (x: Double, y: Double)? { get }
+    /// Từ đầu phím vừa rồi con trỏ trên màn hình đã đi xa hơn hẳn bề rộng một chữ, hay sang dòng khác.
+    var webCaretLeaped: Bool { get }
     /// Chromium: ô không có con trỏ nào trên màn hình (`webCaretPlace` không bao giờ có).
     var webCaretHidden: Bool { get }
     /// Ô chỉ cho sửa trong lần chèn gần nhất (`TerminalStyle.lastInsert`): chỗ con trỏ trên màn hình và chiều cao dòng.
@@ -207,6 +209,7 @@ public extension TextClient {
     var webWiped: Bool { false }
     var webHoldsText: Bool { true }
     var webCaretPlace: (x: Double, y: Double)? { nil }
+    var webCaretLeaped: Bool { false }
     var webCaretHidden: Bool { false }
     var webReportsAll: Bool { false }
     var insertCaret: (x: Double, y: Double, height: Double)? { nil }
@@ -3242,6 +3245,11 @@ public final class Session {
             switch pressesOnScreen(keys, client, sure: sure) {
             case .asSeen:
                 guard sure || settled else { return false }
+            case let .more(presses):
+                // Màn hình cho thấy NHIỀU hơn các lần nhấn đã đọc thấy (chữ sau con trỏ là đuôi của dòng): có lần bị đọc sót, không phải chưa in lại xong.
+                guard let presses, quiet >= max(echo.bound, Self.settledArrows) else { return false }
+                trace?("terminal: đọc thấy \(keys.count) lần nhấn mà màn hình cho thấy \(presses.count): theo màn hình")
+                keys = presses
             case let .other(presses):
                 // Dòng ngắn hơn cũng có thể là chưa in lại hết chữ gõ trước đó: ngay sau ⌫ thì chưa nói được gì. Con trỏ đã lùi giữa dòng thì nói được.
                 guard settled || (sure && keys[0] == .backspace) else { return false }
@@ -3291,6 +3299,8 @@ public final class Session {
         case asSeen
         /// Dòng trên màn hình đúng như sau các lần nhấn này — nhiều hơn số đọc thấy (nil: không rõ là mấy lần).
         case other([UnseenKey]?)
+        /// Màn hình cho thấy nhiều hơn các lần nhấn ấy, và phần chữ sau con trỏ nói chắc điều đó (nil: không rõ là những lần nào).
+        case more([UnseenKey]?)
         /// Chữ quanh con trỏ không khớp cách nào.
         case unlike
     }
@@ -3305,11 +3315,14 @@ public final class Session {
         var before: [Unicode.Scalar] = []
         for n in [24, 12, 6, 3, 2, 1] where n <= cursor && before.isEmpty { before = scalars(client.text(location: cursor - n, length: n)) }
         /// Ngay sau con trỏ là `text`. (Dấu cách cuối dòng thì terminal có thể không kể.)
+        var asked: [Int: [Unicode.Scalar]] = [:]
         func follows(_ text: [Unicode.Scalar]) -> Bool {
             let end = text.lastIndex { $0 != " " }.map { min($0 + 1, 24) } ?? 0
             guard end > 0 else { return true }
-            let want = String(String.UnicodeScalarView(text[..<end]))
-            return scalars(client.text(location: cursor, length: want.utf16.count)).elementsEqual(want.unicodeScalars)
+            let want = String(String.UnicodeScalarView(text[..<end])), length = want.utf16.count
+            let shown = asked[length] ?? scalars(client.text(location: cursor, length: length))
+            asked[length] = shown
+            return shown.elementsEqual(want.unicodeScalars)
         }
         /// Dòng sau các lần nhấn `presses`; nil: quá đầu / cuối dòng.
         func moved(_ presses: [UnseenKey]) -> (left: [Unicode.Scalar], right: [Unicode.Scalar])? {
@@ -3342,7 +3355,39 @@ public final class Session {
             others = (1...limit).flatMap { n in [UnseenKey.left, .right].map { Array(repeating: $0, count: n) } }
         }
         others = others.filter(fits)
-        return others.isEmpty ? .unlike : .other(others.count == 1 ? others[0] : nil)
+        if !others.isEmpty { return .other(others.count == 1 ? others[0] : nil) }
+        // ← ← ⌫ mà chỉ đọc thấy ← ⌫: thêm từng lần nhấn vào mọi chỗ. Chỉ tin khi sau con trỏ đang là đuôi của dòng — dòng đã in hết, màn hình không thể cho thấy một
+        // lần nhấn chưa xảy ra. (Đọc sót một lần từng làm phím dấu xoá nhầm chữ đứng trước: "echo lớn x", ← ← ⌫, 2 ra "echo ờn x" — IME Lab 52035096542.)
+        // (Màn hình như lúc mới có vài lần nhấn đầu: shell chưa in lại xong.)
+        guard keys.count <= 8, !(0..<keys.count).contains(where: { fits(Array(keys.prefix($0))) }) else { return .unlike }
+        func shows(_ presses: [UnseenKey]) -> Bool { moved(presses).map { $0.right.contains { $0 != " " } } ?? false }
+        var tried = [keys]
+        for _ in 0..<3 {
+            var next: [[UnseenKey]] = [], seen = Set<[UnseenKey]>()
+            for one in tried {
+                for at in 0...one.count {
+                    for extra in [UnseenKey.left, .backspace, .right] {
+                        var longer = one
+                        longer.insert(extra, at: at)
+                        if seen.insert(longer).inserted { next.append(longer) }
+                    }
+                }
+            }
+            let found = next.filter { shows($0) && fits($0) }
+            if let first = found.first, let state = moved(first) {
+                return .more(found.allSatisfy { moved($0).map { $0.left == state.left && $0.right == state.right } ?? false } ? first : nil)
+            }
+            tried = next
+        }
+        // Không tìm ra cách nào, nhưng sau con trỏ là một đoạn đuôi dài hơn các lần nhấn ấy giải thích được: con trỏ đã ở xa hơn về bên trái.
+        if let right = moved(keys)?.right {
+            let whole = line + ahead
+            for more in 1...12 where right.count + more <= whole.count {
+                let tail = Array(whole.suffix(right.count + more))
+                if tail.contains(where: { $0 != " " }), follows(tail) { return .more(nil) }
+            }
+        }
+        return .unlike
     }
 
     /// Lấy từ đứng sát trước con trỏ (nếu có) ra gõ tiếp.
@@ -4276,6 +4321,8 @@ public final class Session {
         /// 0; click / phím tắt bộ gõ không thấy giữa chuỗi: độ dài chuỗi lúc đó). Chỉ chữ gõ SAU mốc này mới là bằng chứng vị
         /// trí, và phải thấy từ hai ký tự trở lên (một ký tự có thể chỉ là Chromium tự đoán trên bộ đệm cũ).
         var evidenceFrom = 0
+        /// Trang viết HOA mọi chữ của chuỗi (`webTurnCaps`). `caseKnown`: đã thấy trang giữ nguyên chữ thường gõ vào.
+        var caps = false, caseKnown = false
         /// Chữ đứng ngay sau mốc ấy lúc đó: chữ gõ vào mà trùng với nó thì thấy nó ở đó chưa nói lên gì — có thể chính là chữ cũ, và con trỏ
         /// vừa được click ra sau nó. (Chữ cũ còn nguyên ngay sau con trỏ thì không phải.)
         var follows = ""
@@ -4359,7 +4406,7 @@ public final class Session {
     private var webProofUnits: Int { webGuessFree ? 1 : 2 }
 
     private func webNoteInsert(_ text: String) {
-        webInserts.append(text)
+        webInserts.append(webCapsKey.map { text == $0.shown ? $0.typed : text } ?? text)
         if webInserts.count > 16 { webInserts.removeFirst(webInserts.count - 16) }
     }
     /// Lúc phím gần nhất ở ô web được xử lý xong (chưa có phím nào: như đã lâu không gõ).
@@ -4704,6 +4751,42 @@ public final class Session {
     /// Chưa phím nào được xử lý từ khi bộ gõ được gắn vào ô (hay con trỏ vừa được thấy ở chỗ mới): bộ đệm là thứ trang vừa báo.
     private var webFresh = true
 
+    /// Chuỗi và từ đang gõ không còn đứng trước con trỏ.
+    private func webStartOver() {
+        engine.reset()
+        endDirectWord()
+        web = nil
+        webOwed = nil
+        webNextExpect = nil
+        webResumeArmed = false
+        webGapSerial = nil
+        forgetLine()
+        webFresh = true
+    }
+
+    /// Chỗ con trỏ trên màn hình lúc phím trước tới.
+    private var webKeyPlace: (x: Double, y: Double)?
+    /// Sau ⇥ hay một cú click chừng này giây thì chỗ con trỏ trên màn hình đã là của ô mới, dù trang chậm.
+    private static let webFieldSettles = 0.4
+    /// Chromium: con trỏ đang ở đầu một ô TRỐNG, trên một hàng khác hẳn lúc phím trước tới: một ô khác của cùng trang (cú click có khi tới giờ vẫn chưa biết), hay ô chat vừa tự
+    /// xoá trắng rồi thu lại. Chữ vừa gõ thì trình duyệt luôn đoán sẵn vào bộ đệm, nên ô trống ở đây không phải là trang chưa báo kịp. ("học si" ở một ô đã đầy, click sang ô kế
+    /// tiếp, "d9i": từng ra "d9i", vì "d" bị nối vào "giỏi".)
+    private func webNoticeOtherField(_ client: TextClient) {
+        guard !webGuessFree else { return }
+        let old = webKeyPlace, now = client.webCaretPlace
+        webKeyPlace = now
+        // (Vừa có ⇥, click hay phím không rõ tác dụng thì chuỗi đã bắt đầu lại từ đó, và ô mới mà trang chậm chưa báo chữ vừa gõ cũng trông y như vậy: phím trước cũng phải đủ lâu rồi.
+        // Terminal vẽ trong trang thì con trỏ của nó đổi hàng là chuyện thường.)
+        guard let old, let now, abs(now.y - old.y) >= 8, let chain = web, chain.caret > 0, chain.proven, webLine == nil, webPending == nil, client.webHoldsText,
+              client.currentTime() - webUnknownAt >= Self.webFieldSettles, client.currentTime() - webLastKeyAt >= Self.webMoveReport,
+              let sel = client.selectedRange(), sel.location == 0, sel.length == 0, (client.text(location: 0, length: 1) ?? "").isEmpty else { return }
+        log?("ô web: con trỏ đang ở đầu một ô trống trên hàng khác — từ mới bắt đầu ở đó")
+        trace?("ô web: con trỏ đang ở đầu một ô trống trên hàng khác — từ mới bắt đầu ở đó")
+        webStartOver()
+        webShadowAbandon()
+        webDebt = nil
+    }
+
     /// Con trỏ đã bị dời từ sau phím trước (`webCaughtUp`): từ đang gõ và chuỗi cũ không còn đứng trước nó.
     private func webNoticeMoved(_ client: TextClient) {
         guard let chain = web, webPending == nil, webShadow == nil, webGuessFree || webCaughtUp == webStateCount || webPlaceStates == webStateCount,
@@ -4717,15 +4800,7 @@ public final class Session {
         log?(cleared ? "ô web: trang đã tự xoá trắng ô" : "ô web: con trỏ đã được dời từ \(chain.caret) sang \(sel.location) — bắt đầu lại ở đó")
         if cleared { client.webFieldWasCleared() }
         trace?("ô web: con trỏ đã được dời đi chỗ khác — bắt đầu lại ở đó")
-        engine.reset()
-        endDirectWord()
-        web = nil
-        webOwed = nil
-        webNextExpect = nil
-        webResumeArmed = false
-        webGapSerial = nil
-        forgetLine()
-        webFresh = true
+        webStartOver()
         webMovedTo = sel.length == 0 && !(cleared && sel.location == chain.caret) ? sel.location : nil
         webGoneAt = cleared && sel.length == 0 && sel.location == chain.caret ? sel.location : nil
     }
@@ -4799,8 +4874,65 @@ public final class Session {
         return handled
     }
 
-    private func handleWebKey(_ key: Key, _ client: TextClient, options: EngineOptions, gap: KeyGap) -> Bool {
+    // MARK: Ô tự viết HOA
+
+    /// Ô web tự viết hoa mọi chữ gõ vào (biểu mẫu "HỌ VÀ TÊN": trang đặt lại `value.toUpperCase()` sau mỗi phím): ở Chromium chữ trên trang không bao giờ là chữ bộ gõ nhớ, nên tới 1.18.0 mọi phím
+    /// dấu ở đó đi nguyên văn ("XIN CHA2O"). Thấy trang viết hoa đúng chữ của chuỗi thì gõ tiếp như đang bật Caps Lock: từ đó hai bên lại là một. Chuỗi sau tự nhận lại từ đầu.
+    /// `ours`: chữ của chuỗi theo bộ gõ; `shown`: chữ trang đang có ở đúng chỗ ấy.
+    private func webTurnCaps(ours: String, shown: String) -> Bool {
+        guard web?.caps == false, webPending == nil, shown != ours, shown == ours.uppercased(), shown.utf16.count == ours.utf16.count else { return false }
+        // Chỉ chữ ĐẦU của từ thành hoa thì có thể là trang viết hoa đầu từ (ô họ tên); và chữ ấy có thể là một trạng thái cũ của chính chuỗi mà trang chậm mới báo tới ("O", ⌫, "o").
+        var inside = false, before: Character = " "
+        for (mine, theirs) in zip(ours, shown) {
+            if mine != theirs, before.isLetter || before.isNumber { inside = true }
+            before = mine
+        }
+        guard inside, !webHistory.contains(where: { $0.text == shown }) else { return false }
+        if !engine.isEmpty {
+            guard let keys = engine.typedKeys?.uppercased() else { return false }
+            let trial = Engine(options: engine.options)
+            trial.capsLock = engine.capsLock
+            guard keys.allSatisfy({ trial.process($0) != nil }), trial.displayed == engine.displayed.uppercased() else { return false }
+            engine.reset()
+            for ch in keys { _ = engine.process(ch) }
+        }
+        log?("ô web: trang viết hoa mọi chữ gõ vào (\(shown.suffix(12).debugDescription)): gõ tiếp như đang bật Caps Lock")
+        trace?("ô web: trang viết hoa mọi chữ gõ vào")
+        webBefore = webBefore.uppercased()
+        webShadow = webShadow?.uppercased()
+        webOwed = webOwed.map { ($0.raw.uppercased(), $0.intended.uppercased()) }
+        webDebt = nil
+        adopted = nil
+        forgetLine()
+        web?.caps = true
+        web?.caseKnown = true
+        webSetHistory(webBefore + (webShadow ?? engine.displayed))
+        return true
+    }
+    /// Phím chữ đang xử lý ở một ô như vậy: chữ thật sự vào ô, và chữ trang sẽ có.
+    private var webCapsKey: (typed: String, shown: String)?
+    private func webInCaps(_ key: Key) -> Key {
+        webCapsKey = nil
+        guard web?.caps == true, case let .char(ch) = key, ch.isLetter else { return key }
+        let up = ch.uppercased()
+        guard up.count == 1, let big = up.first, big != ch else { return key }
+        webCapsKey = (String(ch), up)
+        return .char(big)
+    }
+    /// Phím sửa đầu tiên của chuỗi mà chưa biết trang có giữ nguyên chữ thường hay không (chữ đầu gõ hoa, hay là chữ số): đọc một lần.
+    private func webLookAtCase(_ key: Key, _ client: TextClient) {
+        guard let chain = web, !chain.caps, !chain.caseKnown, webPending == nil, webShadow == nil, !engine.isEmpty, case let .char(ch) = key, edits(ch) else { return }
+        let ours = webBefore + engine.displayed, mark = turn
+        guard ours != ours.uppercased(), let sel = client.selectedRange(), sel.length == 0, sel.location == chain.caret, chain.caret - chain.start == ours.utf16.count,
+              let shown = client.text(location: chain.start, length: ours.utf16.count), turn == mark else { return }
+        if shown == ours { web?.caseKnown = true } else { _ = webTurnCaps(ours: ours, shown: shown) }
+    }
+
+    private func handleWebKey(_ typedKey: Key, _ client: TextClient, options: EngineOptions, gap: KeyGap) -> Bool {
         let dropped = gap == .interrupted || gap == .bypassed
+        if !dropped { webLookAtCase(typedKey, client) }
+        webCapsKey = nil
+        var key = typedKey
         // Gecko, phím dời con trỏ trong ô trống chưa gõ gì vào từ lúc được gắn: không đi đâu cả, từ gõ ngay sau nó vẫn là từ đầu của một ô vừa mở. (Mũi tên tính như một phím không biết
         // tác dụng thì ở fx.sh trên máy chậm cả dòng nằm nguyên "ddawngr caaps": IME Lab 51621118430.)
         if !dropped, client.webKeyDoesNothing {
@@ -4834,7 +4966,11 @@ public final class Session {
             webFlushing = false
         }
         webGoneAt = nil
+        webNoticeOtherField(client)
         webNoticeMoved(client)
+        // (Vừa có click hay phím tắt: có thể đã sang một ô khác, trang ấy viết hoa hay không thì chưa biết.)
+        if dropped { web?.caps = false }
+        key = webInCaps(typedKey)
         var movedInside = false
         webKeyCount += 1
         if webGuessFree {
@@ -5752,12 +5888,14 @@ public final class Session {
             }
             switch answer {
             case true?:
+                // (Từ trước đã gõ xong lúc ô còn chưa nói được nó là gì, còn nằm nguyên văn trên dòng lệnh: sửa luôn trong lần gửi này.)
+                let owed = webOwedValid
                 enterWebTerminal()
                 onLine = nil
                 suspect = nil
                 inTerminal = true
                 termLastWrite = client.currentTime()
-                emit(old, new, typed: typed, then: "", client, style)
+                emit((owed?.raw ?? "") + old, (owed?.intended ?? "") + new, typed: typed, then: "", client, style)
                 return true
             case nil where old.isEmpty && webGuessFree && client.webNeverShown:
                 break                               // chỉ chèn ở con trỏ, một ký tự: ở Gecko, terminal vẽ trong trang lẫn ô thường đều nhận đúng ký tự ấy
@@ -6041,6 +6179,25 @@ public final class Session {
         }
     }
 
+    /// Trang đã xử lý mọi phím mà ô đang có con trỏ rỗng không, con trỏ trên màn hình thì đã đi xa hơn hẳn chữ vừa gõ: dãy ô một ký tự (mã xác nhận, ô chữ), trang vừa tự nhảy sang ô kế tiếp.
+    /// Chữ vừa gõ nằm ở ô trước; phím kế tiếp mở đầu một từ mới ở ô này. (Chromium không gắn lại bộ gõ khi trang tự dời focus. Coi vẫn là một từ thì lần sửa rơi ra ngoài ô mới và mất cả chữ
+    /// vừa gõ: Telex "aaddoo" từng chỉ còn "adoo".) Ô nhập ẩn của terminal vẽ trong trang cũng hay rỗng, nhưng con trỏ của nó chỉ nhích từng ô chữ.
+    private func webNoticeNextBox(_ client: TextClient, _ sel: (location: Int, length: Int), turn mark: Int) {
+        guard !webGuessFree, webPending == nil, sel.location == 0, sel.length == 0, client.webSettledAll, webLastKeyAt - webUnknownAt >= Self.webFieldSettles,
+              client.text(location: 0, length: 1) == nil, client.webCaretLeaped, turn == mark else { return }
+        log?("ô web: ô đang có con trỏ rỗng, chữ vừa gõ nằm ở ô trước: từ mới bắt đầu ở đây")
+        trace?("ô web: trang tự nhảy sang ô kế tiếp")
+        engine.reset()
+        endDirectWord()
+        web = nil
+        webOwed = nil
+        webShadow = nil
+        webDebt = nil
+        webNextExpect = nil
+        webResumeArmed = false
+        forgetLine()
+    }
+
     /// Sau rào đồng bộ (`webSettleSoon`) và một nhịp cho ứng dụng nhận báo cáo của trang, chưa gửi thêm gì: con trỏ của bộ
     /// đệm là con trỏ THẬT của trang sau mọi phím bộ gõ biết. So với con trỏ bộ gõ đang nhớ:
     /// - trùng, và chữ trước con trỏ đúng là chuỗi: vị trí của chuỗi là thật;
@@ -6065,7 +6222,11 @@ public final class Session {
         func shows(_ n: Int) -> Bool {
             guard n > 0 else { return true }
             guard sel.location >= n, let t = client.text(location: sel.location - n, length: n), turn == mark else { return false }
-            return Array(t.utf16) == Array(units.suffix(n))
+            let ours = Array(units.suffix(n))
+            if Array(t.utf16) == ours { return true }
+            guard n == units.count, webTurnCaps(ours: String(decoding: ours, as: UTF16.self), shown: t) else { return false }
+            (chain.caps, chain.caseKnown) = (true, true)
+            return true
         }
         let delta = sel.location - chain.caret
         if delta == 0, shows(units.count) {
@@ -6080,7 +6241,10 @@ public final class Session {
             chain.caret += delta
             anchor += delta
         } else {
-            guard webRebase(units, at: sel.location, page: page, shows: shows), let rebased = web else { return false }
+            guard webRebase(units, at: sel.location, page: page, shows: shows), let rebased = web else {
+                webNoticeNextBox(client, sel, turn: mark)
+                return false
+            }
             chain = rebased
         }
         chain.proven = true
@@ -6090,6 +6254,7 @@ public final class Session {
         webWitness = nil
         web = chain
         webNoteSuffix(client, at: sel.location)
+        guard turn == mark else { return false }        // (một phím vừa được xử lý ngay giữa câu hỏi ấy: phần còn lại là việc của nó)
         log?("ô web: trang đã trả lời — vị trí chắc chắn\(delta == 0 ? "" : " (lệch \(delta))")")
         trace?("ô web: trang đã trả lời: vị trí chắc chắn")
         return true

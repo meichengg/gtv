@@ -85,6 +85,35 @@ private final class KeyClient: NSObject, IMKTextInput {
     func firstRect(forCharacterRange aRange: NSRange, actualRange: NSRangePointer!) -> NSRect { app.firstRect(forCharacterRange: aRange, actualRange: actualRange) }
 }
 
+/// InputMethodKit chờ câu trả lời của ứng dụng bằng cách chạy vòng lặp chính trong một chế độ riêng, và phím tới trong lúc ấy được xử lý ngay bên trong. Câu trả lời tới đúng lúc
+/// đang xử lý phím lồng (hay đang ở câu hỏi của chính phím ấy) thì nó được ghi nhận, nhưng không gì làm vòng chờ bên ngoài thoát ra: máy hẹn giờ mà macOS đặt để làm việc
+/// đó không phải là một "nguồn", nên `CFRunLoopRunInMode(…, returnAfterSourceHandled: true)` ngủ tiếp tới sự kiện kế tiếp, tức phím kế tiếp (đọc `invocationAwaitXPCReply` của
+/// macOS 27.3, 27/12/2026). Mọi việc hẹn giờ của bộ gõ đứng theo: từ cuối nằm nguyên con số cho tới khi gõ thêm một phím ("cu5", thêm "t" mới ra "cụt"). Bảo vòng lặp dừng thì
+/// vòng chờ xem lại: có câu trả lời rồi thì thoát, chưa thì chờ tiếp.
+enum PendingQuestion {
+    /// Số việc của bộ gõ đang dở trên luồng chính (xử lý phím, việc hẹn giờ): việc nào bắt đầu lúc đã có việc khác thì việc kia đang chờ một câu trả lời.
+    private static var depth = 0
+    /// Bắt đầu một việc có thể hỏi ứng dụng. Trả về: nó đang nằm giữa câu hỏi của một việc khác.
+    static func enter() -> Bool {
+        depth += 1
+        return depth > 1
+    }
+    static func leave(_ nested: Bool) {
+        depth -= 1
+        guard nested else { return }
+        #if DEBUG
+        DebugLog.write("việc lồng giữa một câu hỏi\(UserDefaults.standard.bool(forKey: "labNoWake") ? "" : ": đánh thức vòng chờ bên ngoài")")
+        if UserDefaults.standard.bool(forKey: "labNoWake") { return }          // lượt đối chứng
+        #endif
+        CFRunLoopStop(CFRunLoopGetMain())
+    }
+    static func asking(_ work: () -> Void) {
+        let outer = enter()
+        defer { leave(outer) }
+        work()
+    }
+}
+
 /// Chuyển IMKTextInput thành TextClient cho Session.
 private final class ClientAdapter: TextClient {
     var client: Client?
@@ -734,6 +763,11 @@ private final class ClientAdapter: TextClient {
         return (Double(rect.origin.x), Double(rect.origin.y))
     }
     var webCaretHidden: Bool { webCaretRect.map(Self.noCaret) ?? false }
+    /// (Một chữ rộng không quá chiều cao con trỏ.)
+    var webCaretLeaped: Bool {
+        guard let old = swallowPlaceAtLastKey, old.size.height > 0, !Self.noCaret(old), let now = webCaretRect, now.size.height > 0, !Self.noCaret(now) else { return false }
+        return abs(now.origin.x - old.origin.x) > old.size.height * 1.2 || abs(now.origin.y - old.origin.y) > 4
+    }
     private var webCaretRect: NSRect? {
         guard canSettle, let client else { return nil }
         let sel = client.selectedRange()
@@ -1041,6 +1075,15 @@ private final class ClientAdapter: TextClient {
             let saved = self.client, outer = self.held
             self.client = target
             self.held = self.holdsSends ? (self.keySerial, []) : nil
+            #if DEBUG
+            let from = ProcessInfo.processInfo.systemUptime, key = self.keySerial
+            defer {
+                let took = ProcessInfo.processInfo.systemUptime - from
+                if took > 0.15 { DebugLog.write("việc hẹn giờ đứng \(Int(took * 1000)) ms, \(self.keySerial - key) phím lồng") }
+            }
+            #endif
+            let outerWork = PendingQuestion.enter()
+            defer { PendingQuestion.leave(outerWork) }
             work()
             let waiting = self.held?.sends ?? []
             self.held = outer
@@ -1639,6 +1682,8 @@ final class GTVInputController: IMKInputController {
     }
 
     override func activateServer(_ sender: Any!) {
+        let outer = PendingQuestion.enter()
+        defer { PendingQuestion.leave(outer) }
         // Đang giữ một phím chờ ô báo kịp mà bộ gõ được gắn lại, không qua `deactivateServer`: phím đó phải vào ô trước.
         if session.holding { commit(sender) }
         session.reset()
@@ -1897,11 +1942,13 @@ final class GTVInputController: IMKInputController {
     }
 
     /// Hỏi ô một câu: ứng dụng trả lời được là đã hết bận (`LinkWatch`).
-    func pokeField() { _ = (client() as? Client)?.selectedRange() }
+    func pokeField() { PendingQuestion.asking { _ = (client() as? Client)?.selectedRange() } }
     /// Chọn chế độ `id` từ BÊN TRONG ứng dụng đang gắn (cách của InputMethodKit), không phải từ tiến trình bộ gõ.
-    func selectInApp(_ id: String) { (client() as? Client)?.selectMode(id) }
+    func selectInApp(_ id: String) { PendingQuestion.asking { (client() as? Client)?.selectMode(id) } }
 
     override func deactivateServer(_ sender: Any!) {
+        let outer = PendingQuestion.enter()
+        defer { PendingQuestion.leave(outer) }
         DebugLog.event("deactivateServer \(bundleID)")
         Modes.shared.detached(self)
         if let client = sender as? Client {
@@ -1921,6 +1968,8 @@ final class GTVInputController: IMKInputController {
     /// Ứng dụng (hay InputMethodKit) muốn chốt — không phải lúc mất focus (đó là `deactivateServer`). Gõ trực tiếp thì giữ
     /// từ đang gõ nếu nó vẫn nằm nguyên trước con trỏ, xem `Session.commitRequested`.
     override func commitComposition(_ sender: Any!) {
+        let outer = PendingQuestion.enter()
+        defer { PendingQuestion.leave(outer) }
         if !Settings.passwordHosts.contains(bundleID) { DebugLog.event("commitComposition \(bundleID)") }
         abandonGeckoMarker(sender)
         // Java: AWTView gọi abandonInput sau MỌI lần chèn chữ, kể cả chữ của phím đi thẳng — trước khi chữ đó vào văn bản. Ô
@@ -1938,6 +1987,8 @@ final class GTVInputController: IMKInputController {
     /// ⌘Space rồi gõ liền "d9…"). Chế độ không đổi thì không đụng tới từ đang gõ — chốt từ ở đây làm quên chữ 'd' vừa gõ,
     /// "d9a38ng" thành "d9ẳng".
     override func setValue(_ value: Any!, forTag tag: Int, client sender: Any!) {
+        let outer = PendingQuestion.enter()
+        defer { PendingQuestion.leave(outer) }
         guard tag == Int(kTextServiceInputModePropertyTag), let mode = value as? String else {
             super.setValue(value, forTag: tag, client: sender)
             return
@@ -1963,6 +2014,8 @@ final class GTVInputController: IMKInputController {
     // MARK: - Xử lý phím
 
     override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
+        let outer = PendingQuestion.enter()
+        defer { PendingQuestion.leave(outer) }
         guard let event, let client = sender as? Client else { return false }
         // Bộ gõ khởi động lại khi ô nhập liệu đang mở (vd. sau khi cập nhật): không có activateServer cho ô đó.
         if bundleID.isEmpty { bundleID = client.bundleIdentifier() ?? "" }
@@ -2020,13 +2073,13 @@ final class GTVInputController: IMKInputController {
                             // Chọn chế độ ngoài lúc đang xử lý sự kiện phím.
                             let lead = Hotkey.lead(to: armed)
                             DispatchQueue.main.async { Modes.shared.tappedClean(receivedAt: received, lead: lead) }
-                        case .unknown:
-                            let quick = stamp - armed <= Hotkey.quickTap
+                        case let verdict where verdict == .unknown || verdict == .unsure:
+                            let quick = verdict == .unknown && stamp - armed <= Hotkey.quickTap
                             DebugLog.mode("phím tắt đổi Anh/Việt, chờ đối chiếu bộ đếm phím (\(bundleID); \(Hotkey.tapShape(armed: armed, released: stamp)))")
                             if quick { commit(client) }
-                            Modes.shared.tapped(Hotkey.proof(releasedAt: stamp, armed: armed), receivedAt: received, quick: quick, lead: Hotkey.lead(to: armed))
-                        case .dirty:
-                            break
+                            Modes.shared.tapped(Hotkey.proof(releasedAt: stamp, armed: armed), receivedAt: received, quick: quick, lead: Hotkey.lead(to: armed), strict: verdict == .unsure)
+                        default:
+                            DebugLog.write("phím tắt: không trơn (\(Hotkey.whyNot(since: armed)); \(Hotkey.tapShape(armed: armed, released: stamp)))")
                         }
                     }
                     hotkeyArmedAt = nil
@@ -2109,6 +2162,9 @@ final class GTVInputController: IMKInputController {
 
     private func handleKeyDown(_ event: NSEvent, _ app: Client, flags: NSEvent.ModifierFlags) -> Bool {
         var client = app
+        // Phím có thể được xử lý ngay giữa một câu hỏi mà việc hẹn giờ của phiên gõ đang hỏi ô này (InputMethodKit lồng vòng lặp): xong thì trả ô lại cho nó. Đặt về
+        // nil thì mọi thứ nó hỏi và gửi sau đó không tới đâu cả ("d9aại" ở từ đầu tiên trong Orca: IME Lab 52044152171, 27/12/2026).
+        let outer = adapter.client
         adapter.keyArrived(event)
         let settings = Settings.shared
 
@@ -2180,7 +2236,7 @@ final class GTVInputController: IMKInputController {
                 adapter.client = client
                 beginForwardingKey(event, unseen: gap == .interrupted || gap == .bypassed)
                 noteForwardingKey(event, flags: flags, given: "", handled: false, sessionSettles: false)
-                adapter.client = nil
+                adapter.client = outer
             }
             adapter.gecko.disturbed(now: ProcessInfo.processInfo.systemUptime)        // phím gõ ở chế độ này bộ theo dõi ô nuốt phím của Gecko không thấy
             #if DEBUG
@@ -2217,7 +2273,7 @@ final class GTVInputController: IMKInputController {
         adapter.xtermForwards = false
         defer {
             adapter.endKey()
-            adapter.client = nil
+            adapter.client = outer
             adapter.remembersSelection = false
         }
         let toolkit = viewProfile(client)
@@ -3891,7 +3947,9 @@ final class GTVInputController: IMKInputController {
         // (Lúc phím được bấm, không phải lúc nó tới bộ gõ — xem `ForwardingTerminalWatch.barrierMargin`.)
         // Rào xong sau phím trước bao lâu rồi (hỏi trước `keyBegan`; tính tới lúc phím này được bấm).
         let barrierAge = adapter.swallow.barrierAge(at: event.timestamp)
+        let hidden = adapter.swallowCaretHidden, late = adapter.answersSlowly
         adapter.onCopy(\.swallow) { watch in
+            (watch.hidesCaret, watch.pageLate) = (hidden, late)
             watch.keyBegan(caret: caret, now: event.timestamp) { location, length in
                 let text = adapter.cachedText(client, location, length)
                 #if DEBUG

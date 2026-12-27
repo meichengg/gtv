@@ -4,6 +4,24 @@ Mỗi phiên bản là một mục `## <phiên bản> — <ngày>`. Nội dung c
 note trên trang GitHub Releases (workflow `Release`). Phiên bản phải khớp `MARKETING_VERSION` trong
 `project.yml`.
 
+## 1.19.0 — 2026-12-27
+
+**Tóm tắt.** Hết cảnh từ cuối nằm nguyên con số cho tới khi gõ thêm một phím ("cu5", thêm "t" mới ra "cụt"): ứng dụng trả lời rồi mà macOS quên đánh thức bộ gõ. Ô tự viết HOA, ô nhập mã từng ký tự, và từ đầu tiên lúc Orca hay VS Code vừa mở cũng ra dấu.
+
+### Sửa lỗi
+- **Ứng dụng hay trang đang bận: từ cuối nằm nguyên con số tới phím kế tiếp.** Bộ gõ hỏi ứng dụng thì macOS chờ câu trả lời bằng một vòng lặp, và xử lý luôn phím tới trong lúc ấy. Câu trả lời tới đúng lúc đó thì vòng chờ không
+  thoát ra, mọi việc của bộ gõ đứng theo cho tới khi có phím khác. Gặp ở mọi ứng dụng, máy càng bận càng dễ gặp. GTV nay tự đánh thức vòng chờ. Đo trên macOS 27, Google Docs với trang chậm: trước đây 7 lượt gõ có 6 lần đứng hơn
+  nửa giây, nay không lần nào.
+- **Ô tự viết HOA mọi chữ (biểu mẫu "HỌ VÀ TÊN") ở trình duyệt nhân Chromium** nằm lại "XIN CHA2O". Nay ra "XIN CHÀO".
+- **Ô nhập mã từng ký tự, tự nhảy sang ô kế tiếp, ở trình duyệt nhân Chromium:** gõ kiểu Telex thì hai chữ giống nhau liền nhau ("aa", "dd") mất một.
+- **Orca: từ đầu tiên trong terminal ra "d9aại"** khi một phím tới đúng lúc GTV đang hỏi trang.
+- **Terminal của VS Code vừa mở, còn đang nghẽn: từ đầu tiên ra "đa5i".**
+- **Terminal của VS Code: từ đầu mở bằng chữ hoa, gõ nhầm một chữ rồi ⌫, rồi phím dấu thì nằm "A2" tới phím kế tiếp.** Nay ra "À" ngay.
+- **Biểu mẫu: ô đã đầy (giới hạn số ký tự), bấm sang ô kế tiếp thì từ đầu ở đó ra "d9i"**, ở trình duyệt nhân Chromium.
+- **Terminal của Apple, iTerm2: máy khựng đúng lúc bấm ← rồi ⌫, phím dấu xoá nhầm một chữ đứng trước** ("lờ" ra "ờn"). Nay GTV đối chiếu với màn hình; không chắc thì để nguyên con số, không đụng tới chữ khác.
+- **⌘⇧ đổi V/E bị bỏ qua khi máy đang bận.** Máy bận thì GTV có lúc không đọc kịp bàn phím; nay nó hỏi bộ đếm phím của hệ thống, và chỉ đổi khi chắc chắn không có phím nào xen vào.
+- **macOS 15, 26: quay về GTV từ ABC, biểu tượng có khi hiện E gần một giây** dù chữ gõ ra vẫn có dấu.
+
 ## 1.18.0 — 2026-12-27
 
 **Tóm tắt.** Hết cảnh biểu tượng hiện V mà gõ ra số: mở khoá máy xong, một công cụ khác chọn bộ gõ, hay ứng dụng đang bận đúng lúc bộ gõ đổi, thì macOS không nối bộ gõ vào ô đang gõ. GTV nay chọn theo cách macOS không bỏ sót được. Trang chậm hơn tay gõ thì từ có bấm ⌫ cũng ra dấu.
