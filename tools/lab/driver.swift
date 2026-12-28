@@ -210,7 +210,20 @@ let keyLog: FileHandle? = env["DRIVER_KEYLOG"].flatMap { path in
     handle?.seekToEndOfFile()
     return handle
 }
+/// Các phím lượt này đã bấm.
+var pressed = Set<CGKeyCode>()
+/// Lần nhả gửi đi ngay trước khi thoát có lúc hệ thống không ghi nhận: phím ấy "đang nhấn" mãi tới lần bấm sau. (Máy ảo của phòng thử, 1.15.8–1.20: mười một hàng "GTV không thấy phím nào" là vì
+/// ⏎ của lệnh trước kẹt như vậy, và GTV từ chối đúng luật mọi lần bấm ⌘⇧.) Đợi tới khi thấy nó được nhả; lâu quá thì nhả lại.
+func waitForReleases() {
+    for turn in 0..<60 {
+        let stuck = pressed.filter { CGEventSource.keyState(.hidSystemState, key: $0) }
+        guard !stuck.isEmpty else { return }
+        if turn % 20 == 10 { stuck.forEach { release($0, []) } }
+        usleep(5000)
+    }
+}
 func logPress(_ code: CGKeyCode) {
+    pressed.insert(code)
     keyLog?.write("\(Date().timeIntervalSince1970) \(code)\n".data(using: .utf8)!)
 }
 
@@ -493,4 +506,5 @@ while let c = s.first {
 }
 dropSticky()
 releaseAll()
+waitForReleases()
 if env["DRIVER_VERBOSE"] != nil { print("cửa sổ lạ: \(stranger ?? "không")") }

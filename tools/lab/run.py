@@ -650,6 +650,22 @@ FORMS_TESTS = [
     ("forms-click-midword", "vni", "{AT:b:0}mot hai ba ho5c{WAIT1200}{AT:b:4}{WAIT900}d9i ", "|mot đi hai ba học||", 110),
     ("forms-click-midword-telex", "telex", "{AT:b:0}mot hai ba hocj{WAIT1200}{AT:b:4}{WAIT900}ddi ", "|mot đi hai ba học||", 110),
     ("forms-click-other-field", "vni", "{AT:b:0}xin tie61ng{WAIT1200}{AT:d:0}{WAIT900}d9a38ng ca61p ", "|xin tiếng||đẳng cấp ", 110),
+    # Bấm sang ô khác, hay bấm nút gửi, lúc từ đang gõ còn dở rồi gõ ngay (tự tìm ra 2026-12-28): mấy phím đầu từng bị tính vào từ cũ — nằm nguyên phím, mất chữ, hay thừa chữ.
+    ("forms-away", "vni", "{AT:b:0}xe{WAIT400}{AT:d:0}cu5 ", "|xe||cụ ", 90),
+    ("forms-away-name", "vni", "{AT:b:0}d9a38ng{WAIT400}{AT:d:0}Nguye64n Va8n A ", "|đẳng||Nguyễn Văn A ", 80),
+    ("forms-away-telex", "telex", "{AT:b:0}ys{WAIT400}{AT:d:0}ddi ddaau ", "|ý||đi đâu ", 90),
+    ("forms-away-digits", "vni", "{AT:b:0}xe{WAIT400}{AT:d:0}123 d9o62ng ", "|xe||123 đồng ", 80),
+    ("forms-away-text", "vni", "{AT:d:0}abc xyz {WAIT400}{AT:b:0}xe{WAIT400}{AT:d:8}cu5 ", "|xe||abc xyz cụ ", 90),
+    ("forms-send-next", "vni", "{AT:d:0}nghie6ng{WAIT500}{AT:s:0}qua3 ta1o ", "|||nghiêng\u23cequả táo ", 90),
+    ("forms-send-next-telex", "telex", "{AT:d:0}hocj sinh gioir{WAIT500}{AT:s:0}soos 7 ", "|||học sinh giỏi\u23cesố 7 ", 90),
+    ("forms-away-now", "vni", "{AT:b:0}xe{WAIT300}{GO:d:0}{WAIT150}cu5 ", "|xe||cụ ", 80),
+    ("forms-away-now-text", "vni", "{AT:d:0}abc xyz {WAIT400}{AT:b:0}xe{WAIT300}{GO:d:8}{WAIT150}cu5 ba5n ", "|xe||abc xyz cụ bạn ", 80),
+    ("forms-away-now-name", "vni", "{AT:b:0}d9a38ng{WAIT300}{GO:d:0}{WAIT150}D9u1ng ro62i ", "|đẳng||Đúng rồi ", 70),
+    ("forms-away-now-telex", "telex", "{AT:b:0}ys{WAIT300}{GO:d:0}{WAIT150}dd ddi ", "|ý||đ đi ", 80),
+    ("forms-away-now-digits", "vni", "{AT:b:0}xe{WAIT300}{GO:d:0}{WAIT150}123 d9o62ng ", "|xe||123 đồng ", 80),
+    ("forms-send-now", "vni", "{AT:d:0}nghie6ng{WAIT300}{GO:s:0}{WAIT150}qua3 ta1o ", "|||nghiêng\u23cequả táo ", 80),
+    ("forms-send-now-telex", "telex", "{AT:d:0}hocj sinh gioir{WAIT300}{GO:s:0}{WAIT150}soos 7 ", "|||học sinh giỏi\u23cesố 7 ", 80),
+    ("forms-send-twice", "vni", "{AT:d:0}d9i{WAIT400}{AT:s:0}cu5{WAIT400}{AT:s:0}ba5n ", "|||đi\u23cecụ\u23cebạn ", 90),
     # Ô chat trang tự xoá trắng một nhịp sau ⏎; từ đầu của tin sau bắt đầu bằng một phím sửa.
     ("forms-chat", "vni", "{AT:d:0}xin cha2o{RET}d9a38ng ca61p{RET}a1 ", "|||xin chào\u23ceđẳng cấp\u23ceá ", 110),
     ("forms-chat-telex-w", "telex", "{AT:d:0}xin chao{RET}{WAIT250}wf ban{RET}{WAIT250}w tuw ", "|||xin chao\u23ceừ ban\u23ceư tư ", 110),
@@ -1492,8 +1508,12 @@ def ime_seen(mark, bid):
     with open(GTV_LOG, "rb") as f:
         f.seek(mark)
         new = f.read().decode("utf-8", "replace").splitlines()
-    keys = [l for l in new if " phím " in l and (bid is None or bid in l) and "chế độ E" not in l]
-    return {"ime_keys": len(keys), "ime_handled": sum("bộ gõ xử lý" in l for l in keys)}
+    every = [l for l in new if " phím " in l and (bid is None or bid in l)]
+    keys = [l for l in every if "chế độ E" not in l]
+    r = {"ime_keys": len(keys), "ime_handled": sum("bộ gõ xử lý" in l for l in keys)}
+    # (Bài thử không đổi được về Tiếng Việt: GTV nhận đủ phím, chỉ là đang ở E. Không phải ứng dụng "điếc".)
+    if len(every) > len(keys): r["ime_keys_in_english"] = len(every) - len(keys)
+    return r
 
 
 def app_pid(key):
@@ -1586,7 +1606,7 @@ def run_capture(key, bid, name, method, keys, expect, ms):
          "edits_split": a["edits_split"], "escapes": a["escapes"], "raw": a["raw"], "shot": img, "source": source,
          **seen}
     if seen["ime_keys"] == 0:
-        r["error"] = "GTV không thấy phím nào (lỗi hạ tầng)"
+        r["error"] = "GTV nhận đủ phím nhưng đang ở E: bài thử không đổi được chế độ (lỗi hạ tầng)" if seen.get("ime_keys_in_english") else "GTV không thấy phím nào (lỗi hạ tầng)"
     return r
 
 
@@ -1613,7 +1633,7 @@ def run_fish(key, bid, name, method, keys, expect, ms):
     time.sleep(0.8)
     r = {"final": final, "pass": final == expect, "shot": img, "source": source, **seen}
     if seen["ime_keys"] == 0:
-        r["error"] = "GTV không thấy phím nào (lỗi hạ tầng)"
+        r["error"] = "GTV nhận đủ phím nhưng đang ở E: bài thử không đổi được chế độ (lỗi hạ tầng)" if seen.get("ime_keys_in_english") else "GTV không thấy phím nào (lỗi hạ tầng)"
     return r
 
 
@@ -2262,7 +2282,12 @@ if (q.get('ec')) {
     const v = d.value;
     setTimeout(() => { sentLines += v + '\u23ce'; d.value = ''; send(); }, 4);
   });
-  t.replaceWith(a, b, c, d);
+  // s: nút gửi. Bấm nó thì ô chat vẫn giữ focus, và trang lấy chữ đi rồi tự xoá trắng ô bằng script.
+  const s = document.createElement('button');
+  s.id = 's'; s.textContent = 'Gửi'; s.style = 'display:block;width:120px;height:34px;font:16px sans-serif';
+  s.addEventListener('mousedown', ev => ev.preventDefault());
+  s.addEventListener('click', () => { const v = d.value; setTimeout(() => { sentLines += v + '\u23ce'; d.value = ''; send(); }, 4); });
+  t.replaceWith(a, b, c, d, s);
   value = () => a.value || b.value || c.value || sentLines || d.value ? [a.value, b.value, c.value, sentLines + d.value].join('|') : '';
   clear = () => { for (const e of [a, b, c, d]) e.value = ''; sentLines = ''; if (document.activeElement) document.activeElement.blur(); };
   focus = () => {};
@@ -2274,7 +2299,7 @@ if (q.get('ec')) {
     const ox = gecko ? window.mozInnerScreenX : window.screenX + (window.outerWidth - window.innerWidth) / 2;
     const oy = gecko ? window.mozInnerScreenY : window.screenY + window.outerHeight - window.innerHeight;
     const spots = {cw};
-    for (const e of [a, b, c, d]) {
+    for (const e of [a, b, c, d, s]) {
       const r = e.getBoundingClientRect();
       spots[e.id] = [ox + r.left + 5, oy + r.top + 17];
     }
@@ -2657,6 +2682,10 @@ if (!deferReady) fetch('/ready', {method: 'POST', body: '1'});
         """Chỗ click (toạ độ màn hình) ngay trước ký tự thứ `index` của ô `field` ở trang biểu mẫu."""
         x, y = self.rects[field]
         return round(x + index * self.rects["cw"], 1), round(y, 1)
+
+    def inline(self, keys):
+        """{GO:<ô>:<n>}: như {AT:…} mà cú click nằm trong cùng lượt gõ với các phím sau nó — tay người bấm chuột rồi gõ ngay, trước khi macOS 27 kịp công bố cú click."""
+        return re.sub(r"\{GO:(\w):(\d+)\}", lambda m: "{CLICK:%s,%s}" % self.spot(m[1], int(m[2])), keys)
 
     def sync(self, seconds=6.0):
         """Chữ ĐANG có trong ô của trang, do chính trang trả lời một câu hỏi gửi lúc này — không dựa vào các lần trang tự báo
@@ -3189,7 +3218,7 @@ def run_app_suite(app, only=None, tag=None):
                             drv(bid, "{CLICK:%s,%s}" % web.spot(field, int(index)), 60)
                             time.sleep(0.25)
                         elif piece:
-                            drive(bid, piece, ms, out_file)
+                            drive(bid, web.inline(piece) if web else piece, ms, out_file)
                 time.sleep(0.8)
                 if front() in DIALOG_APPS and disturbed < 2:
                     # Hộp thoại hệ thống bật lên GIỮA bài (máy lab: "Python" xin quyền mạng nội bộ) — mấy phím cuối rơi vào
