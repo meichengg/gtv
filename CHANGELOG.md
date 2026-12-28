@@ -4,6 +4,19 @@ Mỗi phiên bản là một mục `## <phiên bản> — <ngày>`. Nội dung c
 note trên trang GitHub Releases (workflow `Release`). Phiên bản phải khớp `MARKETING_VERSION` trong
 `project.yml`.
 
+## 1.21.0 — 2026-12-28
+
+**Tóm tắt.** Zalo và các ô chat kiểu ấy: bấm phím số thì chỉ hiện dấu, con số không còn nhảy ra trước. Đang gõ dở một từ mà bấm chuột sang ô khác, hay bấm nút gửi, rồi gõ ngay: từ đầu tiên ở chỗ mới ra dấu, không mất chữ nào.
+Ở Chrome, Helium, Brave, Edge, VS Code và mọi ứng dụng Electron.
+
+### Sửa lỗi
+- **Zalo, khung chat trong VS Code và mọi ô không cho bộ gõ biết con trỏ đứng ở đâu trên màn hình: phím số hiện ra ("cu5") rồi mới thành dấu ("cụ").** Gặp mỗi khi dừng tay chừng một giây giữa một từ, hay xoá vài chữ rồi gõ lại. Có từ
+  1.15.8: GTV sợ trang vừa tự xoá ô nên cho phím ra trước để dò. Nay phím được giữ lại chưa tới một khung hình rưỡi, GTV hỏi trang rồi sửa thẳng thành dấu. Đo trên 15.000 phiên gõ có nghỉ tay: trước 40% phiên bị nhảy số ở các ô ấy, nay không còn.
+- **Bấm sang ô khác rồi gõ ngay: từ đầu tiên ở đó nằm nguyên con số ("cu5", "D9úng", "Nguyê4n").** macOS báo cú bấm chuột cho bộ gõ chậm tới nửa giây, còn khi điều khiển máy từ xa thì không báo. Mấy phím đầu vì thế bị tính vào
+  từ đang gõ dở ở ô cũ. Nay GTV nhớ các phím vừa gõ, hỏi trang xem chúng đang nằm ở đâu, và gõ tiếp từ đúng chỗ đó.
+- **Cũng lúc ấy có khi mất chữ cái đầu ("quả" ra "ủa"), mất cả con số vừa gõ, hay thừa chữ ("dd" ra "ysdd").** GTV từng sửa từ cũ theo chỗ của nó ở ô cũ. Nay trước khi sửa một từ đã nằm yên một lúc, GTV hỏi trang xem từ ấy còn ngay trước con trỏ không.
+- **Ô chat gửi bằng nút bấm: chữ đầu của tin kế tiếp bị mất**, khi tin trước không có dấu cách ở cuối. Trang tự xoá trắng ô mà không báo cho trình duyệt; GTV nay nhận ra.
+
 ## 1.20.0 — 2026-12-28
 
 **Tóm tắt.** Ô tự viết hoa trên web ("HỌ VÀ TÊN", tên trên thẻ, ô họ tên viết hoa chữ đầu) gõ được dấu ở mọi trình duyệt. Burp Suite, Ghidra và các ứng dụng Java khác: lùi về từ vừa gõ rồi bấm phím dấu ngay thì ra dấu.

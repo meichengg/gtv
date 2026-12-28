@@ -658,7 +658,7 @@ private final class ClientAdapter: TextClient {
     var webReportsAll: Bool { !canSettle }
     func webFieldWasCleared() { if swallowWatching { swallow.fieldCleared() } }
     func webFieldIsSame() {
-        guard swallowWatching, inSwallowKey, !swallow.keepsText else { return }
+        guard swallowWatching, !swallow.keepsText else { return }
         swallow.sameField(now: ProcessInfo.processInfo.systemUptime)
         if swallow.keepsText { swallowCaretHidden = false }
     }
@@ -2224,6 +2224,10 @@ final class GTVInputController: IMKInputController {
                                           everyKeyArrives: keyRoute || (webRoute && session.webTerminal),
                                           // (Nhiều ứng dụng chạy bằng một chương trình — python — thì chung mã gói, mà mỗi cái một bộ công cụ.)
                                           app: direct == nil ? bundleID : bundleID + "#" + String(serial))
+        #if DEBUG
+        // Thử trên máy thật: không cú click nào tới tai bộ gõ (như lúc điều khiển từ xa) — mọi thứ phải suy ra từ chính trang.
+        if UserDefaults.standard.bool(forKey: "labBlind"), gap == .interrupted || gap == .bypassed { gap = .none }
+        #endif
         if adapter.windowJustOpened {
             adapter.windowJustOpened = false
             if gap == .none { gap = .bypassed }         // (chữ quanh con trỏ của ô vừa đổi hết: đọc lại từ đầu)
