@@ -3,7 +3,7 @@
 
 Trình duyệt: zen librewolf firefox helium chrome brave (hồ sơ tạm, xoá sau khi xong). Kiểu trang: `PAGE_KINDS` của tools/lab/run.py, "-" là ô thường.
 Chỉ chạy khi không ai chạm máy đủ CHO giây (mặc định 60); chạm phím hay chuột là dừng ngay, trả lại bộ gõ và ứng dụng đang ở trước lúc đầu.
-XEM=1: in cả sự kiện trang nhận và nhật ký bộ gõ của bài trượt. MS=<ms>: ép nhịp gõ."""
+XEM=1: in cả sự kiện trang nhận và nhật ký bộ gõ của bài trượt. MS=<ms>: ép nhịp gõ. MU=1: bộ gõ không được báo cú click nào (như lúc điều khiển từ xa)."""
 import fnmatch, json, os, pathlib, re, shlex, shutil, signal, subprocess, sys, tempfile, time
 sys.dont_write_bytecode = True
 HERE = pathlib.Path(__file__).resolve().parent
@@ -51,10 +51,11 @@ def drv(bid, keys, ms=45):
 
 
 def pick_lab():
-    """Chọn GTV Lab. GTV tới 1.15.9 coi mã "…GTVLab" là của chính nó và chọn lại mình ngay: tắt tiến trình bộ gõ của nó ngay trước đó (chọn lại GTV thì macOS tự chạy nó lên)."""
+    """Chọn GTV Lab. KHÔNG BAO GIỜ tắt tiến trình bộ gõ của người dùng: tắt vài chục lần thì macOS thôi hẳn việc nối nó lại với các ứng dụng đang mở (28/12/2026: bạn ấy gõ ra số ở
+    Claude, Rex, Finder… sau 614 lần; IME Lab 52235525301: từ khoảng lần thứ 45 máy nằm lại ở bàn phím US)."""
     for _ in range(4):
         if sh([IS, "get"]).stdout.strip() == ID + ".vi": return
-        sh(["pkill", "-x", "GTVInput"]); sh([IS, "select", ID + ".vi"]); time.sleep(0.25)
+        sh([IS, "select", ID + ".vi"]); time.sleep(0.25)
     if sh([IS, "get"]).stdout.strip() != ID + ".vi": raise Stop("không chọn được GTV Lab")
 
 
@@ -240,6 +241,7 @@ def one(bid, name, kind, web, out, ready, t):
         for j, piece in enumerate(re.split(r"\{AT:(\w:\d+)\}", part)):
             if j % 2: f, n = piece.split(":"); drv(bid, "{CLICK:%s,%s}" % web.spot(f, int(n)), 60); pause(0.25)
             elif piece:
+                piece = web.inline(piece)
                 # ⏎ chỉ được bấm khi trang vừa nhận được phím: chữ thử mà rơi vào ô hỏi của ứng dụng khác thì ⏎ là gửi nó đi.
                 first, ret, rest = piece.partition("{RET}")
                 if ret and first and not heard(mark, bid):
@@ -283,6 +285,7 @@ def main():
     prof = web = None; rows = []; at = ""; start = time.time(); lab.KEY_LOG.unlink(missing_ok=True); mark = give_back_whatever_happens(source)
     if not mark: WATCH.kill(); print("lượt khác vừa bắt đầu: chưa chạy"); return 6
     try:
+        sh(["defaults", "write", ID, "labBlind", "-bool", "YES"] if os.environ.get("MU") else ["defaults", "delete", ID, "labBlind"])
         pick_lab()              # (trước khi mở trình duyệt: ô đang có focus không tự gắn sang bộ gõ mới chọn từ một tiến trình khác)
         for name in kinds if names == ["app"] else []:
             at = f"mở {name}"; tests = [t for t in app_tests(name) if not want or any(fnmatch.fnmatch(t[0], w) for w in want)]
@@ -332,7 +335,7 @@ def main():
         if WATCH.poll() is None: WATCH.kill()
         if isinstance(prof, App): prof.close()
         elif prof: close(prof)
-        sh(["defaults", "delete", ID, "labGeckoProof"]); sh([IS, "select", source])
+        sh(["defaults", "delete", ID, "labGeckoProof"]); sh(["defaults", "delete", ID, "labBlind"]); sh([IS, "select", source])
         for _ in range(8):
             if sh([IS, "get"]).stdout.strip() == source: mark.unlink(missing_ok=True); break
             time.sleep(0.25); sh([IS, "select", source])
