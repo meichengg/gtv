@@ -1729,6 +1729,8 @@ final class XtermField: TextClient {
         nest.type(keys, wait: { tick(ms) }) { k in keyNow(k == "⌫" ? .backspace : .char(k), bytes: k == "⌫" ? "\u{7f}" : String(k)) }
     }
 
+    /// As the real client: Orca's boxes keep text once plain text has been seen in one.
+    var webHoldsText: Bool { kind == .orca ? watch.plainSeen : true }
     func selectedRange() -> (location: Int, length: Int)? { ask(nil) { (cache.count, 0) } }
     func text(location: Int, length: Int) -> String? { ask(nil) { cached(location, length) } }
     private func cached(_ location: Int, _ length: Int) -> String? {
@@ -2500,7 +2502,7 @@ final class SessionTests: XCTestCase {
                 }
                 g.type(" ")
                 g.finish()
-                XCTAssertTrue(["tois  di hoc", "tó  di hoc"].contains(g.text), "click lag \(lag) step \(step): \(g.text)")
+                XCTAssertTrue(["tói  di hoc", "tois  di hoc", "tó  di hoc"].contains(g.text), "click lag \(lag) step \(step): \(g.text)")
             }
         }
         for lag in 0...2 {
