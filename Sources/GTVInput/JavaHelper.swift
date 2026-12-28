@@ -21,8 +21,9 @@ enum JavaHelper {
 
     /// Nơi đặt file .jar để tham số JVM của ứng dụng trỏ tới: đường dẫn không đổi qua các lần cập nhật GTV và không có dấu
     /// cách (file tham số JVM và JAVA_TOOL_OPTIONS tách tham số theo dấu cách).
+    /// (GTV Lab — bản thử cài cạnh GTV thật — để ở chỗ riêng: máy ảo của người dùng không bao giờ nạp nhầm trợ thủ đang thử.)
     static let jarURL = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/GTV/gtv-java-helper.jar")
+        .appendingPathComponent(Bundle.main.bundleIdentifier?.contains("GTVLab") == true ? "Library/GTV/lab/gtv-java-helper.jar" : "Library/GTV/gtv-java-helper.jar")
 
     /// Dòng tham số JVM nạp trợ thủ.
     static var agentOption: String { "-javaagent:\(jarURL.path)" }

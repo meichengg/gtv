@@ -13,7 +13,8 @@ import VietEngine
 /// trong `libawt_lwawt.dylib` của chính bộ Java mà tiến trình đang chạy (JDK gốc không có).
 ///
 /// Riêng ứng dụng Compose Desktop chạy trên JetBrains Runtime (AB Download Manager…) thì không: `selectRange` chỉ chọn được trong
-/// ô Swing, ô của Compose bỏ qua nó — "d9" thành "dđ". Ở đó soạn từng từ như JDK gốc (`Runtime.composing`).
+/// ô Swing, ô của Compose bỏ qua nó — "d9" thành "dđ". Ở đó cần trợ thủ của GTV trong máy ảo như JDK gốc (`Runtime.composing`): nó
+/// đưa vùng thay thẳng cho ô của Compose. Không nạp được trợ thủ thì soạn từng từ.
 ///
 /// Dấu hiệu: tiến trình của ô nhập liệu đã nạp máy ảo Java (`libjvm.dylib`), và ô không khai báo thuộc tính nào của ô văn bản
 /// (`ClientKind.terminalView` — AWTView và ô JavaFX trả về danh sách rỗng, ô soạn thảo SWT của Eclipse / DBeaver chỉ có màu và
@@ -35,7 +36,7 @@ enum JavaDetector {
         case stock
         /// JetBrains Runtime: AWT nhận vùng thay chữ — gõ trực tiếp như ô thường.
         case replacing
-        /// JetBrains Runtime nhưng giao diện là Compose Desktop: ô chữ bỏ qua vùng thay — soạn bằng marked text.
+        /// JetBrains Runtime nhưng giao diện là Compose Desktop: ô chữ bỏ qua vùng thay — như JDK gốc, gõ thẳng qua trợ thủ.
         case composing
     }
 
@@ -81,7 +82,7 @@ enum JavaDetector {
     /// Lần đầu thấy tiến trình thì `finish` đã làm; gọi lại ở các phím sau là để thử lại khi lần trước chưa tới được máy ảo
     /// (đang bận), hoặc khi người dùng vừa bật lại việc tự nạp.
     static func loadHelper(_ bundleID: String) {
-        guard let p = process(for: bundleID), cache[p] == .stock else { return }
+        guard let p = process(for: bundleID), cache[p] == .stock || cache[p] == .composing else { return }
         JavaHelper.autoLoad(pid: p.pid, start: p.start)
     }
 
@@ -112,12 +113,11 @@ enum JavaDetector {
         waited.remove(p)
         switch check.result {
         case .none: break
-        case .stock:
-            DebugLog.event("tiến trình \(p.pid) chạy Java (JDK gốc): gõ thẳng khi máy ảo có trợ thủ GTV, không thì soạn bằng marked text")
+        case .stock, .composing:
+            DebugLog.event("tiến trình \(p.pid) chạy Java (\(check.result == .stock ? "JDK gốc" : "JetBrains Runtime, giao diện Compose")): gõ thẳng khi máy ảo có trợ thủ GTV, không thì soạn bằng marked text")
             // Ngay khi biết (thường là lúc ô vừa nhận focus): trợ thủ vào trước phím đầu tiên.
             JavaHelper.autoLoad(pid: p.pid, start: p.start)
         case .replacing: DebugLog.event("tiến trình \(p.pid) chạy Java (JetBrains Runtime): gõ trực tiếp")
-        case .composing: DebugLog.event("tiến trình \(p.pid) chạy Java (JetBrains Runtime, giao diện Compose): soạn bằng marked text")
         }
         return check.result
     }

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """thu.py <trình duyệt>[,…] <kiểu trang>[,…] [mẫu tên bài…]   |   thu.py app sdl3,tk,cherrytree [mẫu tên bài…] — các bài web của IME Lab, chạy ngay trên máy này với bộ gõ riêng "GTV Lab" (`ime.sh`).
 
-Trình duyệt: zen librewolf firefox helium chrome brave (hồ sơ tạm, xoá sau khi xong). Kiểu trang: `PAGE_KINDS` của tools/lab/run.py, "-" là ô thường.
+Trình duyệt: zen librewolf firefox helium chrome brave (hồ sơ tạm, xoá sau khi xong), webkit (cửa sổ WKWebView riêng, thay cho Safari). Kiểu trang: `PAGE_KINDS` của tools/lab/run.py, "-" là ô thường.
 Chỉ chạy khi không ai chạm máy đủ CHO giây (mặc định 60); chạm phím hay chuột là dừng ngay, trả lại bộ gõ và ứng dụng đang ở trước lúc đầu.
-XEM=1: in cả sự kiện trang nhận và nhật ký bộ gõ của bài trượt. MS=<ms>: ép nhịp gõ."""
+XEM=1: in cả sự kiện trang nhận và nhật ký bộ gõ của bài trượt. MS=<ms>: ép nhịp gõ. MU=1: bộ gõ không được báo cú click nào (như lúc điều khiển từ xa)."""
 import fnmatch, json, os, pathlib, re, shlex, shutil, signal, subprocess, sys, tempfile, time
 sys.dont_write_bytecode = True
 HERE = pathlib.Path(__file__).resolve().parent
@@ -58,9 +58,26 @@ def pick_lab():
     if sh([IS, "get"]).stdout.strip() != ID + ".vi": raise Stop("không chọn được GTV Lab")
 
 
+lab.BROWSERS["webkit"] = (str(WORK / "GTVWeb.app"), "com.gtv.lab.webkit")
+
+
+def webkit_app():
+    """Cửa sổ WKWebView riêng (`webkit_field.swift`): nhân của Safari, Dorion, Tauri — không mở Safari của người dùng."""
+    app, src = pathlib.Path(lab.BROWSERS["webkit"][0]), HERE / "webkit_field.swift"; exe = app / "Contents/MacOS/GTVWeb"
+    if exe.exists() and exe.stat().st_mtime > src.stat().st_mtime: return exe
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    (app / "Contents/Info.plist").write_text('<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.gtv.lab.webkit</string><key>CFBundleExecutable</key><string>GTVWeb</string>'
+        '<key>CFBundleName</key><string>GTVWeb</string><key>CFBundlePackageType</key><string>APPL</string><key>NSHighResolutionCapable</key><true/>'
+        '<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/><key>NSAllowsArbitraryLoads</key><true/></dict></dict></plist>')
+    r = sh(["swiftc", "-O", "-o", str(exe), str(src)], timeout=180)
+    if r.returncode: raise Stop("không dựng được cửa sổ WebKit: " + r.stderr[-300:])
+    sh(["codesign", "-f", "-s", "-", str(app)]); return exe
+
+
 def launch(name, url):
     path, bid = lab.BROWSERS[name]
     prof = pathlib.Path(tempfile.mkdtemp(prefix=f"hs-{name}.", dir=WORK))
+    if name == "webkit": subprocess.Popen([str(webkit_app()), url, str(prof)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); return bid, prof
     if name in lab.CHROMIUMS:
         args = [f"--user-data-dir={prof}", "--no-first-run", "--no-default-browser-check", "--disable-sync", "--new-window", url]
     else:
@@ -94,8 +111,10 @@ def clear(web, out):
 
 
 # --- Ứng dụng tự vẽ (không phải trình duyệt)
+JAVA = ("swingattach", "composeold", "composenew")
 def app_tests(app):
-    if app == "swingattach": return [t for t in lab.JAVA_HELPER_TESTS if "{FOCUS" not in t[2]]
+    if app == "swingattach": return lab.JAVA_HELPER_TESTS
+    if app in JAVA: return [(n, m, k.replace("{FOCUS:button}", "{FOCUS:none}"), w, ms) for n, m, k, w, ms in lab.JAVA_HELPER_TESTS]          # (Compose: rời mọi ô)
     direct = lab.DELETE_RETYPE_TESTS + lab.LAST_TESTS + lab.CARET_TESTS
     tests = lab.SELFDRAWN_TESTS + direct
     return [t for t in tests if app == "cherrytree" or not re.search(r"\{(OPT|CMD|HOME|END|UP|DOWN)", t[2])]
@@ -122,6 +141,17 @@ def swing_app():
     return [str(jdks[-1]), str(HERE.parent / "lab/SwingField.java")] if jdks else None
 
 
+def compose_app():
+    """Ô chữ Compose Desktop của phòng thử (`ComposeField.java`), dùng thư viện Compose của AB Download Manager trên máy này; trợ thủ tự nạp như trên."""
+    jars = sorted(pathlib.Path("/Applications/ABDownloadManager.app/Contents/app").glob("*.jar")); java = swing_app()
+    if not jars or not java: return None
+    home, src = WORK / "compose", HERE.parent / "lab/ComposeField.java"; done = home / "ComposeField.class"; path = ":".join(map(str, jars))
+    if not done.exists() or done.stat().st_mtime < src.stat().st_mtime:
+        home.mkdir(parents=True, exist_ok=True); r = sh([str(pathlib.Path(java[0]).with_name("javac")), "-nowarn", "-d", str(home), "-cp", path, str(src)], timeout=120)
+        if r.returncode: raise Stop("không dịch được ô Compose: " + r.stderr[-300:])
+    return [java[0], "-Dskiko.library.path=/Applications/ABDownloadManager.app/Contents/app", "-cp", f"{home}:{path}", "ComposeField"]
+
+
 class App:
     """Một ứng dụng thử: tiến trình riêng, xoá và đọc chữ qua tệp (`tools/lab/*_field.*`), hay CherryTree — bản CHÉP của ứng dụng trên máy này, thư mục nhà và tài liệu tạm."""
     def __init__(self, app):
@@ -136,11 +166,11 @@ class App:
             self.proc, self.bundle = subprocess.Popen([str(copy / "Contents/MacOS/CherryTree"), str(self.out)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL), "net.giuspen.CherryTree"
         else:
             self.home = None
-            cmd = gtk_app() if app.startswith("gtk") else swing_app() if app == "swingattach" else lab.self_drawn_app(app)
+            cmd = gtk_app() if app.startswith("gtk") else swing_app() if app == "swingattach" else compose_app() if app in JAVA else lab.self_drawn_app(app)
             if not cmd: raise Stop(f"không dựng được ứng dụng thử {app}")
             env = os.environ | ({"GTK_IM_MODULE_FILE": str(WORK / "gtk/immodules.cache")} if app.startswith("gtk") else {})
-            self.proc = subprocess.Popen(cmd + [str(self.out)] + (["entry"] if app == "gtkentry" else []), env=env, stdout=subprocess.DEVNULL, stderr=open(WORK / "o-app.err", "w"))
-            self.bundle = "org.python.python" if app == "tk" else ("com.sap.openjdk.java" if "sapmachine" in cmd[0] else "net.java.openjdk.java") if app == "swingattach" else ""
+            self.proc = subprocess.Popen(cmd + [str(self.out)] + (["entry"] if app == "gtkentry" else [app[7:]] if app.startswith("compose") else []), env=env, stdout=subprocess.DEVNULL, stderr=open(WORK / "o-app.err", "w"))
+            self.bundle = "org.python.python" if app == "tk" else ("com.sap.openjdk.java" if "sapmachine" in cmd[0] else "net.java.openjdk.java") if app in JAVA else ""
         self.bid = f"pid:{self.proc.pid}"
 
     def wait(self):
@@ -189,15 +219,21 @@ def one_app(a, t):
     a.clear(); pause(0.1); mark = lab.log_mark()
     first, ret, rest = keys.partition("{RET}")
     if ret and first: drv(a.bid, first, ms); must_hear(mark, a.bundle); keys = ret + rest
-    drv(a.bid, keys, ms); pause(0.6); must_hear(mark, a.bundle)
+    for i, part in enumerate(re.split(r"\{FOCUS:(\w+)\}", keys)):                  # đổi ô bằng chương trình, không click (`<tệp>.focus`)
+        if i % 2:
+            pathlib.Path(str(a.out) + ".focus").write_text(part); end = time.time() + 3
+            while pathlib.Path(str(a.out) + ".focus").exists() and time.time() < end: pause(0.02)
+            pause(0.25)
+        elif part: drv(a.bid, part, ms)
+    pause(0.6); must_hear(mark, a.bundle)
     if os.environ.get("CHUP"): sh(["screencapture", "-x", "-o", "-l", str(window_of(a.proc.pid)), str(WORK / f"anh-{a.app}-{test}.png")])       # (CherryTree không ghi tệp ngay: xem bằng mắt)
-    if a.app == "swingattach":              # (Java có lúc khựng cả giây mỗi phím: đợi chữ đứng yên)
+    if a.app in JAVA:                       # (Java có lúc khựng cả giây mỗi phím: đợi chữ đứng yên)
         want_keys = len(re.sub(r"\{[^}]*\}", "", ret + rest if ret and first else keys)) + (len(first) if ret else 0)
         end, still, got = time.time() + 25, time.time(), a.text()
         while time.time() < end and (time.time() - still < 0.9 or len(re.findall(r"phím \d+ '", lab.log_since(mark).replace("\0", ""))) < want_keys):
             pause(0.1); now = a.text()
             if now != got: got, still = now, time.time()
-    log = lab.log_since(mark).replace("\0", ""); got = a.text()
+    log = lab.log_since(mark).replace("\0", ""); got = a.text() + ("|" + (lab.read_text(pathlib.Path(str(a.out) + ".title")) or "") if "{FOCUS" in t[2] else "")
     composed = sum("[soạn (marked)" in l for l in log.splitlines())
     r = {"browser": a.app, "kind": "", "test": test, "final": got, "expect": want, "pass": want is None or (got == want and not composed)}
     if composed: r["info"] = f"{composed} phím bị soạn từng từ (gạch chân)"
@@ -240,6 +276,7 @@ def one(bid, name, kind, web, out, ready, t):
         for j, piece in enumerate(re.split(r"\{AT:(\w:\d+)\}", part)):
             if j % 2: f, n = piece.split(":"); drv(bid, "{CLICK:%s,%s}" % web.spot(f, int(n)), 60); pause(0.25)
             elif piece:
+                piece = web.inline(piece)
                 # ⏎ chỉ được bấm khi trang vừa nhận được phím: chữ thử mà rơi vào ô hỏi của ứng dụng khác thì ⏎ là gửi nó đi.
                 first, ret, rest = piece.partition("{RET}")
                 if ret and first and not heard(mark, bid):
@@ -283,6 +320,7 @@ def main():
     prof = web = None; rows = []; at = ""; start = time.time(); lab.KEY_LOG.unlink(missing_ok=True); mark = give_back_whatever_happens(source)
     if not mark: WATCH.kill(); print("lượt khác vừa bắt đầu: chưa chạy"); return 6
     try:
+        sh(["defaults", "write", ID, "labBlind", "-bool", "YES"] if os.environ.get("MU") else ["defaults", "delete", ID, "labBlind"])
         pick_lab()              # (trước khi mở trình duyệt: ô đang có focus không tự gắn sang bộ gõ mới chọn từ một tiến trình khác)
         for name in kinds if names == ["app"] else []:
             at = f"mở {name}"; tests = [t for t in app_tests(name) if not want or any(fnmatch.fnmatch(t[0], w) for w in want)]
@@ -332,7 +370,7 @@ def main():
         if WATCH.poll() is None: WATCH.kill()
         if isinstance(prof, App): prof.close()
         elif prof: close(prof)
-        sh(["defaults", "delete", ID, "labGeckoProof"]); sh([IS, "select", source])
+        sh(["defaults", "delete", ID, "labGeckoProof"]); sh(["defaults", "delete", ID, "labBlind"]); sh([IS, "select", source])
         for _ in range(8):
             if sh([IS, "get"]).stdout.strip() == source: mark.unlink(missing_ok=True); break
             time.sleep(0.25); sh([IS, "select", source])

@@ -10,7 +10,7 @@ JAVA="$(dirname "$JAVAC")/java"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 ./compile.sh "$JAVAC" "$WORK"
-"$JAVAC" --release 11 -Xlint:all -Werror -encoding UTF-8 -cp "$WORK" -d "$WORK" test/gtv/helper/*.java
+"$JAVAC" --release 11 -Xlint:all -Werror -encoding UTF-8 -cp "$WORK" -d "$WORK" $(find test -name '*.java')
 # Lớp điểm vào phải nạp được trên Java 8 (class file bản 52), các lớp khác là Java 11 (bản 55).
 major() { od -An -tu1 -j7 -N1 "$1" | tr -d ' '; }
 if [ "$(major "$WORK/gtv/helper/Agent.class")" != "52" ] || [ "$(major "$WORK/gtv/helper/Bridge.class")" != "55" ]; then

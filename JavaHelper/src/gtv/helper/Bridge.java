@@ -9,7 +9,11 @@ import java.awt.TextComponent;
 import java.awt.Toolkit;
 import java.awt.event.AWTEventListener;
 import java.awt.event.InputMethodEvent;
+import java.awt.event.KeyEvent;
+import java.awt.event.KeyListener;
+import java.awt.event.MouseEvent;
 import java.awt.font.TextHitInfo;
+import java.awt.im.InputMethodRequests;
 import java.beans.PropertyChangeEvent;
 import java.beans.PropertyChangeListener;
 import java.text.AttributedCharacterIterator;
@@ -29,6 +33,7 @@ import javax.swing.JTabbedPane;
 import javax.swing.JTable;
 import javax.swing.JToolBar;
 import javax.swing.JTree;
+import javax.swing.Timer;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.table.JTableHeader;
@@ -53,11 +58,14 @@ import javax.swing.text.JTextComponent;
  *
  * <p>{@link StateFile} cho GTV biết trợ thủ có mặt và ô đang giữ focus là loại gì ({@link #kind}).
  */
-public final class Bridge implements AWTEventListener, PropertyChangeListener, Runnable {
+public final class Bridge implements AWTEventListener, KeyListener, PropertyChangeListener, Runnable {
     private static Bridge installed;
 
     private final StateFile state = new StateFile();
     private Component focus;
+    /** Cửa sổ Compose: phiên nhập liệu của ô đang nhận chữ (AWT không báo khi nó đổi — xem {@link #look}). */
+    private InputMethodRequests session;
+    private Timer looking;
     private int serial;
     /** Loại ô vừa ghi cho bộ gõ (bài thử đọc). */
     char published;
@@ -82,12 +90,14 @@ public final class Bridge implements AWTEventListener, PropertyChangeListener, R
 
     @Override public void run() {
         try {
-            Toolkit.getDefaultToolkit().addAWTEventListener(this, AWTEvent.INPUT_METHOD_EVENT_MASK);
+            Toolkit.getDefaultToolkit().addAWTEventListener(this,
+                AWTEvent.INPUT_METHOD_EVENT_MASK | AWTEvent.KEY_EVENT_MASK | AWTEvent.MOUSE_EVENT_MASK);
             KeyboardFocusManager kfm = KeyboardFocusManager.getCurrentKeyboardFocusManager();
             kfm.addPropertyChangeListener("permanentFocusOwner", this);
             kfm.addPropertyChangeListener("focusedWindow", this);
             focus = kfm.getPermanentFocusOwner();
             watch(null, focus);
+            session = ComposeText.session(focus);
             state.open();
             publish();
         } catch (Throwable e) {
@@ -115,6 +125,7 @@ public final class Bridge implements AWTEventListener, PropertyChangeListener, R
             if (next == focus) return;
             watch(focus, next);
             focus = next;
+            session = ComposeText.session(next);
             serial++;
             publish();
         } catch (Throwable e) {
@@ -122,7 +133,49 @@ public final class Bridge implements AWTEventListener, PropertyChangeListener, R
         }
     }
 
+    /**
+     * Cả cửa sổ Compose là một thành phần AWT: con trỏ sang ô khác, hay rời mọi ô, mà focus của AWT không đổi. Chỉ phiên nhập liệu
+     * ({@link ComposeText#session}) đổi, trên chính luồng này, một nhịp vẽ sau cú bấm hay phím gây ra nó.
+     */
+    private void look() {
+        try {
+            last(focus);
+            InputMethodRequests now = ComposeText.session(focus);
+            if (now == session) return;
+            session = now;
+            serial++;
+            publish();
+        } catch (Throwable e) {
+            // bỏ qua
+        }
+    }
+
+    /** Đứng sau mọi người nghe phím khác của cửa sổ Compose: phím tới đây là lúc ô vừa xử lý xong chính phím ấy. */
+    private void last(Component c) {
+        KeyListener[] all = c.getKeyListeners();
+        if (all.length > 0 && all[all.length - 1] == this) return;
+        c.removeKeyListener(this);
+        c.addKeyListener(this);
+    }
+
+    @Override public void keyPressed(KeyEvent e) { caughtUp(); }
+    @Override public void keyTyped(KeyEvent e) { caughtUp(); }
+    @Override public void keyReleased(KeyEvent e) {}
+
+    private void caughtUp() {
+        InputMethodRequests now = ComposeText.session(focus);
+        if (now != null) ComposeText.catchUp(now);
+    }
+
     private void watch(Component old, Component next) {
+        if (old != null) old.removeKeyListener(this);
+        if (ComposeText.hosts(next)) {
+            last(next);
+            if (looking == null) looking = new Timer(40, e -> look());
+            looking.start();
+        } else if (looking != null) {
+            looking.stop();
+        }
         for (String property : new String[] {"editable", "enabled"}) {
             if (old != null) old.removePropertyChangeListener(property, this);
             if (next != null) next.addPropertyChangeListener(property, this);
@@ -153,13 +206,17 @@ public final class Bridge implements AWTEventListener, PropertyChangeListener, R
 
     /**
      * Ô đang giữ focus là loại gì với bộ gõ:
-     * D — ô văn bản Swing / AWT đang cho sửa: thay chữ trực tiếp;
+     * D — ô văn bản Swing / AWT đang cho sửa, ô chữ của Compose: thay chữ trực tiếp;
      * N — không nhận chữ (bảng, cây, danh sách, nút, tab, ô văn bản chỉ đọc, không ô nào): phím ở đó là lệnh của ứng dụng,
      *     bộ gõ để phím đi thẳng — soạn từ ở đó chỉ làm AWT nuốt phím và hiện cửa sổ soạn nổi;
      * C — còn lại (ô tự vẽ của ứng dụng): bộ gõ soạn từng từ như khi không có trợ thủ.
      */
     static char kind(Object c) {
         if (editableText(c)) return 'D';
+        if (ComposeText.hosts(c)) {
+            InputMethodRequests session = ComposeText.session(c);
+            return session == null ? 'N' : ComposeText.editable(session) ? 'D' : 'C';
+        }
         if (c == null || c instanceof JTextComponent || c instanceof TextComponent) return 'N';
         if (c instanceof Component && ((Component) c).getInputMethodRequests() != null) return 'C';
         if (c instanceof JTable || c instanceof JTree || c instanceof JList || c instanceof AbstractButton
@@ -186,7 +243,15 @@ public final class Bridge implements AWTEventListener, PropertyChangeListener, R
 
     @Override public void eventDispatched(AWTEvent event) {
         try {
-            if (event instanceof InputMethodEvent) handle((InputMethodEvent) event);
+            if (event instanceof InputMethodEvent) {
+                handle((InputMethodEvent) event);
+            } else if (looking != null && looking.isRunning()) {
+                if (event.getID() == KeyEvent.KEY_TYPED && session != null) ComposeText.forgetPressAndHold(session);
+                if (event.getID() == KeyEvent.KEY_PRESSED || event.getID() == MouseEvent.MOUSE_PRESSED || event.getID() == MouseEvent.MOUSE_RELEASED) {
+                    look();
+                    EventQueue.invokeLater(this::look);
+                }
+            }
         } catch (Throwable e) {
             // bỏ qua: không bao giờ làm hỏng luồng sự kiện của ứng dụng
         }
@@ -231,6 +296,8 @@ public final class Bridge implements AWTEventListener, PropertyChangeListener, R
                 return;
             }
         }
+        InputMethodRequests compose = ComposeText.session(target);
+        if (compose != null && ComposeText.apply(compose, edit)) return;
         // Ô khác (tự vẽ): không chọn được vùng cần thay — ít nhất chữ tới nơi, không kèm phần đầu.
         if (edit.text.isEmpty()) return;
         commit(target, edit.text);

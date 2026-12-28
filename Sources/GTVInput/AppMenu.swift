@@ -145,9 +145,9 @@ enum AppMenu {
                 : "Mặc định GTV thay chữ trực tiếp. Bật nếu ứng dụng này gõ sai dấu: từ đang gõ được soạn rồi mới chốt."
             i.representedObject = appBundleID
             menu.addItem(i)
-            // Ứng dụng Java chạy JDK gốc: gõ thẳng được khi máy ảo của nó có trợ thủ GTV (`JavaHelper`) — GTV tự nạp, hoặc
+            // Ứng dụng Java chạy JDK gốc, ứng dụng Compose Desktop: gõ thẳng được khi máy ảo của nó có trợ thủ GTV (`JavaHelper`) — GTV tự nạp, hoặc
             // người dùng thêm dòng cấu hình cho máy ảo không cho nạp lúc chạy.
-            if JavaDetector.runtime(appBundleID, wait: 0) == .stock {
+            if let runtime = JavaDetector.runtime(appBundleID, wait: 0), runtime == .stock || runtime == .composing {
                 if JavaDetector.helper(appBundleID) != nil {
                     header("\(appName(appBundleID)) (Java): đang gõ thẳng qua trợ thủ GTV")
                 } else {

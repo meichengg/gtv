@@ -30,7 +30,7 @@ public final class HelperTest {
         System.out.println("mọi bài đều qua");
     }
 
-    private static void check(String name, Object got, Object want) {
+    static void check(String name, Object got, Object want) {
         if (!String.valueOf(got).equals(String.valueOf(want))) {
             failures++;
             System.out.println("HỎNG " + name + ": được " + got + ", cần " + want);
@@ -90,6 +90,7 @@ public final class HelperTest {
         badHeader();
         focusedFieldChanges();
         otherToolkits();
+        ComposeTest.run(bridge);
         javaVersions();
     }
 

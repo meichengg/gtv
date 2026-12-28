@@ -289,6 +289,15 @@ WEB_FLASH_TESTS = [
     ("flash-telex-cmdbs-twice", "telex", "ddawngr caaps{CMDBS}{WAIT120}{CMDBS}{WAIT280}ddawngr caaps ", "đẳng cấp ", 110),
     # Bắt đầu gõ sau một lúc nghỉ, phím dấu là phím thứ hai của từ.
     ("flash-first-tone", "vni", "{WAIT1300}d9i a1 o6ng d9a38ng ", "đi á ông đẳng ", 120),
+    # Dừng tay hơn một giây GIỮA một từ rồi gõ tiếp; xoá vài chữ, nghĩ một chút, gõ lại. (Người dùng báo 28/12/2026, Zalo: con số vừa bấm hiện ra rồi mới thành dấu —
+    # 1.15.8 tới 1.20 ở mọi ô Chromium không cho biết chỗ con trỏ trên màn hình.)
+    ("flash-pause-tone", "vni", "xin cu{WAIT1400}5 ba5n ", "xin cụ bạn ", 110),
+    ("flash-pause-letters", "vni", "xin tuye{WAIT1400}65t vo71i ", "xin tuyệt với ", 110),
+    ("flash-bs-pause", "vni", "xin nghia{BS}{BS}{BS}{WAIT1300}hia4 la2 ", "xin nghĩa là ", 120),
+    ("flash-bs-word-pause", "vni", "chao ban{BS}{BS}{BS}{WAIT1300}ba5n nhe1 ", "chao bạn nhé ", 120),
+    ("flash-pause-next-word", "vni", "xin chao{WAIT1300}, ba5n o7i ", "xin chao, bạn ơi ", 110),
+    ("flash-pause-telex", "telex", "xin tuye{WAIT1400}etj nhes ", "xin tuyệt nhé ", 110),
+    ("flash-pause-english", "telex", "xin as{WAIT1300}k ddi ", "xin ask đi ", 110),
 ]
 FLASH_NAMES = {t[0] for t in WEB_FLASH_TESTS}
 # Ô soạn thảo Slate thật (ô soạn tin của Discord: Dorion — WebKit, Discord desktop — Electron). Ô rỗng của Slate giữ một ký tự
@@ -650,6 +659,22 @@ FORMS_TESTS = [
     ("forms-click-midword", "vni", "{AT:b:0}mot hai ba ho5c{WAIT1200}{AT:b:4}{WAIT900}d9i ", "|mot đi hai ba học||", 110),
     ("forms-click-midword-telex", "telex", "{AT:b:0}mot hai ba hocj{WAIT1200}{AT:b:4}{WAIT900}ddi ", "|mot đi hai ba học||", 110),
     ("forms-click-other-field", "vni", "{AT:b:0}xin tie61ng{WAIT1200}{AT:d:0}{WAIT900}d9a38ng ca61p ", "|xin tiếng||đẳng cấp ", 110),
+    # Bấm sang ô khác, hay bấm nút gửi, lúc từ đang gõ còn dở rồi gõ ngay (tự tìm ra 2026-12-28): mấy phím đầu từng bị tính vào từ cũ — nằm nguyên phím, mất chữ, hay thừa chữ.
+    ("forms-away", "vni", "{AT:b:0}xe{WAIT400}{AT:d:0}cu5 ", "|xe||cụ ", 90),
+    ("forms-away-name", "vni", "{AT:b:0}d9a38ng{WAIT400}{AT:d:0}Nguye64n Va8n A ", "|đẳng||Nguyễn Văn A ", 80),
+    ("forms-away-telex", "telex", "{AT:b:0}ys{WAIT400}{AT:d:0}ddi ddaau ", "|ý||đi đâu ", 90),
+    ("forms-away-digits", "vni", "{AT:b:0}xe{WAIT400}{AT:d:0}123 d9o62ng ", "|xe||123 đồng ", 80),
+    ("forms-away-text", "vni", "{AT:d:0}abc xyz {WAIT400}{AT:b:0}xe{WAIT400}{AT:d:8}cu5 ", "|xe||abc xyz cụ ", 90),
+    ("forms-send-next", "vni", "{AT:d:0}nghie6ng{WAIT500}{AT:s:0}qua3 ta1o ", "|||nghiêng\u23cequả táo ", 90),
+    ("forms-send-next-telex", "telex", "{AT:d:0}hocj sinh gioir{WAIT500}{AT:s:0}soos 7 ", "|||học sinh giỏi\u23cesố 7 ", 90),
+    ("forms-away-now", "vni", "{AT:b:0}xe{WAIT300}{GO:d:0}{WAIT150}cu5 ", "|xe||cụ ", 80),
+    ("forms-away-now-text", "vni", "{AT:d:0}abc xyz {WAIT400}{AT:b:0}xe{WAIT300}{GO:d:8}{WAIT150}cu5 ba5n ", "|xe||abc xyz cụ bạn ", 80),
+    ("forms-away-now-name", "vni", "{AT:b:0}d9a38ng{WAIT300}{GO:d:0}{WAIT150}D9u1ng ro62i ", "|đẳng||Đúng rồi ", 70),
+    ("forms-away-now-telex", "telex", "{AT:b:0}ys{WAIT300}{GO:d:0}{WAIT150}dd ddi ", "|ý||đ đi ", 80),
+    ("forms-away-now-digits", "vni", "{AT:b:0}xe{WAIT300}{GO:d:0}{WAIT150}123 d9o62ng ", "|xe||123 đồng ", 80),
+    ("forms-send-now", "vni", "{AT:d:0}nghie6ng{WAIT300}{GO:s:0}{WAIT150}qua3 ta1o ", "|||nghiêng\u23cequả táo ", 80),
+    ("forms-send-now-telex", "telex", "{AT:d:0}hocj sinh gioir{WAIT300}{GO:s:0}{WAIT150}soos 7 ", "|||học sinh giỏi\u23cesố 7 ", 80),
+    ("forms-send-twice", "vni", "{AT:d:0}d9i{WAIT400}{AT:s:0}cu5{WAIT400}{AT:s:0}ba5n ", "|||đi\u23cecụ\u23cebạn ", 90),
     # Ô chat trang tự xoá trắng một nhịp sau ⏎; từ đầu của tin sau bắt đầu bằng một phím sửa.
     ("forms-chat", "vni", "{AT:d:0}xin cha2o{RET}d9a38ng ca61p{RET}a1 ", "|||xin chào\u23ceđẳng cấp\u23ceá ", 110),
     ("forms-chat-telex-w", "telex", "{AT:d:0}xin chao{RET}{WAIT250}wf ban{RET}{WAIT250}w tuw ", "|||xin chao\u23ceừ ban\u23ceư tư ", 110),
@@ -730,6 +755,15 @@ EDITORS = ("lexical", "pm", "quill", "cm", "draft")
 PAGE_KINDS.update({k: f"?ed={k}" for k in EDITORS})
 PAGE_KINDS.update({k + "slow": f"?ed={k}&slow=60" for k in EDITORS})
 PAGE_KINDS["slateslow"] = "?slate=1&slow=60"
+# Ô chat nằm trong một khung nhúng của trang KHÁC nguồn (localhost trong 127.0.0.1): trình duyệt chạy nó ở tiến trình riêng và không cho bộ gõ biết con trỏ đứng đâu trên màn
+# hình — như khung chat trong VS Code, ô soạn tin của Zalo.
+PAGE_KINDS["frame"], PAGE_KINDS["frameslow"] = "?frame=1", "?frame=1&slow=60"
+FRAME_PAGE = """<!doctype html><meta charset=utf-8><title>GTV Lab frame</title><body style="margin:20px">
+<iframe id=f style="width:720px;height:260px;border:1px solid #999"></iframe><script>
+const f = document.getElementById('f'), go = () => { f.focus(); f.contentWindow.focus(); };
+f.src = 'http://localhost:' + location.port + '/?ce=1&inner=1' + (location.search.includes('slow=60') ? '&slow=60' : '');
+f.onload = () => { go(); setTimeout(go, 300); setTimeout(go, 1000); }; addEventListener('focus', go);
+</script>"""
 FIREFOX_PREFS = {
     "browser.shell.checkDefaultBrowser": False, "browser.aboutwelcome.enabled": False,
     "browser.startup.homepage_override.mstone": "ignore", "startup.homepage_welcome_url": "",
@@ -1492,8 +1526,12 @@ def ime_seen(mark, bid):
     with open(GTV_LOG, "rb") as f:
         f.seek(mark)
         new = f.read().decode("utf-8", "replace").splitlines()
-    keys = [l for l in new if " phím " in l and (bid is None or bid in l) and "chế độ E" not in l]
-    return {"ime_keys": len(keys), "ime_handled": sum("bộ gõ xử lý" in l for l in keys)}
+    every = [l for l in new if " phím " in l and (bid is None or bid in l)]
+    keys = [l for l in every if "chế độ E" not in l]
+    r = {"ime_keys": len(keys), "ime_handled": sum("bộ gõ xử lý" in l for l in keys)}
+    # (Bài thử không đổi được về Tiếng Việt: GTV nhận đủ phím, chỉ là đang ở E. Không phải ứng dụng "điếc".)
+    if len(every) > len(keys): r["ime_keys_in_english"] = len(every) - len(keys)
+    return r
 
 
 def app_pid(key):
@@ -1586,7 +1624,7 @@ def run_capture(key, bid, name, method, keys, expect, ms):
          "edits_split": a["edits_split"], "escapes": a["escapes"], "raw": a["raw"], "shot": img, "source": source,
          **seen}
     if seen["ime_keys"] == 0:
-        r["error"] = "GTV không thấy phím nào (lỗi hạ tầng)"
+        r["error"] = "GTV nhận đủ phím nhưng đang ở E: bài thử không đổi được chế độ (lỗi hạ tầng)" if seen.get("ime_keys_in_english") else "GTV không thấy phím nào (lỗi hạ tầng)"
     return r
 
 
@@ -1613,7 +1651,7 @@ def run_fish(key, bid, name, method, keys, expect, ms):
     time.sleep(0.8)
     r = {"final": final, "pass": final == expect, "shot": img, "source": source, **seen}
     if seen["ime_keys"] == 0:
-        r["error"] = "GTV không thấy phím nào (lỗi hạ tầng)"
+        r["error"] = "GTV nhận đủ phím nhưng đang ở E: bài thử không đổi được chế độ (lỗi hạ tầng)" if seen.get("ime_keys_in_english") else "GTV không thấy phím nào (lỗi hạ tầng)"
     return r
 
 
@@ -1919,6 +1957,39 @@ def find_jbr():
     tar.unlink(missing_ok=True)
     found = sorted(home.glob("*/Contents/Home/bin/java"))
     return str(found[0]) if found else None
+
+
+def compose_app(app):
+    """Ô chữ Compose Desktop (`ComposeField.java`): "composeold@1.7.3", "composenew@1.13.0" — ô đời cũ / đời mới, trên bản Compose ấy (Gradle tải từ
+    Maven Central); "composejbr@…" là ô đời cũ chạy trên JetBrains Runtime. Trả về câu lệnh, hoặc lời báo lỗi."""
+    kind, version = app.split("@")
+    java = find_jbr() if kind == "composejbr" else find_java()
+    home, new = L / f"compose-{version}", tuple(map(int, version.split(".")[:2])) >= (1, 7)
+    if not java: return "không có JDK"
+    if not (home / "libs").exists():
+        home.mkdir(parents=True, exist_ok=True)
+        (home / "settings.gradle").write_text("rootProject.name = 'o'\n")
+        (home / "build.gradle").write_text(f"""plugins {{ id 'java' }}
+repositories {{ mavenCentral(); google() }}
+dependencies {{ implementation 'org.jetbrains.compose.desktop:desktop-jvm-macos-{'arm64' if os.uname().machine == 'arm64' else 'x64'}:{version}' }}
+configurations.runtimeClasspath {{ attributes {{
+    attribute(Attribute.of('org.jetbrains.kotlin.platform.type', String), 'jvm')
+    attribute(Attribute.of('org.gradle.jvm.environment', String), 'standard-jvm') }} }}
+tasks.register('libs', Copy) {{ from configurations.runtimeClasspath; into 'libs' }}
+""")
+        gradle = shutil.which("gradle") or (sh(["brew", "install", "gradle"], timeout=900) and shutil.which("gradle"))
+        r = sh([gradle or "gradle", "-q", "--no-daemon", "-p", str(home), "libs"], timeout=900)
+        if r.returncode: return f"Gradle không tải được Compose {version}: {r.stderr.strip()[-300:]}"
+    path = ":".join(map(str, sorted((home / "libs").glob("*.jar"))))
+    source, skip = [], False
+    for line in (HERE / "ComposeField.java").read_text(encoding="utf-8").splitlines(True):
+        if not new and "(từ 1.7) {" in line: skip = True
+        if new or not (skip or "// (từ 1.7)" in line): source.append(line)
+        if "(từ 1.7) }" in line: skip = False
+    (home / "ComposeField.java").write_text("".join(source), encoding="utf-8")
+    r = sh([find_java().replace("bin/java", "bin/javac"), "-nowarn", "--release", "17", "-d", str(home / "out"), "-cp", path, str(home / "ComposeField.java")], timeout=300)
+    if r.returncode: return f"không dịch được ô Compose {version}: {r.stderr.strip()[:600]}"
+    return [java, "-cp", f"{home / 'out'}:{path}", "ComposeField", None, "new" if kind == "composenew" else "old"]
 
 
 def wait_file(p, timeout=20):
@@ -2262,7 +2333,12 @@ if (q.get('ec')) {
     const v = d.value;
     setTimeout(() => { sentLines += v + '\u23ce'; d.value = ''; send(); }, 4);
   });
-  t.replaceWith(a, b, c, d);
+  // s: nút gửi. Bấm nó thì ô chat vẫn giữ focus, và trang lấy chữ đi rồi tự xoá trắng ô bằng script.
+  const s = document.createElement('button');
+  s.id = 's'; s.textContent = 'Gửi'; s.style = 'display:block;width:120px;height:34px;font:16px sans-serif';
+  s.addEventListener('mousedown', ev => ev.preventDefault());
+  s.addEventListener('click', () => { const v = d.value; setTimeout(() => { sentLines += v + '\u23ce'; d.value = ''; send(); }, 4); });
+  t.replaceWith(a, b, c, d, s);
   value = () => a.value || b.value || c.value || sentLines || d.value ? [a.value, b.value, c.value, sentLines + d.value].join('|') : '';
   clear = () => { for (const e of [a, b, c, d]) e.value = ''; sentLines = ''; if (document.activeElement) document.activeElement.blur(); };
   focus = () => {};
@@ -2274,7 +2350,7 @@ if (q.get('ec')) {
     const ox = gecko ? window.mozInnerScreenX : window.screenX + (window.outerWidth - window.innerWidth) / 2;
     const oy = gecko ? window.mozInnerScreenY : window.screenY + window.outerHeight - window.innerHeight;
     const spots = {cw};
-    for (const e of [a, b, c, d]) {
+    for (const e of [a, b, c, d, s]) {
       const r = e.getBoundingClientRect();
       spots[e.id] = [ox + r.left + 5, oy + r.top + 17];
     }
@@ -2620,6 +2696,8 @@ if (!deferReady) fetch('/ready', {method: 'POST', body: '1'});
                     self._reply(c.encode())
                 elif self.path.startswith("/gdocs.html"):
                     self._reply((HERE / "gdocs.html").read_bytes(), "text/html; charset=utf-8")
+                elif "frame=1" in self.path:
+                    self._reply(FRAME_PAGE.encode(), "text/html; charset=utf-8")
                 else:
                     self._reply(_Web.PAGE.encode(), "text/html; charset=utf-8")
 
@@ -2657,6 +2735,10 @@ if (!deferReady) fetch('/ready', {method: 'POST', body: '1'});
         """Chỗ click (toạ độ màn hình) ngay trước ký tự thứ `index` của ô `field` ở trang biểu mẫu."""
         x, y = self.rects[field]
         return round(x + index * self.rects["cw"], 1), round(y, 1)
+
+    def inline(self, keys):
+        """{GO:<ô>:<n>}: như {AT:…} mà cú click nằm trong cùng lượt gõ với các phím sau nó — tay người bấm chuột rồi gõ ngay, trước khi macOS 27 kịp công bố cú click."""
+        return re.sub(r"\{GO:(\w):(\d+)\}", lambda m: "{CLICK:%s,%s}" % self.spot(m[1], int(m[2])), keys)
 
     def sync(self, seconds=6.0):
         """Chữ ĐANG có trong ô của trang, do chính trang trả lời một câu hỏi gửi lúc này — không dựa vào các lần trang tự báo
@@ -2755,6 +2837,7 @@ class _FxSite:
     Không bao giờ bấm ⏎: không có gì được gửi cho mô hình của trang."""
     PORT = 9333
     BIDI_PORT = 9334
+    inline = staticmethod(lambda keys: keys)          # (trang thật không có biểu mẫu nào để bấm sang)
     URL = "https://fx.sh/"
     PROMPT = "\u2503"
     READ = """(() => {
@@ -3052,6 +3135,16 @@ def run_app_suite(app, only=None, tag=None):
             cmd += ["entry"] if app == "gtkentry" else []
             proc = subprocess.Popen(cmd, env=os.environ | {"GTV_OUT": str(out_file)}, stdout=open(OUT / "logs" / f"{app}.log", "w"), stderr=subprocess.STDOUT)
             bid, pid = "-", proc.pid
+        elif app.startswith("compose"):
+            cmd = compose_app(app)
+            if isinstance(cmd, str):
+                return [{"terminal": app, "test": "-", "error": cmd}]
+            # (Compose: bỏ focus khỏi mọi ô thay cho cái nút của Swing.)
+            tests = [(n, m, k.replace("{FOCUS:button}", "{FOCUS:none}"), w, ms) for n, m, k, w, ms in JAVA_HELPER_TESTS]
+            set_java_auto(True)
+            load_mark = log_mark()
+            proc = subprocess.Popen([str(out_file) if x is None else x for x in cmd], stdout=open(OUT / "logs" / f"{app}.log", "w"), stderr=subprocess.STDOUT)
+            bid, pid = "-", proc.pid
         else:
             java = find_jbr() if app == "swingjbr" else find_java()
             if not java:
@@ -3189,7 +3282,7 @@ def run_app_suite(app, only=None, tag=None):
                             drv(bid, "{CLICK:%s,%s}" % web.spot(field, int(index)), 60)
                             time.sleep(0.25)
                         elif piece:
-                            drive(bid, piece, ms, out_file)
+                            drive(bid, web.inline(piece) if web else piece, ms, out_file)
                 time.sleep(0.8)
                 if front() in DIALOG_APPS and disturbed < 2:
                     # Hộp thoại hệ thống bật lên GIỮA bài (máy lab: "Python" xin quyền mạng nội bộ) — mấy phím cuối rơi vào
@@ -3295,7 +3388,7 @@ def run_app_suite(app, only=None, tag=None):
                     if name in FLASH_NAMES and r["raw_flash"] and tag != "nosettle":
                         r["pass"] = False
                         r["info"] = f"chữ thô ra trang {r['raw_flash']} lần rồi mới được sửa"
-                if app in ("swinghelper", "swingattach"):
+                if app in ("swinghelper", "swingattach") or app.startswith("compose"):
                     # Phím nào cũng phải đi đường thay chữ qua trợ thủ (không phím nào soạn bằng marked text).
                     lines = [l for l in log_since(mark).splitlines() if " phím " in l]
                     r["helper_keys"] = sum("trợ thủ Java" in l for l in lines)
@@ -3632,7 +3725,9 @@ def run_race(bid, out_file, ready):
 def run_deaf():
     """Ô vừa mở, đang bận 0,3 giây đúng lúc chế độ V/E hay nguồn gõ đổi: macOS bỏ qua bước mở phiên nhập, biểu tượng hiện V mà gõ ra số tới khi ô mất focus (tìm ra 27/12/2026).
     GTV phải tự nối lại trong chưa đầy hai giây, trước khi có phím nào được gõ. `toggle`: GTV tự đổi chế độ; `outside`: một công cụ chọn; `from-abc`: ứng dụng mở lúc máy ở ABC rồi một
-    công cụ chọn GTV; `own`: GTV tự về từ ABC (như sau khi mở khoá máy), ô không bận — phải gắn được ngay."""
+    công cụ chọn GTV; `own`: GTV tự về từ ABC (như sau khi mở khoá máy), ô không bận — phải gắn được ngay.
+    `restart*` (`DEAF_WAYS`): GTV khởi động lại — như lúc nó tự cập nhật — khi ô đã có phiên với nó: ngay dưới tay, lúc ứng dụng ở phía sau, nhiều lần liền,
+    hay kèm một vòng qua ABC. (28/12/2026: ứng dụng của người dùng gõ ra số mãi sau nhiều lần GTV bị khởi động lại.)"""
     out, file, d = [], L / "deaf.txt", "com.gtv.inputmethod.GTV"
     exe = str(FIELD_APP / "Contents/MacOS/field")
 
@@ -3663,7 +3758,7 @@ def run_deaf():
 
     configure("vni", "auto")
     for i in range(int(os.environ.get("DEAF_REPEAT", "8"))):
-        for way in ("toggle", "outside", "from-abc", "own"):
+        for way in os.environ.get("DEAF_WAYS", "toggle outside from-abc own").split():
             r = {"terminal": "deaf", "style": "-", "test": f"{way}-r{i + 1}", "expect": "á"}
             try:
                 mark = log_mark()
@@ -3678,6 +3773,24 @@ def run_deaf():
                     time.sleep(0.4)
                     drv(FIELD_ID, "x", 40)
                     inside("enter")
+                elif way.startswith("restart"):
+                    fresh(f"{d}.vi")
+                    drv(FIELD_ID, "x", 40)
+                    time.sleep(0.3)
+                    for _ in range(12 if way == "restart-many" else 1):
+                        if way == "restart-away":
+                            sh(["open", "-a", "Finder"])
+                            time.sleep(0.6)
+                        if way == "restart-abc":
+                            sh([str(L / "is"), "select", "com.apple.keylayout.ABC"])
+                            time.sleep(0.3)
+                        sh(["pkill", "-x", "GTVInput"])
+                        time.sleep(0.9)
+                        if way == "restart-abc":
+                            sh([str(L / "is"), "select", f"{d}.vi"])
+                    if way == "restart-away":
+                        sh(["open", str(FIELD_APP)])
+                        time.sleep(0.6)
                 else:
                     fresh(f"{d}.vi")
                     drv(FIELD_ID, "x", 40)
