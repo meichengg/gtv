@@ -136,13 +136,21 @@ nonisolated(unsafe) var stranger: String?
 let quietOwners: Set<String> = ["com.apple.dock", "com.apple.notificationcenterui", "com.apple.controlcenter", "com.apple.systemuiserver", "com.apple.TextInputMenuAgent",
                                 "com.apple.TextInputSwitcher", "com.apple.CursorUIViewService", "com.apple.WindowManager", "Window Server",
                                 "com.theblackflagger.PowerMode-setapp"]          // (hiệu ứng khi gõ, không bao giờ nhận phím)
+/// Mã ứng dụng của một tiến trình. NSRunningApplication thỉnh thoảng không trả lời (PowerMode, máy bận): đọc từ gói của chương trình.
+func ownerID(_ pid: pid_t) -> String? {
+    if let id = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier { return id }
+    var b = [CChar](repeating: 0, count: 4096)
+    guard proc_pidpath(pid, &b, 4096) > 0 else { return nil }
+    let path = String(cString: b)
+    return path.range(of: ".app/Contents/MacOS/").flatMap { Bundle(path: path[..<$0.lowerBound] + ".app")?.bundleIdentifier }
+}
 func windowsOnScreen() -> [(id: Int, owner: String, pid: Int)] {
     let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
     return list.compactMap { w in
         guard let id = w[kCGWindowNumber as String] as? Int, let pid = w[kCGWindowOwnerPID as String] as? Int else { return nil }
         let b = w[kCGWindowBounds as String] as? [String: Any], size = ["Width", "Height"].map { (b?[$0] as? NSNumber)?.doubleValue ?? 0 }
         guard (w[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1 > 0, size[0] > 40, size[1] > 20 else { return nil }
-        return (id, NSRunningApplication(processIdentifier: pid_t(pid))?.bundleIdentifier ?? w[kCGWindowOwnerName as String] as? String ?? "không rõ", pid)
+        return (id, ownerID(pid_t(pid)) ?? w[kCGWindowOwnerName as String] as? String ?? "không rõ", pid)
     }
 }
 if guarding == "1", let file = env["DRIVER_WINDOWS"] {
