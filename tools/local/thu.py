@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""thu.py <trình duyệt>[,…] <kiểu trang>[,…] [mẫu tên bài…]   |   thu.py app sdl3,tk,cherrytree [mẫu tên bài…] — các bài web của IME Lab, chạy ngay trên máy này với bộ gõ riêng "GTV Lab" (`ime.sh`).
+"""thu.py <trình duyệt>[,…] <kiểu trang>[,…] [mẫu tên bài…]   |   thu.py app sdl3,tk,cherrytree [mẫu tên bài…]   |   thu.py vscode ta,ce,pt [mẫu tên bài…] — các bài web của IME Lab, chạy ngay trên máy này với bộ gõ riêng "GTV Lab" (`ime.sh`).
 
 Trình duyệt: zen librewolf firefox helium chrome brave (hồ sơ tạm, xoá sau khi xong). Kiểu trang: `PAGE_KINDS` của tools/lab/run.py, "-" là ô thường.
 Chỉ chạy khi không ai chạm máy đủ CHO giây (mặc định 60); chạm phím hay chuột là dừng ngay, trả lại bộ gõ và ứng dụng đang ở trước lúc đầu.
-XEM=1: in cả sự kiện trang nhận và nhật ký bộ gõ của bài trượt. MS=<ms>: ép nhịp gõ."""
+XEM=1: in cả sự kiện trang nhận và nhật ký bộ gõ của bài trượt. MS=<ms>: ép nhịp gõ. MU=1: bộ gõ không được báo cú click nào (như lúc điều khiển từ xa)."""
 import fnmatch, json, os, pathlib, re, shlex, shutil, signal, subprocess, sys, tempfile, time
 sys.dont_write_bytecode = True
 HERE = pathlib.Path(__file__).resolve().parent
@@ -51,10 +51,11 @@ def drv(bid, keys, ms=45):
 
 
 def pick_lab():
-    """Chọn GTV Lab. GTV tới 1.15.9 coi mã "…GTVLab" là của chính nó và chọn lại mình ngay: tắt tiến trình bộ gõ của nó ngay trước đó (chọn lại GTV thì macOS tự chạy nó lên)."""
+    """Chọn GTV Lab. KHÔNG BAO GIỜ tắt tiến trình bộ gõ của người dùng: tắt vài chục lần thì macOS thôi hẳn việc nối nó lại với các ứng dụng đang mở (28/12/2026: bạn ấy gõ ra số ở
+    Claude, Rex, Finder… sau 614 lần; IME Lab 52235525301: từ khoảng lần thứ 45 máy nằm lại ở bàn phím US)."""
     for _ in range(4):
         if sh([IS, "get"]).stdout.strip() == ID + ".vi": return
-        sh(["pkill", "-x", "GTVInput"]); sh([IS, "select", ID + ".vi"]); time.sleep(0.25)
+        sh([IS, "select", ID + ".vi"]); time.sleep(0.25)
     if sh([IS, "get"]).stdout.strip() != ID + ".vi": raise Stop("không chọn được GTV Lab")
 
 
@@ -183,6 +184,63 @@ def front_pid():
     return int((re.search(r"=\s*(\d+)", out) or [0, 0])[1])
 
 
+class Code:
+    """VS Code thật, một tiến trình riêng với hồ sơ tạm: ba ô chữ trong một webview (khung chat của các extension cũng ở đó: không cho bộ gõ biết con trỏ đứng đâu). Các ô tìm kiếm của chính nó thì không thử ở
+    đây: đọc chữ của chúng phải mượn bảng nhớ tạm của người dùng. Phím chỉ được vào đúng tiến trình này ("pid:"), không bao giờ vào cửa sổ VS Code của người dùng."""
+    bundle = lab.VSCODE_ID
+    def __init__(self):
+        self.home = pathlib.Path(tempfile.mkdtemp(prefix="hs-code.", dir=WORK)); self.serial = 0
+        self.ext, work, user = self.home / "ext", self.home / "work", self.home / "profile/User"
+        for d in (self.ext, work, user): d.mkdir(parents=True)
+        for f, body in lab.VSCODE_UI_EXT.items(): (self.ext / f).write_text(body, encoding="utf-8")
+        (user / "settings.json").write_text(json.dumps({"workbench.startupEditor": "none", "security.workspace.trust.enabled": False, "telemetry.telemetryLevel": "off", "update.mode": "none", "window.restoreWindows": "none",
+            "workbench.tips.enabled": False, "extensions.ignoreRecommendations": True, "chat.commandCenter.enabled": False, "window.commandCenter": False, "workbench.secondarySideBar.defaultVisibility": "hidden"}))
+        sh(["open", "-na", lab.VSCODE, "--args", f"--user-data-dir={self.home / 'profile'}", f"--extensionDevelopmentPath={self.ext}", "--disable-extensions", "--skip-welcome", "--skip-release-notes",
+            "--disable-workspace-trust", "--new-window", str(work)])
+
+    def wait(self):
+        end = time.time() + 60
+        while time.time() < end and not pids(self.home): pause(0.2)
+        self.pid = pids(self.home)[0]; self.bid = f"pid:{self.pid}"; self.box = None
+        while time.time() < end and front_pid() != self.pid: pause(0.2)
+        pause(9)
+        self.enter("ta"); self.box = bounds(self.pid)
+
+    def enter(self, kind):
+        self.serial += 1; (self.ext / "kind.txt").write_text(f"{kind} {self.serial}"); end = time.time() + 12
+        while not (lab.read_text(self.ext / "ready.txt") or "").startswith(f"{self.serial} "):
+            if time.time() > end: raise Stop(f"ô {kind} không sẵn sàng")
+            pause(0.05)
+
+    def keys(self, keys):
+        """Chỗ bấm của bảng bài tính theo màn hình 1024×768 của phòng thử (cửa sổ từ (0, 30)): nút gửi là khoảng trống dưới ba ô, cuối dòng đầu của ô "ta" thì cách góc cửa sổ như nhau."""
+        x, y, w, h = self.box
+        return keys.replace("{CLICK:500,420}", f"{{CLICK:{x + w * 0.6:.0f},{y + h * 0.7:.0f}}}").replace("{CLICK:600,106}", f"{{CLICK:{x + 600:.0f},{y + 76:.0f}}}")
+
+    def close(self): close(self.home)
+
+
+def bounds(pid):
+    out = sh(["osascript", "-e", f'tell application "System Events" to tell (first process whose unix id is {pid}) to get {{position, size}} of window 1']).stdout
+    v = [float(n) for n in re.findall(r"-?\d+(?:\.\d+)?", out)]
+    if len(v) != 4: raise Stop(f"không biết cửa sổ thử nằm ở đâu ({out.strip()!r})")
+    return v
+
+
+def code_tests(kind): return lab.VSCODE_UI_TESTS + lab.VSCODE_UI_SEND + (lab.VSCODE_UI_CLICK if kind == "ta" else [])
+
+
+def one_code(c, kind, t):
+    test, method, keys, want, ms = t[:5]
+    sh(["defaults", "write", ID, "method", "-int", "1" if method == "vni" else "0"]); sh(["notifyutil", "-p", "com.gtv.lab.reload"]); pick_lab()
+    c.enter(kind); pause(1.0); mark = lab.log_mark(); drv(c.bid, c.keys(keys), ms); pause(0.9); must_hear(mark, c.bundle)
+    log = lab.log_since(mark).replace("\0", ""); got = lab.read_text(c.ext / "out.txt")
+    r = {"browser": "vscode", "kind": kind, "test": test, "final": got, "expect": want, "pass": got == want and "\x7f" not in (got or ""), "hidden": log.count("(không có trên màn hình)")} | lab.web_flash(mark)
+    if r["raw_flash"]: r["info"] = f"chữ thô hiện ra {r['raw_flash']} lần"
+    if (not r["pass"] or r["raw_flash"]) and os.environ.get("XEM"): r["log"] = [l.split(" ", 1)[-1][:220] for l in log.splitlines() if "phím " in l or "session" in l or "ô web" in l or "hỏi đồng bộ" in l][:90]
+    return r
+
+
 def one_app(a, t):
     test, method, keys, want, ms = t[:5]
     sh(["defaults", "write", ID, "method", "-int", "1" if method == "vni" else "0"]); sh(["notifyutil", "-p", "com.gtv.lab.reload"]); pick_lab(); pause(0.15)
@@ -240,6 +298,7 @@ def one(bid, name, kind, web, out, ready, t):
         for j, piece in enumerate(re.split(r"\{AT:(\w:\d+)\}", part)):
             if j % 2: f, n = piece.split(":"); drv(bid, "{CLICK:%s,%s}" % web.spot(f, int(n)), 60); pause(0.25)
             elif piece:
+                piece = web.inline(piece)
                 # ⏎ chỉ được bấm khi trang vừa nhận được phím: chữ thử mà rơi vào ô hỏi của ứng dụng khác thì ⏎ là gửi nó đi.
                 first, ret, rest = piece.partition("{RET}")
                 if ret and first and not heard(mark, bid):
@@ -283,6 +342,7 @@ def main():
     prof = web = None; rows = []; at = ""; start = time.time(); lab.KEY_LOG.unlink(missing_ok=True); mark = give_back_whatever_happens(source)
     if not mark: WATCH.kill(); print("lượt khác vừa bắt đầu: chưa chạy"); return 6
     try:
+        sh(["defaults", "write", ID, "labBlind", "-bool", "YES"] if os.environ.get("MU") else ["defaults", "delete", ID, "labBlind"])
         pick_lab()              # (trước khi mở trình duyệt: ô đang có focus không tự gắn sang bộ gõ mới chọn từ một tiến trình khác)
         for name in kinds if names == ["app"] else []:
             at = f"mở {name}"; tests = [t for t in app_tests(name) if not want or any(fnmatch.fnmatch(t[0], w) for w in want)]
@@ -297,7 +357,21 @@ def main():
                 if r["pass"]: continue
                 print(f"   ✗ {r['test']:26} {r['final']!r} — muốn {r['expect']!r} {r.get('info', '')}")
                 for l in r.get("log", []): print("        ", l[:190])
-        for name in names if names != ["app"] else []:
+        if names == ["vscode"]:
+            at = "mở VS Code"; prof = code = Code(); code.wait(); (WORK / "cua-so").unlink(missing_ok=True)
+            for kind in kinds:
+                tests = [t for t in code_tests(kind) if not want or any(fnmatch.fnmatch(t[0], w) for w in want)]; mine = []
+                for n, t in enumerate(tests):
+                    at = f"VS Code {kind}, bài {t[0]} (thứ {n + 1}/{len(tests)})"
+                    try: mine.append(one_code(code, kind, t)); rows.append(mine[-1])
+                    except Skip: print(f"   bỏ {t[0]}: bấm đúp phím bổ trợ")
+                at = ""; print(f"== vscode {kind}: {sum(r['pass'] for r in mine)}/{len(mine)}, bài có chữ thô hiện ra: {sum(r['raw_flash'] > 0 for r in mine)}, ô giấu con trỏ: {sum(r['hidden'] > 0 for r in mine)}", flush=True)
+                for r in mine:
+                    if r["pass"] and not r["raw_flash"]: continue
+                    print(f"   {'✗' if not r['pass'] else '~'} {r['test']:26} {r['final']!r} — muốn {r['expect']!r} {r.get('info', '')}")
+                    for l in r.get("log", []): print("        ", l[:200])
+            code.close(); prof = None
+        for name in names if names not in (["app"], ["vscode"]) else []:
             for kind in kinds:
                 tests = [t for t in lab.web_tests(kind) if (not want or any(fnmatch.fnmatch(t[0], w) for w in want)) and not re.search(r"\{RAW|\{LATE|IMESTALL|\{FOCUS", t[2])
                          and not (t[4] < 5 and "{BS}" in t[2])]          # (⌫ dồn 3 ms một phím ở trình duyệt: có ứng dụng nào đó trên máy phát lại phím, bộ canh tưởng là người dùng)
@@ -330,9 +404,9 @@ def main():
     finally:
         sh([IS, "select", source])              # (trước hết: người dùng có thể đang gõ rồi)
         if WATCH.poll() is None: WATCH.kill()
-        if isinstance(prof, App): prof.close()
+        if isinstance(prof, (App, Code)): prof.close()
         elif prof: close(prof)
-        sh(["defaults", "delete", ID, "labGeckoProof"]); sh([IS, "select", source])
+        sh(["defaults", "delete", ID, "labGeckoProof"]); sh(["defaults", "delete", ID, "labBlind"]); sh([IS, "select", source])
         for _ in range(8):
             if sh([IS, "get"]).stdout.strip() == source: mark.unlink(missing_ok=True); break
             time.sleep(0.25); sh([IS, "select", source])

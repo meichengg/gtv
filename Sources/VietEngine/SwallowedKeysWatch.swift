@@ -1302,6 +1302,14 @@ public struct PageQueue {
         quick = []
     }
 
+    /// Bộ gõ vừa gửi một lần sửa GIỮA hai phím (một việc hẹn giờ): thêm một việc cho trang. Không phải một nhịp gõ, nên không tính vào nhịp.
+    public mutating func sentBetweenKeys(at now: Double) {
+        keys.append(now)
+        if keys.count > 64 { keys.removeFirst() }
+        waiting = min(waiting + 1, 300)
+        quick = []
+    }
+
     /// Trang vừa trả lời câu hỏi đặt lúc `asked`. true: chữ của mọi phím đã gửi chắc đã vào ô trước khi phím kế tiếp tới.
     /// `strict`: trang phải trả lời đủ số việc nó còn nợ, một câu nhanh sau một phím lẻ thì chưa. Không `strict` mà được tin nhờ câu nhanh ấy thì `leftover` là số việc còn
     /// thiếu: trang khựng đúng giữa keydown và ký tự của nó là ô thường cũng "chưa nhận chữ", nên bằng chứng "ô nuốt phím" phải đợi hỏi thêm ngần ấy câu.

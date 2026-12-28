@@ -4,6 +4,30 @@ Mỗi phiên bản là một mục `## <phiên bản> — <ngày>`. Nội dung c
 note trên trang GitHub Releases (workflow `Release`). Phiên bản phải khớp `MARKETING_VERSION` trong
 `project.yml`.
 
+## 1.21.0 — 2026-12-28
+
+**Tóm tắt.** Bấm phím số thì chỉ hiện dấu: con số không còn nhảy ra trước rồi mới thành dấu — ở Zalo, khung chat trong VS Code, và khi bấm chuột vào một từ có sẵn để sửa dấu ở mọi trình duyệt. Gửi tin bằng nút bấm rồi mở đầu tin sau
+bằng một con số ("1 cái"): số ấy không còn bị mất. Đang gõ dở một từ mà bấm sang ô khác rồi gõ ngay: từ đầu tiên ở chỗ mới ra dấu.
+
+### Sửa lỗi
+- **Zalo, khung chat trong VS Code và mọi ô không cho bộ gõ biết con trỏ đứng ở đâu trên màn hình: phím số hiện ra ("cu5") rồi mới thành dấu ("cụ").** Gặp mỗi khi dừng tay chừng một giây giữa một từ, hay xoá vài chữ rồi gõ lại. Có từ
+  1.15.8: GTV sợ trang vừa tự xoá ô nên cho phím ra trước để dò. Nay phím được giữ lại chừng hai khung hình, GTV hỏi trang rồi đặt thẳng dấu vào, và xem lại một lần để chắc là nó đã vào.
+- **Ở các ô ấy, gửi tin bằng nút bấm rồi mở đầu tin sau bằng một phím vốn là dấu của chữ vừa gửi: phím ấy mất hẳn.** "ban", nút gửi, "1 cái" ra " cái"; kiểu Telex thì "sao" ra "ao". GTV sửa chữ cũ, mà chữ cũ không còn ở đó. Nay nó thấy
+  lần sửa không vào thì đưa phím ấy ra.
+- **Bấm chuột vào ngay sau một từ rồi bấm phím dấu ("lớn" thành "lờn"): con số cũng hiện ra trước.** Ở Chrome, Helium, Brave, Edge, VS Code và ứng dụng Electron. Nay ra dấu ngay.
+- **Firefox, Zen, LibreWolf: bấm sang ô khác rồi gõ ngay, "cu5" nằm đó tới tận phím kế tiếp.** Nay ra "cụ" ngay.
+- **Bấm sang ô khác rồi gõ ngay ở trình duyệt nhân Chromium: từ đầu tiên ở đó nằm nguyên con số ("cu5", "D9úng", "Nguyê4n").** macOS báo cú bấm chuột cho bộ gõ chậm tới nửa giây, còn khi điều khiển máy từ xa thì không báo. Mấy phím đầu
+  vì thế bị tính vào từ đang gõ dở ở ô cũ. Nay GTV nhớ các phím vừa gõ, hỏi trang xem chúng đang nằm ở đâu, và gõ tiếp từ đúng chỗ đó.
+- **Cũng lúc ấy có khi mất chữ cái đầu ("quả" ra "ủa"), mất cả con số vừa gõ, hay thừa chữ ("dd" ra "ysdd").** GTV từng sửa từ cũ theo chỗ của nó ở ô cũ. Nay trước khi sửa một từ đã nằm yên một lúc, GTV hỏi trang xem từ ấy còn ngay trước con
+  trỏ không.
+- **Từ mở đầu bằng "ư", "ơ" gõ ngay sau ⏎ lúc trang còn bận: "uức" thay vì "ức".**
+
+Đo trên 5.249 phiên gõ mô phỏng có nghỉ tay, xoá, bấm chuột, ở 28 kiểu ô của trình duyệt: trước đây 52% số phiên có con số hiện ra và 6% có chữ cuối cùng sai, nay 0,6% và 0,1%. Trong VS Code thật: 42 trên 42 bài có nghỉ tay từng hiện con số,
+nay không bài nào.
+
+### Cần biết
+- Ở một ô không cho biết con trỏ, gõ đúng một chữ cái đầu tiên của ô rồi nghỉ tay hơn một giây mới gõ dấu cho nó ("a", nghỉ, "1"): con số còn hiện ra chừng một khung hình. Lúc ấy không gì phân biệt được nó với một ô vừa tự xoá trắng.
+
 ## 1.20.0 — 2026-12-28
 
 **Tóm tắt.** Ô tự viết hoa trên web ("HỌ VÀ TÊN", tên trên thẻ, ô họ tên viết hoa chữ đầu) gõ được dấu ở mọi trình duyệt. Burp Suite, Ghidra và các ứng dụng Java khác: lùi về từ vừa gõ rồi bấm phím dấu ngay thì ra dấu.
