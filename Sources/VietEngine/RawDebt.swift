@@ -96,6 +96,9 @@ struct RawDebt {
         return true
     }
 
+    /// The main path let go of the word it had taken over (`adopted`): what was typed after it is a new word to it, but not to the word that is still open here.
+    mutating func released(_ word: String) { if open != nil { open!.page += word } }
+
     private mutating func reopen(_ options: EngineOptions) -> Bool {
         let onPage = String(page.reversed().prefix(while: Self.inWord).reversed()), right = String(wanted.reversed().prefix(while: Self.inWord).reversed())
         guard !onPage.isEmpty, !right.isEmpty else { return true }
