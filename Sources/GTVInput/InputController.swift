@@ -658,7 +658,7 @@ private final class ClientAdapter: TextClient {
     var webReportsAll: Bool { !canSettle }
     func webFieldWasCleared() { if swallowWatching { swallow.fieldCleared() } }
     func webFieldIsSame() {
-        guard swallowWatching, inSwallowKey, !swallow.keepsText else { return }
+        guard swallowWatching, !swallow.keepsText else { return }
         swallow.sameField(now: ProcessInfo.processInfo.systemUptime)
         if swallow.keepsText { swallowCaretHidden = false }
     }
@@ -1051,6 +1051,7 @@ private final class ClientAdapter: TextClient {
     private func send(_ work: @escaping (Client) -> Void) {
         settledKey = nil            // câu trả lời trước đó đứng trước lần gửi này
         handedSelection = nil
+        if held != nil, canSettle { pageQueue.sentBetweenKeys(at: ProcessInfo.processInfo.systemUptime) }      // (trong một việc hẹn giờ)
         if let h = held, h.serial == keySerial {
             held?.sends.append(work)
         } else if let client {
@@ -1173,12 +1174,21 @@ private final class ClientAdapter: TextClient {
         if ok {
             lastSettleTook = took
             // (Có phím chen vào trong lúc chờ: câu trả lời không nói gì về phím đó.)
-            if keySerial == serial { confirm(index: index, asked: start, at: clock(), point: NSPoint(x: line.midX, y: line.midY), extra: 0) }
+            if keySerial == serial { confirm(index: index, asked: start, at: clock(), point: NSPoint(x: line.midX, y: line.midY), extra: 0, fully: asksFully) }
         } else if took < 0.2 {
             forwarding.settleFailed(at: clock())        // trả lời ngay "không hỏi được" — không phải trang treo
         }
         return ok
     }
+    /// `settle`, hỏi liền mấy câu tới khi chắc trang đã làm xong mọi phím (`PageQueue`: gõ liền cả câu dài thì một câu trả lời chưa đủ). Mỗi câu thêm chưa tới một mili giây khi trang rảnh; hỏi mỗi
+    /// lượt một câu thì phím đang giữ phải chờ bốn lượt, chừng 70 ms.
+    func settleFully(anew: Bool) -> Bool {
+        if anew { settledKey = nil }
+        asksFully = true
+        defer { asksFully = false }
+        return settle()
+    }
+    private var asksFully = false
     private(set) var webSettledAll = false
     private var settledAllAt = -Double.infinity
     /// Phím mà `webSettledAll` nói tới (`keySerial`).
@@ -1199,7 +1209,7 @@ private final class ClientAdapter: TextClient {
     /// MỌI phím đã gửi, mà trang trả lời ngay sau việc nó đang làm, các phím còn xếp hàng thì chưa (`PageQueue`): chưa chắc thì hỏi thêm vài
     /// câu — liền nhau khi trang trả lời nhanh (chưa tới một mili giây mỗi câu), cách một nhịp khi nó chậm. Chỉ khi còn cần bằng chứng, và
     /// có phím mới thì thôi. (Đường ô web dùng câu trả lời đầu theo cách khác: nó đối chiếu chữ.)
-    private func confirm(index: Int, asked: Double, at now: Double, point: NSPoint, extra: Int) {
+    private func confirm(index: Int, asked: Double, at now: Double, point: NSPoint, extra: Int, fully: Bool) {
         if pageQueue.answered(asked: asked, at: now) {
             webSettledAll = true
             settledKey = keySerial
@@ -1220,7 +1230,7 @@ private final class ClientAdapter: TextClient {
             }
             return
         }
-        guard extra < PageQueue.extraQuestions, now - asked < Self.slowAnswer, (swallowWatching && !swallow.keepsText) || xtermForwards || selfDrawn.active else { return }
+        guard extra < PageQueue.extraQuestions, now - asked < Self.slowAnswer, fully || (swallowWatching && !swallow.keepsText) || xtermForwards || selfDrawn.active else { return }
         let serial = keySerial
         let again = { [weak self] in
             guard let self, self.keySerial == serial, let client = self.client, !(self.webSettledAll && self.settledKey == serial) else { return }
@@ -1229,7 +1239,7 @@ private final class ClientAdapter: TextClient {
             let index = client.characterIndex(for: point, tracking: kIMKNearestBoundaryMode, inMarkedRange: &inMarked)
             let end = ProcessInfo.processInfo.systemUptime
             guard index != NSNotFound, end - start < 1.0, self.keySerial == serial else { return }
-            self.confirm(index: index, asked: start, at: end, point: point, extra: extra + 1)
+            self.confirm(index: index, asked: start, at: end, point: point, extra: extra + 1, fully: fully)
         }
         if pageQueue.slow { schedule(after: 0.003, again) } else { again() }
     }
@@ -2224,6 +2234,10 @@ final class GTVInputController: IMKInputController {
                                           everyKeyArrives: keyRoute || (webRoute && session.webTerminal),
                                           // (Nhiều ứng dụng chạy bằng một chương trình — python — thì chung mã gói, mà mỗi cái một bộ công cụ.)
                                           app: direct == nil ? bundleID : bundleID + "#" + String(serial))
+        #if DEBUG
+        // Thử trên máy thật: không cú click nào tới tai bộ gõ (như lúc điều khiển từ xa) — mọi thứ phải suy ra từ chính trang.
+        if UserDefaults.standard.bool(forKey: "labBlind"), gap == .interrupted || gap == .bypassed { gap = .none }
+        #endif
         if adapter.windowJustOpened {
             adapter.windowJustOpened = false
             if gap == .none { gap = .bypassed }         // (chữ quanh con trỏ của ô vừa đổi hết: đọc lại từ đầu)

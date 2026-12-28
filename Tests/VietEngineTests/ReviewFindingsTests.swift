@@ -314,7 +314,7 @@ private final class ReviewFormPage: TextClient {
     var webCaretLeaped: Bool { lastPlace.map { abs(cPlace.x - $0.x) > height * 1.2 || abs(cPlace.y - $0.y) > 4 } ?? false }
     var webHoldsText: Bool { !watching || watch.keepsText || !(watch.plausible || watch.keepsSome || watch.hasOwnMarks || watch.proven || watch.drawsItself) }
     func webFieldWasCleared() { if watching { watch.fieldCleared() } }
-    func webFieldIsSame() { if watching, inKey, !watch.keepsText { watch.sameField(now: now) } }
+    func webFieldIsSame() { if watching, !watch.keepsText { watch.sameField(now: now) } }
     func webTerminal(typedBefore: Bool, atWordStart: Bool) -> Bool? {
         guard watching else { return false }
         if atWordStart { return watch.plausible ? nil : false }

@@ -1178,8 +1178,10 @@ final class WtermPage: TextClient {
         tick(ms)
     }
 
-    func type(_ keys: String, ms: Double = 90) {
-        for k in keys {
+    func type(_ keys: String, ms: Double = 90) { timed(keys.map { ($0, ms) }) }
+    /// Every key with its own pause before it.
+    func timed(_ keys: [(Character, Double)]) {
+        for (k, ms) in keys {
             switch k {
             case "⌫": key(.backspace, bytes: "\u{7f}", keepsFocus: true, ms: ms)
             case "⏎": key(.char("\r"), bytes: "\r", keepsFocus: true, ms: ms)

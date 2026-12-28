@@ -88,6 +88,10 @@ GUARDS = [
      [("*upper*", "upper-*")], 60),
     ("Java (Burp Suite): lùi về từ vừa gõ rồi bấm phím dấu ngay (tự tìm ra 2026-12-27)",
      [("swingattach*", "caret-left*")], 7),
+    ("Bấm sang ô khác, hay bấm nút gửi, lúc từ còn dở rồi gõ ngay: từ đầu nằm nguyên phím, mất chữ hay thừa chữ (tự tìm ra 2026-12-28)",
+     [("*forms*", "forms-away*"), ("*forms*", "forms-send*")], 40),
+    ("Zalo: dừng tay giữa một từ rồi bấm phím số thì con số hiện ra trước, sau mới thành dấu — \"cực kì khó chịu\" (2026-12-28)",
+     [("*frame*", "flash-*"), ("vscode*", "flash-*"), ("helium*", "flash-*"), ("chrome*", "flash-*")], 60),
     ("Ứng dụng GTK, SDL 3, Tk, Emacs: gõ thẳng, không gạch chân (2026-12-26)",
      [("gtk*", "*"), ("sdl3*", "*"), ("tk*", "*"), ("emacs*", "*")], 130),
 ]
@@ -131,6 +135,34 @@ KNOWN_LIMITS = [
     ("tern*", "fish-left-*", "Tern tự xử lý ⌫, ←, →: máy ảo chậm thì có lúc đọc sót một lần bấm, phím dấu nằm nguyên văn (không sửa nhầm) — có từ 1.17.0"),
     ("swingattach*", "last-cmdbs-again", "Ô chữ của Java Swing không có ⌘⌫: chữ cũ còn nguyên, từ mới vẫn đúng dấu"),
 ]
+
+
+# Con số vừa bấm không bao giờ được hiện ra rồi mới thành dấu (người dùng, 28/12/2026: "ấn phím số để gõ dấu thì đáng ra chỉ hiện dấu thôi"). `raw_flash`: số lần bộ gõ phải cho một phím dấu
+# đi nguyên văn vào ô web rồi mới sửa. Mọi hàng ở mọi ô web đều phải là 0, trừ các chỗ sau.
+FLASH_ALLOWED = [
+    ("*", "*burst*", "máy khựng, phím tới dồn cục: chưa chữ nào kịp vẽ ra"),
+    ("*", "*-fast3", "3 ms mỗi phím, nhanh hơn tay người"),
+    ("*slow*", "*", "trang thử cố ý chậm"),
+    ("*upper*", "upper-tab-*", "6 ms mỗi phím, nhanh hơn tay người"),
+    ("*forms*", "forms-full-retype", "ô đã đầy (maxlength): trang bỏ bớt chữ, bộ gõ chỉ biết sau đó"),
+    *[(t + "*", "caret-home-end", "Gecko không báo gì khi Home / End không dời con trỏ, và không hỏi nó được: phím dấu ra trước 20 ms rồi mới sửa") for t in ("zen", "librewolf", "firefox")],
+    *[(t + "forms*", "forms-away-now-name", "Gecko, từ đầu viết hoa ở một ô vừa bấm vào: chưa phân biệt được với ô nhập ẩn của xterm.js, vốn cũng giữ chữ hoa") for t in ("zen", "librewolf", "firefox")],
+    ("vscodeui-quick*", "*cap*", "ô mở nhanh của VS Code, từ đầu viết hoa: chưa phân biệt được với terminal của nó"),
+    ("*wterm*", "*", "terminal vẽ trong trang: từ đầu tiên chưa biết ô là gì (đã có chốt riêng)"),
+    ("*fx*", "*", "terminal vẽ trong trang: từ đầu tiên chưa biết ô là gì (đã có chốt riêng)"),
+    ("*xterm*", "*", "terminal vẽ trong trang: từ đầu tiên chưa biết ô là gì (đã có chốt riêng)"),
+    ("vscodeterm*", "*", "terminal vẽ trong trang: từ đầu tiên chưa biết ô là gì (đã có chốt riêng)"),
+    ("orca*", "*", "terminal vẽ trong trang: từ đầu tiên chưa biết ô là gì (đã có chốt riêng)"),
+]
+
+
+def flashes(rows):
+    """(số hàng chấm được, các hàng có chữ thô nháy ra mà không được phép, các hàng được phép)."""
+    seen = [r for r in rows if r.get("raw_flash") is not None and r.get("test") not in (None, "-")]
+    def why(r):
+        return next((w for t, n, w in FLASH_ALLOWED if fnmatch.fnmatch(r.get("terminal") or "", t) and fnmatch.fnmatch(r.get("test") or "", n)), None)
+    hot = [r for r in seen if r["raw_flash"]]
+    return len(seen), [r for r in hot if not why(r)], [r for r in hot if why(r)]
 
 
 # Chưa bao giờ mở được trên máy lab (cần card đồ hoạ thật): không chấm được, và phải nói ra như thế.
@@ -278,7 +310,16 @@ def main():
         for r in failed:
             print(f"      ✗ {r['_run']} {r.get('terminal')} / {r.get('test')}: {r.get('final')!r} — muốn {r.get('expect')!r}"
                   f"{' — ' + str(r['error']) if r.get('error') else ''}{' — ' + str(r['info'])[:120] if r.get('info') else ''}")
-    print(f"\n{len(GUARDS) - bad}/{len(GUARDS)} mục đỗ")
+    count, hot, allowed = flashes(rows)
+    ok = not hot and count >= 1000
+    bad += 0 if ok else 1
+    print(f"{'ĐỖ  ' if ok else 'TRƯỢT'} Con số vừa bấm không bao giờ hiện ra rồi mới thành dấu, ở mọi ô web (2026-12-28)\n      {count - len(hot)}/{count} hàng không nháy (cần ít nhất 1000 hàng)")
+    if allowed:
+        print(f"      (được phép, không tính: {len(allowed)} hàng — {', '.join(sorted({(r.get('terminal') or '').split('·')[0] + ' / ' + (r.get('test') or '') for r in allowed})[:12])})")
+    for r in hot:
+        print(f"      ✗ {r['_run']} {r.get('terminal')} / {r.get('test')}: chữ thô hiện ra {r['raw_flash']} lần")
+    total = len(GUARDS) + 1
+    print(f"\n{total - bad}/{total} mục đỗ")
     sys.exit(1 if bad else 0)
 
 
