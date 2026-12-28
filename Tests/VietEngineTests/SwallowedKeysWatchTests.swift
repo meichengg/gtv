@@ -877,6 +877,8 @@ final class WtermPage: TextClient {
     }
     /// Trang vừa đứng hình: nó vẫn nhận mọi thứ đúng thứ tự, mà báo cáo của nó chưa tới trình duyệt.
     var silentReports = false
+    /// … hay nó đã trả lời câu hỏi của bộ gõ, mà các báo cáo thì còn trên đường.
+    var answersFirst = false
     /// Ô thường đang có gì lúc ⏎ tới nó.
     private(set) var fieldAtReturn: String?
     /// Đưa `t` vào cuối ô thường (con trỏ luôn ở cuối); `byKey`: qua keypress.
@@ -938,7 +940,7 @@ final class WtermPage: TextClient {
     func currentTime() -> Double { now }
     func schedule(after delay: Double, _ work: @escaping () -> Void) { timers.append((now + delay, work)) }
     func settle() -> Bool {
-        guard !silentReports else { return false }          // (đang đứng hình thì nó cũng chưa trả lời)
+        guard !silentReports || answersFirst else { return false }          // (đang đứng hình thì nó cũng chưa trả lời)
         _ = ask(0) { 0 }
         watch.settled(at: now)
         if watching, session.webRepairPending {
@@ -1072,7 +1074,7 @@ final class WtermPage: TextClient {
                 let clean = watch.cleaned(stained)
                 cleanups += 1
                 replaceText(location: 0, length: stained.utf16.count, with: clean)
-                session.webFieldCleaned(clean)
+                session.webFieldCleaned(clean, from: stained)
             }
             let lastChance = keepsFocus                 // ⏎, ⌫
             // (Như `InputController`: phím ra chữ mà từ còn nguyên văn thì hỏi thẳng chỗ chèn.)
@@ -1164,6 +1166,33 @@ final class WtermPage: TextClient {
 
     func pause(_ ms: Double) { tick(ms) }
 
+    /// Dán mà chữ NẰM LẠI trong ô nhập ẩn: xterm.js không chặn việc dán của trình duyệt, nên trình duyệt tự chèn chữ ấy vào ô. `byMouse`: dán bằng trình đơn, bộ gõ chỉ biết là có cú bấm chuột.
+    func pasteStays(_ text: String, byMouse: Bool) {
+        if byMouse {
+            tick(500)
+            clicked = true
+        } else {
+            shortcut()
+            session.webPasted()
+        }
+        app(text)
+        kept += text
+        cache.report(kept, caret: kept.utf16.count)
+        cache.anchor = kept.utf16.count
+    }
+    /// Một phím tắt ⌘.
+    func shortcut() {
+        key(.other, bytes: "", ms: 250)
+        if watching { watch.focusMayHaveMoved() }
+    }
+    /// Bấm chuột từ ô thường sang terminal của cùng trang.
+    func clickIntoTerminal() {
+        tick(500)
+        (field, clicked, kept) = (nil, true, "")
+        cache.report("", caret: 0)
+        cache.anchor = 0
+    }
+
     /// Sang ứng dụng khác rồi về: bộ gõ được gắn lại, bộ đệm của trình duyệt vẫn y như lúc đi.
     func leaveAndReturn(_ ms: Double = 1500) {
         tick(300)
@@ -1178,8 +1207,10 @@ final class WtermPage: TextClient {
         tick(ms)
     }
 
-    func type(_ keys: String, ms: Double = 90) {
-        for k in keys {
+    func type(_ keys: String, ms: Double = 90) { timed(keys.map { ($0, ms) }) }
+    /// Every key with its own pause before it.
+    func timed(_ keys: [(Character, Double)]) {
+        for (k, ms) in keys {
             switch k {
             case "⌫": key(.backspace, bytes: "\u{7f}", keepsFocus: true, ms: ms)
             case "⏎": key(.char("\r"), bytes: "\r", keepsFocus: true, ms: ms)
@@ -1644,6 +1675,32 @@ final class WebPageTerminalTests: XCTestCase {
         }
     }
 
+    /// Gõ một dòng ở ô chat (hay ô soạn mã), chép, dán vào terminal xterm.js của cùng cửa sổ rồi gõ tiếp ở đó (viết câu lệnh cho một chương trình chat trong terminal của VS Code). Ô nhập ẩn của
+    /// terminal khi ấy chứa đúng dòng vừa gõ, đúng chỗ: dấu nhớ "vẫn là ô giữ chữ ấy" (`webPlainField`) khớp mà không phải.
+    func testLineCopiedFromAFieldIntoATerminal() {
+        var runs = 0
+        for text in ["chao ban", "xin chao moi nguoi", "ok nhe"] { for (keys, want) in [(" cu5 ba5n ", " cụ bạn "), ("cu5 ", "cụ "), (" d9a38ng ca61p ", " đẳng cấp "), (" ok la2 ", " ok là "), (" to6i d9i ", " tôi đi ")] {
+            for copyByMouse in [false, true] { for pasteByMouse in [false, true] { for rest in [200.0, 1500] { for ms in [60.0, 110, 170] {
+                let page = WtermPage(.vni)
+                (page.xterm, page.hiddenField) = (true, true)
+                page.switchToField("")
+                page.type(text, ms: 110)
+                page.pause(600)
+                if !copyByMouse { page.shortcut(); page.shortcut() }         // ⌘A ⌘C
+                page.clickIntoTerminal()
+                page.pasteStays(text, byMouse: pasteByMouse)
+                page.pause(rest)
+                page.type(keys, ms: ms)
+                page.pause(1500)
+                runs += 1
+                // (Chép và dán đều bằng chuột, rồi gõ dính liền vào chữ vừa dán: không gì cho biết đây là terminal, con số nằm nguyên. Không hỏng gì.)
+                let glued = copyByMouse && pasteByMouse && keys.first != " "
+                XCTAssertTrue(page.line == text + want || (glued && page.line == text + keys), "\(text) ⧉\(keys), chép bằng chuột \(copyByMouse), dán bằng chuột \(pasteByMouse), nghỉ \(rest), \(ms) ms: \(page.shown.suffix(6))")
+            } } } }
+        } }
+        XCTAssertEqual(runs, 360)
+    }
+
     /// wterm (fx.sh): bộ đệm trình duyệt còn chuỗi sửa cũ dù terminal đã xoá trắng ô — không phải xterm.js. ⏎ và ⌫ vẫn đi cùng chuỗi sửa được
     /// (IME Lab 51071486616: ⏎ mất, từ gõ dồn nằm nguyên văn, ở mọi trình duyệt nhân Chromium).
     func testWtermKeepsReturnAndBackspace() {
@@ -1793,6 +1850,25 @@ final class WebPageTerminalTests: XCTestCase {
             page.type("d9i to6i ", ms: 110)
             XCTAssertFalse(page.field!.unicodeScalars.contains { $0.value == 0x7f }, page.field!.debugDescription)
             XCTAssertTrue(page.field!.hasPrefix(existing) && page.field!.hasSuffix("tôi "), page.field!.debugDescription)
+        }
+    }
+
+    /// Phím ngay lúc dọn lại là phím dấu của từ đang gõ, mà trang chưa kịp báo gì về lần dọn: từ ấy vẫn được gõ tiếp. ("too" từng nằm lại sau "ức".)
+    func testMarkKeyAtTheMomentOfTheCleaning() {
+        for (m, before, word, mark, rest, want) in [(InputMethod.telex, "uwcs ", "to", "o", "i ", "ức tôi "), (.telex, "uwcs ", "ban", "j", " ", "ức bạn "), (.vni, "d9i ", "to", "6", "i ", "đi tôi "),
+                                                     (.vni, "a1 ", "vie", "6", "5t ", "á việt "), (.vni, "a1 ", "lon", "7", "2 ", "á lờn ")] {
+            for existing in ["", "mot hai "] { for ms in [60.0, 110, 180] { for silent in [false, true] {
+                let page = WtermPage(m)
+                page.type("xin ")
+                page.type(m == .vni ? "tie61ng " : "tieengs ")
+                page.switchToField(existing, reported: false)
+                page.type(before + word, ms: ms)
+                (page.silentReports, page.answersFirst) = (silent, silent)
+                page.type(mark, ms: ms)
+                page.silentReports = false
+                page.type(rest, ms: ms)
+                XCTAssertEqual(page.field!, existing + want, "\(before)\(word)\(mark)\(rest) vào \(existing.debugDescription), \(ms) ms một phím, trang chưa báo \(silent), dọn \(page.cleanups) lần")
+            } } }
         }
     }
 

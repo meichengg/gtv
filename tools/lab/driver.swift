@@ -133,16 +133,26 @@ func check() {
 /// nào không phải của nó mà hiện ra sau lúc bắt đầu lượt thử (tệp ghi các cửa sổ lúc ấy; chưa có thì ghi) là dừng ngay. (26/12/2026: ⌥⌫ hai lần liền mở ô hỏi nhanh của Claude, chữ thử và
 /// ⏎ đi vào đó. Hỏi AX "ứng dụng nào đang giữ bàn phím" thì không được trả lời: lỗi -25204.)
 nonisolated(unsafe) var stranger: String?
-let quietOwners: Set<String> = ["com.apple.dock", "com.apple.notificationcenterui", "com.apple.controlcenter", "com.apple.systemuiserver", "com.apple.TextInputMenuAgent",
+let quietOwners = Set<String>(["com.apple.dock", "com.apple.notificationcenterui", "com.apple.controlcenter", "com.apple.systemuiserver", "com.apple.TextInputMenuAgent",
                                 "com.apple.TextInputSwitcher", "com.apple.CursorUIViewService", "com.apple.WindowManager", "Window Server",
-                                "com.theblackflagger.PowerMode-setapp"]          // (hiệu ứng khi gõ, không bao giờ nhận phím)
+                                "com.theblackflagger.PowerMode-setapp"])         // (hiệu ứng khi gõ, không bao giờ nhận phím)
+    // Riêng từng máy, không nằm trong mã: các ứng dụng chỉ vẽ thanh báo hay hình xem trước, không bao giờ nhận phím (mã ứng dụng, cách nhau bằng dấu phẩy).
+    .union((ProcessInfo.processInfo.environment["DRIVER_QUIET"] ?? "").split(separator: ",").map(String.init))
+/// Mã ứng dụng của một tiến trình. NSRunningApplication thỉnh thoảng không trả lời (PowerMode, máy bận): đọc từ gói của chương trình.
+func ownerID(_ pid: pid_t) -> String? {
+    if let id = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier { return id }
+    var b = [CChar](repeating: 0, count: 4096)
+    guard proc_pidpath(pid, &b, 4096) > 0 else { return nil }
+    let path = String(cString: b)
+    return path.range(of: ".app/Contents/MacOS/").flatMap { Bundle(path: path[..<$0.lowerBound] + ".app")?.bundleIdentifier }
+}
 func windowsOnScreen() -> [(id: Int, owner: String, pid: Int)] {
     let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
     return list.compactMap { w in
         guard let id = w[kCGWindowNumber as String] as? Int, let pid = w[kCGWindowOwnerPID as String] as? Int else { return nil }
         let b = w[kCGWindowBounds as String] as? [String: Any], size = ["Width", "Height"].map { (b?[$0] as? NSNumber)?.doubleValue ?? 0 }
         guard (w[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1 > 0, size[0] > 40, size[1] > 20 else { return nil }
-        return (id, NSRunningApplication(processIdentifier: pid_t(pid))?.bundleIdentifier ?? w[kCGWindowOwnerName as String] as? String ?? "không rõ", pid)
+        return (id, ownerID(pid_t(pid)) ?? w[kCGWindowOwnerName as String] as? String ?? "không rõ", pid)
     }
 }
 if guarding == "1", let file = env["DRIVER_WINDOWS"] {
@@ -210,7 +220,20 @@ let keyLog: FileHandle? = env["DRIVER_KEYLOG"].flatMap { path in
     handle?.seekToEndOfFile()
     return handle
 }
+/// Các phím lượt này đã bấm.
+var pressed = Set<CGKeyCode>()
+/// Lần nhả gửi đi ngay trước khi thoát có lúc hệ thống không ghi nhận: phím ấy "đang nhấn" mãi tới lần bấm sau. (Máy ảo của phòng thử, 1.15.8–1.20: mười một hàng "GTV không thấy phím nào" là vì
+/// ⏎ của lệnh trước kẹt như vậy, và GTV từ chối đúng luật mọi lần bấm ⌘⇧.) Đợi tới khi thấy nó được nhả; lâu quá thì nhả lại.
+func waitForReleases() {
+    for turn in 0..<60 {
+        let stuck = pressed.filter { CGEventSource.keyState(.hidSystemState, key: $0) }
+        guard !stuck.isEmpty else { return }
+        if turn % 20 == 10 { stuck.forEach { release($0, []) } }
+        usleep(5000)
+    }
+}
 func logPress(_ code: CGKeyCode) {
+    pressed.insert(code)
     keyLog?.write("\(Date().timeIntervalSince1970) \(code)\n".data(using: .utf8)!)
 }
 
@@ -493,4 +516,5 @@ while let c = s.first {
 }
 dropSticky()
 releaseAll()
+waitForReleases()
 if env["DRIVER_VERBOSE"] != nil { print("cửa sổ lạ: \(stranger ?? "không")") }

@@ -309,12 +309,12 @@ private final class ReviewFormPage: TextClient {
         guard l >= 0, n > 0, l + n <= cUnits.count else { return nil }
         return String(decoding: cUnits[l..<(l + n)], as: UTF16.self)
     }
-    var webAnsweredAll: Bool { webSettledAll && settledKey == (inKey ? keySerial - 1 : keySerial) && now - settledAt > 0.004 }
+    var webAnsweredAll: Bool { watching && webSettledAll && settledKey == (inKey ? keySerial - 1 : keySerial) && now - settledAt > 0.004 }
     var webCaretPlace: (x: Double, y: Double)? { cPlace }
     var webCaretLeaped: Bool { lastPlace.map { abs(cPlace.x - $0.x) > height * 1.2 || abs(cPlace.y - $0.y) > 4 } ?? false }
     var webHoldsText: Bool { !watching || watch.keepsText || !(watch.plausible || watch.keepsSome || watch.hasOwnMarks || watch.proven || watch.drawsItself) }
     func webFieldWasCleared() { if watching { watch.fieldCleared() } }
-    func webFieldIsSame() { if watching, inKey, !watch.keepsText { watch.sameField(now: now) } }
+    func webFieldIsSame() { if watching, !watch.keepsText { watch.sameField(now: now) } }
     func webTerminal(typedBefore: Bool, atWordStart: Bool) -> Bool? {
         guard watching else { return false }
         if atWordStart { return watch.plausible ? nil : false }

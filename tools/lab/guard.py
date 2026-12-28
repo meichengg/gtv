@@ -88,6 +88,12 @@ GUARDS = [
      [("*upper*", "upper-*")], 60),
     ("Java (Burp Suite): lùi về từ vừa gõ rồi bấm phím dấu ngay (tự tìm ra 2026-12-27)",
      [("swingattach*", "caret-left*")], 7),
+    ("Bấm sang ô khác, hay bấm nút gửi, lúc từ còn dở rồi gõ ngay: từ đầu nằm nguyên phím, mất chữ hay thừa chữ (tự tìm ra 2026-12-28)",
+     [("*forms*", "forms-away*"), ("*forms*", "forms-send*")], 40),
+    ("Zalo: dừng tay giữa một từ rồi bấm phím số thì con số hiện ra trước, sau mới thành dấu — \"cực kì khó chịu\" (2026-12-28)",
+     [("*frame*", "flash-*"), ("vscode*", "flash-*"), ("helium*", "flash-*"), ("chrome*", "flash-*")], 60),
+    ("Khung chat trong VS Code (và Zalo): gửi tin bằng nút bấm rồi mở đầu tin sau bằng con số, số ấy mất hẳn (tự tìm ra 2026-12-28)",
+     [("vscodeui*", "send-*"), ("vscodeui*", "click-end*")], 20),
     ("Ứng dụng GTK, SDL 3, Tk, Emacs: gõ thẳng, không gạch chân (2026-12-26)",
      [("gtk*", "*"), ("sdl3*", "*"), ("tk*", "*"), ("emacs*", "*")], 130),
 ]
@@ -117,6 +123,12 @@ KNOWN_LIMITS = [
     # Lượt đối chứng 1.15.9 trên cùng loại máy, cùng ngày (u0-term159, 27/12/2026) trượt đúng hai hàng này.
     ("terminal*", "fish-left-many", "Terminal của Apple tự xử lý ⌫, ←, →: máy chậm thì có lúc đếm sót, phím dấu nằm nguyên văn"),
     ("terminal*", "fish-left-plain", "Terminal của Apple tự xử lý ⌫, ←, →: máy chậm thì có lúc đếm sót, phím dấu nằm nguyên văn"),
+    # Gecko, terminal vẽ trong trang mà trang cần 60 ms cho mỗi phím, gõ 45–100 ms một phím. Tới 1.20 chỉ chạy các hàng "slowterm-…" ở đó; 29/12/2026 chạy cả bộ "wterm-…" trên máy thật (macOS 27, Zen và
+    # LibreWolf) thì bốn hàng này trượt, và đối chứng 1.20.0 trên cùng máy, cùng thứ tự bài cũng trượt đúng như thế (lần trượt: 1.20.0 / 1.21).
+    *[(t + "wtermslow*", "wterm-enter-restore", "Gecko, trang rất chậm: dòng đầu tiên, từ tiếng Anh kiểu Telex (\"user\") chưa kịp trả lại nguyên văn trước ⏎ — 6/6 và 6/6") for t in ("zen", "librewolf", "firefox")],
+    *[(t + "?termslow*", "wterm-cold-enter-fast", "Gecko, trang rất chậm: chưa biết ô là gì mà gõ nhanh hơn trang, từ sửa dở có chữ thừa hay còn nguyên con số — 10/12 và 7/12") for t in ("zen", "librewolf", "firefox")],
+    *[(t + "xtermslow*", "wterm-cold-fast", "Gecko, trang rất chậm: chưa biết ô là gì mà gõ nhanh hơn trang, từ sửa dở có chữ thừa — 1/6 và 1/6") for t in ("zen", "librewolf", "firefox")],
+    *[(t + "wtermslow*", "wterm-last-tone", "chữ của bài ngay trước (wterm-cold-enter-fast) còn nằm trên dòng — 3/6 và 2/6") for t in ("zen", "librewolf", "firefox")],
     ("librewolfxterm*", "wterm-cold-telex-w-first", "LibreWolf che mã phím của bộ gõ: xterm.js, dòng bắt đầu bằng w kiểu Telex trông như ô thường"),
     ("safariwterm", "wterm-user", "Safari: terminal trong trang được soạn từng từ, chữ tới terminal khi hết từ"),
     ("safariwterm*", "wterm-last-*", "Safari: terminal trong trang được soạn từng từ, chữ tới terminal khi hết từ"),
@@ -131,6 +143,43 @@ KNOWN_LIMITS = [
     ("tern*", "fish-left-*", "Tern tự xử lý ⌫, ←, →: máy ảo chậm thì có lúc đọc sót một lần bấm, phím dấu nằm nguyên văn (không sửa nhầm) — có từ 1.17.0"),
     ("swingattach*", "last-cmdbs-again", "Ô chữ của Java Swing không có ⌘⌫: chữ cũ còn nguyên, từ mới vẫn đúng dấu"),
 ]
+
+
+# Con số vừa bấm không bao giờ được hiện ra rồi mới thành dấu (người dùng, 28/12/2026: "ấn phím số để gõ dấu thì đáng ra chỉ hiện dấu thôi"). `raw_flash`: số lần bộ gõ phải cho một phím dấu
+# đi nguyên văn vào ô web rồi mới sửa. Mọi hàng ở mọi ô web đều phải là 0, trừ các chỗ sau.
+FLASH_ALLOWED = [
+    ("*", "*burst*", "máy khựng, phím tới dồn cục: chưa chữ nào kịp vẽ ra"),
+    ("*", "*-fast3", "3 ms mỗi phím, nhanh hơn tay người"),
+    ("*slow*", "*", "trang thử cố ý chậm"),
+    ("*upper*", "upper-tab-*", "6 ms mỗi phím, nhanh hơn tay người"),
+    ("*forms*", "forms-full-retype", "ô đã đầy (maxlength): trang bỏ bớt chữ, bộ gõ chỉ biết sau đó"),
+    *[(t + "*", "caret-home-end", "Gecko không báo gì khi Home / End không dời con trỏ, và không hỏi nó được: phím dấu ra trước 20 ms rồi mới sửa") for t in ("zen", "librewolf", "firefox")],
+    *[(t + "forms*", "forms-away-now-name", "Gecko, từ đầu viết hoa ở một ô vừa bấm vào: chưa phân biệt được với ô nhập ẩn của xterm.js, vốn cũng giữ chữ hoa") for t in ("zen", "librewolf", "firefox")],
+    *[(t + "forms*", "forms-away-now*", "Gecko, từ đầu ở một ô vừa bấm vào, máy ảo: trang báo chữ vừa gõ muộn hơn cả phím dấu (45 ms một phím), và không hỏi nó được; máy thật (macOS 27, Zen, LibreWolf) không gặp") for t in ("zen", "librewolf", "firefox")],
+    ("vscodeui*", "send-*", "phím đầu của tin mới là chữ thật của tin ấy (\"1 cái\", \"sao\"): đi thẳng ra là đúng, bộ đếm không phân biệt được; chữ cuối cùng đã có chốt riêng"),
+    ("vscodeui-quick*", "*cap*", "ô mở nhanh của VS Code, từ đầu viết hoa: chưa phân biệt được với terminal của nó"),
+    ("*wterm*", "*", "terminal vẽ trong trang: từ đầu tiên chưa biết ô là gì (đã có chốt riêng)"),
+    ("*fx*", "*", "terminal vẽ trong trang: từ đầu tiên chưa biết ô là gì (đã có chốt riêng)"),
+    ("*xterm*", "*", "terminal vẽ trong trang: từ đầu tiên chưa biết ô là gì (đã có chốt riêng)"),
+    ("vscodeterm*", "*", "terminal vẽ trong trang: từ đầu tiên chưa biết ô là gì (đã có chốt riêng)"),
+    ("orca*", "*", "terminal vẽ trong trang: từ đầu tiên chưa biết ô là gì (đã có chốt riêng)"),
+]
+
+
+# Chỉ ở các lượt gõ ngay trên máy thật (`"may"`: tools/local/thu.py, màn hình và card đồ hoạ thật): trang trả lời chậm hơn máy ảo của lab một hai khung hình, nên ở 5–15 ms một phím — nhanh gấp mười lần tay người —
+# phím kế tiếp tới trước câu trả lời.
+FLASH_ALLOWED_HERE = ["vni-fast", "vni-fast6", "telex-fast8", "*-optbs-fast", "ac-fast"]
+
+
+def flashes(rows):
+    """(số hàng chấm được, các hàng có chữ thô nháy ra mà không được phép, các hàng được phép)."""
+    seen = [r for r in rows if r.get("raw_flash") is not None and r.get("test") not in (None, "-")]
+    def why(r):
+        if r.get("may") and any(fnmatch.fnmatch(r.get("test") or "", n) for n in FLASH_ALLOWED_HERE):
+            return "máy thật, 5–15 ms một phím, nhanh hơn tay người"
+        return next((w for t, n, w in FLASH_ALLOWED if fnmatch.fnmatch(r.get("terminal") or "", t) and fnmatch.fnmatch(r.get("test") or "", n)), None)
+    hot = [r for r in seen if r["raw_flash"]]
+    return len(seen), [r for r in hot if not why(r)], [r for r in hot if why(r)]
 
 
 # Chưa bao giờ mở được trên máy lab (cần card đồ hoạ thật): không chấm được, và phải nói ra như thế.
@@ -278,7 +327,16 @@ def main():
         for r in failed:
             print(f"      ✗ {r['_run']} {r.get('terminal')} / {r.get('test')}: {r.get('final')!r} — muốn {r.get('expect')!r}"
                   f"{' — ' + str(r['error']) if r.get('error') else ''}{' — ' + str(r['info'])[:120] if r.get('info') else ''}")
-    print(f"\n{len(GUARDS) - bad}/{len(GUARDS)} mục đỗ")
+    count, hot, allowed = flashes(rows)
+    ok = not hot and count >= 1000
+    bad += 0 if ok else 1
+    print(f"{'ĐỖ  ' if ok else 'TRƯỢT'} Con số vừa bấm không bao giờ hiện ra rồi mới thành dấu, ở mọi ô web (2026-12-28)\n      {count - len(hot)}/{count} hàng không nháy (cần ít nhất 1000 hàng)")
+    if allowed:
+        print(f"      (được phép, không tính: {len(allowed)} hàng — {', '.join(sorted({(r.get('terminal') or '').split('·')[0] + ' / ' + (r.get('test') or '') for r in allowed})[:12])})")
+    for r in hot:
+        print(f"      ✗ {r['_run']} {r.get('terminal')} / {r.get('test')}: chữ thô hiện ra {r['raw_flash']} lần")
+    total = len(GUARDS) + 1
+    print(f"\n{total - bad}/{total} mục đỗ")
     sys.exit(1 if bad else 0)
 
 
