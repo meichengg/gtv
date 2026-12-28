@@ -289,6 +289,15 @@ WEB_FLASH_TESTS = [
     ("flash-telex-cmdbs-twice", "telex", "ddawngr caaps{CMDBS}{WAIT120}{CMDBS}{WAIT280}ddawngr caaps ", "đẳng cấp ", 110),
     # Bắt đầu gõ sau một lúc nghỉ, phím dấu là phím thứ hai của từ.
     ("flash-first-tone", "vni", "{WAIT1300}d9i a1 o6ng d9a38ng ", "đi á ông đẳng ", 120),
+    # Dừng tay hơn một giây GIỮA một từ rồi gõ tiếp; xoá vài chữ, nghĩ một chút, gõ lại. (Người dùng báo 28/12/2026, Zalo: con số vừa bấm hiện ra rồi mới thành dấu —
+    # 1.15.8 tới 1.20 ở mọi ô Chromium không cho biết chỗ con trỏ trên màn hình.)
+    ("flash-pause-tone", "vni", "xin cu{WAIT1400}5 ba5n ", "xin cụ bạn ", 110),
+    ("flash-pause-letters", "vni", "xin tuye{WAIT1400}65t vo71i ", "xin tuyệt với ", 110),
+    ("flash-bs-pause", "vni", "xin nghia{BS}{BS}{BS}{WAIT1300}hia4 la2 ", "xin nghĩa là ", 120),
+    ("flash-bs-word-pause", "vni", "chao ban{BS}{BS}{BS}{WAIT1300}ba5n nhe1 ", "chao bạn nhé ", 120),
+    ("flash-pause-next-word", "vni", "xin chao{WAIT1300}, ba5n o7i ", "xin chao, bạn ơi ", 110),
+    ("flash-pause-telex", "telex", "xin tuye{WAIT1400}etj nhes ", "xin tuyệt nhé ", 110),
+    ("flash-pause-english", "telex", "xin as{WAIT1300}k ddi ", "xin ask đi ", 110),
 ]
 FLASH_NAMES = {t[0] for t in WEB_FLASH_TESTS}
 # Ô soạn thảo Slate thật (ô soạn tin của Discord: Dorion — WebKit, Discord desktop — Electron). Ô rỗng của Slate giữ một ký tự
@@ -650,6 +659,22 @@ FORMS_TESTS = [
     ("forms-click-midword", "vni", "{AT:b:0}mot hai ba ho5c{WAIT1200}{AT:b:4}{WAIT900}d9i ", "|mot đi hai ba học||", 110),
     ("forms-click-midword-telex", "telex", "{AT:b:0}mot hai ba hocj{WAIT1200}{AT:b:4}{WAIT900}ddi ", "|mot đi hai ba học||", 110),
     ("forms-click-other-field", "vni", "{AT:b:0}xin tie61ng{WAIT1200}{AT:d:0}{WAIT900}d9a38ng ca61p ", "|xin tiếng||đẳng cấp ", 110),
+    # Bấm sang ô khác, hay bấm nút gửi, lúc từ đang gõ còn dở rồi gõ ngay (tự tìm ra 2026-12-28): mấy phím đầu từng bị tính vào từ cũ — nằm nguyên phím, mất chữ, hay thừa chữ.
+    ("forms-away", "vni", "{AT:b:0}xe{WAIT400}{AT:d:0}cu5 ", "|xe||cụ ", 90),
+    ("forms-away-name", "vni", "{AT:b:0}d9a38ng{WAIT400}{AT:d:0}Nguye64n Va8n A ", "|đẳng||Nguyễn Văn A ", 80),
+    ("forms-away-telex", "telex", "{AT:b:0}ys{WAIT400}{AT:d:0}ddi ddaau ", "|ý||đi đâu ", 90),
+    ("forms-away-digits", "vni", "{AT:b:0}xe{WAIT400}{AT:d:0}123 d9o62ng ", "|xe||123 đồng ", 80),
+    ("forms-away-text", "vni", "{AT:d:0}abc xyz {WAIT400}{AT:b:0}xe{WAIT400}{AT:d:8}cu5 ", "|xe||abc xyz cụ ", 90),
+    ("forms-send-next", "vni", "{AT:d:0}nghie6ng{WAIT500}{AT:s:0}qua3 ta1o ", "|||nghiêng\u23cequả táo ", 90),
+    ("forms-send-next-telex", "telex", "{AT:d:0}hocj sinh gioir{WAIT500}{AT:s:0}soos 7 ", "|||học sinh giỏi\u23cesố 7 ", 90),
+    ("forms-away-now", "vni", "{AT:b:0}xe{WAIT300}{GO:d:0}{WAIT150}cu5 ", "|xe||cụ ", 80),
+    ("forms-away-now-text", "vni", "{AT:d:0}abc xyz {WAIT400}{AT:b:0}xe{WAIT300}{GO:d:8}{WAIT150}cu5 ba5n ", "|xe||abc xyz cụ bạn ", 80),
+    ("forms-away-now-name", "vni", "{AT:b:0}d9a38ng{WAIT300}{GO:d:0}{WAIT150}D9u1ng ro62i ", "|đẳng||Đúng rồi ", 70),
+    ("forms-away-now-telex", "telex", "{AT:b:0}ys{WAIT300}{GO:d:0}{WAIT150}dd ddi ", "|ý||đ đi ", 80),
+    ("forms-away-now-digits", "vni", "{AT:b:0}xe{WAIT300}{GO:d:0}{WAIT150}123 d9o62ng ", "|xe||123 đồng ", 80),
+    ("forms-send-now", "vni", "{AT:d:0}nghie6ng{WAIT300}{GO:s:0}{WAIT150}qua3 ta1o ", "|||nghiêng\u23cequả táo ", 80),
+    ("forms-send-now-telex", "telex", "{AT:d:0}hocj sinh gioir{WAIT300}{GO:s:0}{WAIT150}soos 7 ", "|||học sinh giỏi\u23cesố 7 ", 80),
+    ("forms-send-twice", "vni", "{AT:d:0}d9i{WAIT400}{AT:s:0}cu5{WAIT400}{AT:s:0}ba5n ", "|||đi\u23cecụ\u23cebạn ", 90),
     # Ô chat trang tự xoá trắng một nhịp sau ⏎; từ đầu của tin sau bắt đầu bằng một phím sửa.
     ("forms-chat", "vni", "{AT:d:0}xin cha2o{RET}d9a38ng ca61p{RET}a1 ", "|||xin chào\u23ceđẳng cấp\u23ceá ", 110),
     ("forms-chat-telex-w", "telex", "{AT:d:0}xin chao{RET}{WAIT250}wf ban{RET}{WAIT250}w tuw ", "|||xin chao\u23ceừ ban\u23ceư tư ", 110),
@@ -730,6 +755,16 @@ EDITORS = ("lexical", "pm", "quill", "cm", "draft")
 PAGE_KINDS.update({k: f"?ed={k}" for k in EDITORS})
 PAGE_KINDS.update({k + "slow": f"?ed={k}&slow=60" for k in EDITORS})
 PAGE_KINDS["slateslow"] = "?slate=1&slow=60"
+# Ô chat nằm trong một khung nhúng của trang KHÁC nguồn (localhost trong 127.0.0.1): trình duyệt chạy nó ở tiến trình riêng và không cho bộ gõ biết con trỏ đứng đâu trên màn
+# hình — như khung chat trong VS Code, ô soạn tin của Zalo.
+PAGE_KINDS["frame"], PAGE_KINDS["frameslow"], PAGE_KINDS["frameforms"] = "?frame=1", "?frame=1&slow=60", "?frame=1&forms=1"
+FRAME_PAGE = """<!doctype html><meta charset=utf-8><title>GTV Lab frame</title><style>html,body{margin:0;height:100%;overflow:hidden}iframe{border:0;width:100%;height:100%;display:block}</style>
+<iframe id=f></iframe><script>
+const f = document.getElementById('f'), go = () => { f.focus(); f.contentWindow.focus(); }, q = new URLSearchParams(location.search);
+q.delete('frame'); q.set('inner', '1'); if (!q.get('forms')) q.set('ce', '1');
+f.src = 'http://localhost:' + location.port + '/?' + q;
+f.onload = () => { go(); setTimeout(go, 300); setTimeout(go, 1000); };
+</script>"""
 FIREFOX_PREFS = {
     "browser.shell.checkDefaultBrowser": False, "browser.aboutwelcome.enabled": False,
     "browser.startup.homepage_override.mstone": "ignore", "startup.homepage_welcome_url": "",
@@ -759,7 +794,7 @@ def web_tests(kind):
         return WTERM_SLOW_TESTS + WTERM_TESTS
     return {"": CHROME_TESTS, "slow": CHROME_SLOW_TESTS, "ac": WEB_AC_TESTS, "fx": FX_TESTS, "slate": SLATE_TESTS + WEB_EDIT_TESTS, "wterm": WTERM_TESTS, "wtermev": WTERM_TESTS,
             "ev": CHROME_TESTS, "adv": ADV_TESTS, "advslow": ADV_TESTS, "upper": UPPER_TESTS, "upperslow": UPPER_TESTS, "monaco": MONACO_TESTS, "pass": PASSWORD_TESTS,
-            "forms": FORMS_TESTS, "formsslow": FORMS_SLOW_TESTS, "xterm": WTERM_TESTS, "xtermev": WTERM_TESTS}.get(kind, WEB_EDIT_TESTS)
+            "forms": FORMS_TESTS, "frameforms": FORMS_TESTS, "formsslow": FORMS_SLOW_TESTS, "xterm": WTERM_TESTS, "xtermev": WTERM_TESTS}.get(kind, WEB_EDIT_TESTS)
 
 
 def browser_of(app):
@@ -1059,7 +1094,8 @@ def web_flash(mark):
     """Ô web kể từ `mark` (GTV-debug.log): số lần bộ gõ phải cho chữ đi nguyên văn rồi sửa lại sau (`raw_flash` — người dùng
     thấy "d9" nhảy thành "đ"), và các lần hỏi trang đồng bộ (số lần được / không, lần lâu nhất)."""
     lines = log_since(mark).splitlines()
-    out = {"raw_flash": sum("tạm đi nguyên văn" in l for l in lines)}
+    # (Phím đưa ra để hỏi rồi phải rút lại — `webCheckTakeBack` — cũng là một con số hiện ra.)
+    out = {"raw_flash": sum("tạm đi nguyên văn" in l or "rút phím hỏi ra" in l for l in lines)}
     asked = [l for l in lines if "hỏi trang (đồng bộ)" in l]
     if asked:
         ms = [int(m.group(1)) for l in asked for m in [re.search(r"sau (\d+) ms", l)] if m]
@@ -1492,8 +1528,12 @@ def ime_seen(mark, bid):
     with open(GTV_LOG, "rb") as f:
         f.seek(mark)
         new = f.read().decode("utf-8", "replace").splitlines()
-    keys = [l for l in new if " phím " in l and (bid is None or bid in l) and "chế độ E" not in l]
-    return {"ime_keys": len(keys), "ime_handled": sum("bộ gõ xử lý" in l for l in keys)}
+    every = [l for l in new if " phím " in l and (bid is None or bid in l)]
+    keys = [l for l in every if "chế độ E" not in l]
+    r = {"ime_keys": len(keys), "ime_handled": sum("bộ gõ xử lý" in l for l in keys)}
+    # (Bài thử không đổi được về Tiếng Việt: GTV nhận đủ phím, chỉ là đang ở E. Không phải ứng dụng "điếc".)
+    if len(every) > len(keys): r["ime_keys_in_english"] = len(every) - len(keys)
+    return r
 
 
 def app_pid(key):
@@ -1586,7 +1626,7 @@ def run_capture(key, bid, name, method, keys, expect, ms):
          "edits_split": a["edits_split"], "escapes": a["escapes"], "raw": a["raw"], "shot": img, "source": source,
          **seen}
     if seen["ime_keys"] == 0:
-        r["error"] = "GTV không thấy phím nào (lỗi hạ tầng)"
+        r["error"] = "GTV nhận đủ phím nhưng đang ở E: bài thử không đổi được chế độ (lỗi hạ tầng)" if seen.get("ime_keys_in_english") else "GTV không thấy phím nào (lỗi hạ tầng)"
     return r
 
 
@@ -1613,7 +1653,7 @@ def run_fish(key, bid, name, method, keys, expect, ms):
     time.sleep(0.8)
     r = {"final": final, "pass": final == expect, "shot": img, "source": source, **seen}
     if seen["ime_keys"] == 0:
-        r["error"] = "GTV không thấy phím nào (lỗi hạ tầng)"
+        r["error"] = "GTV nhận đủ phím nhưng đang ở E: bài thử không đổi được chế độ (lỗi hạ tầng)" if seen.get("ime_keys_in_english") else "GTV không thấy phím nào (lỗi hạ tầng)"
     return r
 
 
@@ -2262,7 +2302,12 @@ if (q.get('ec')) {
     const v = d.value;
     setTimeout(() => { sentLines += v + '\u23ce'; d.value = ''; send(); }, 4);
   });
-  t.replaceWith(a, b, c, d);
+  // s: nút gửi. Bấm nó thì ô chat vẫn giữ focus, và trang lấy chữ đi rồi tự xoá trắng ô bằng script.
+  const s = document.createElement('button');
+  s.id = 's'; s.textContent = 'Gửi'; s.style = 'display:block;width:120px;height:34px;font:16px sans-serif';
+  s.addEventListener('mousedown', ev => ev.preventDefault());
+  s.addEventListener('click', () => { const v = d.value; setTimeout(() => { sentLines += v + '\u23ce'; d.value = ''; send(); }, 4); });
+  t.replaceWith(a, b, c, d, s);
   value = () => a.value || b.value || c.value || sentLines || d.value ? [a.value, b.value, c.value, sentLines + d.value].join('|') : '';
   clear = () => { for (const e of [a, b, c, d]) e.value = ''; sentLines = ''; if (document.activeElement) document.activeElement.blur(); };
   focus = () => {};
@@ -2274,7 +2319,7 @@ if (q.get('ec')) {
     const ox = gecko ? window.mozInnerScreenX : window.screenX + (window.outerWidth - window.innerWidth) / 2;
     const oy = gecko ? window.mozInnerScreenY : window.screenY + window.outerHeight - window.innerHeight;
     const spots = {cw};
-    for (const e of [a, b, c, d]) {
+    for (const e of [a, b, c, d, s]) {
       const r = e.getBoundingClientRect();
       spots[e.id] = [ox + r.left + 5, oy + r.top + 17];
     }
@@ -2620,6 +2665,8 @@ if (!deferReady) fetch('/ready', {method: 'POST', body: '1'});
                     self._reply(c.encode())
                 elif self.path.startswith("/gdocs.html"):
                     self._reply((HERE / "gdocs.html").read_bytes(), "text/html; charset=utf-8")
+                elif "frame=1" in self.path:
+                    self._reply(FRAME_PAGE.encode(), "text/html; charset=utf-8")
                 else:
                     self._reply(_Web.PAGE.encode(), "text/html; charset=utf-8")
 
@@ -2657,6 +2704,10 @@ if (!deferReady) fetch('/ready', {method: 'POST', body: '1'});
         """Chỗ click (toạ độ màn hình) ngay trước ký tự thứ `index` của ô `field` ở trang biểu mẫu."""
         x, y = self.rects[field]
         return round(x + index * self.rects["cw"], 1), round(y, 1)
+
+    def inline(self, keys):
+        """{GO:<ô>:<n>}: như {AT:…} mà cú click nằm trong cùng lượt gõ với các phím sau nó — tay người bấm chuột rồi gõ ngay, trước khi macOS 27 kịp công bố cú click."""
+        return re.sub(r"\{GO:(\w):(\d+)\}", lambda m: "{CLICK:%s,%s}" % self.spot(m[1], int(m[2])), keys)
 
     def sync(self, seconds=6.0):
         """Chữ ĐANG có trong ô của trang, do chính trang trả lời một câu hỏi gửi lúc này — không dựa vào các lần trang tự báo
@@ -2755,6 +2806,7 @@ class _FxSite:
     Không bao giờ bấm ⏎: không có gì được gửi cho mô hình của trang."""
     PORT = 9333
     BIDI_PORT = 9334
+    inline = staticmethod(lambda keys: keys)          # (trang thật không có biểu mẫu nào để bấm sang)
     URL = "https://fx.sh/"
     PROMPT = "\u2503"
     READ = """(() => {
@@ -3189,7 +3241,7 @@ def run_app_suite(app, only=None, tag=None):
                             drv(bid, "{CLICK:%s,%s}" % web.spot(field, int(index)), 60)
                             time.sleep(0.25)
                         elif piece:
-                            drive(bid, piece, ms, out_file)
+                            drive(bid, web.inline(piece) if web else piece, ms, out_file)
                 time.sleep(0.8)
                 if front() in DIALOG_APPS and disturbed < 2:
                     # Hộp thoại hệ thống bật lên GIỮA bài (máy lab: "Python" xin quyền mạng nội bộ) — mấy phím cuối rơi vào
@@ -3441,13 +3493,25 @@ def run_vscode(only=None, tag=None):
 # Các ô nhập KHÁC trình soạn thảo trong VS Code thật. "ta" / "ce" / "pt": ô của một extension nằm trong webview (khung chat của Claude Code, Codex…
 # là loại này) — textarea, contenteditable, contenteditable="plaintext-only"; "find" ⌘F, "quick" ⌘P, "search" ⌘⇧F: ô của chính VS Code.
 VSCODE_UI_KINDS = ["ta", "ce", "pt", "find", "quick", "search"]
-VSCODE_UI_TESTS = LAST_TESTS + [t for t in CARET_TESTS if t[0] in ("caret-left", "caret-left-many", "caret-left-telex", "caret-left-word", "caret-home-end")] + [
+# (Ô trong khung nhúng của VS Code là chỗ duy nhất trên lab mà ô không cho biết chỗ con trỏ trên màn hình, như ô chat của Zalo: `flash-*pause*` phải chạy ở đây. Trang thường, kể cả trong khung khác site, thì có.)
+VSCODE_UI_TESTS = LAST_TESTS + [t for t in WEB_FLASH_TESTS if "pause" in t[0]] + [t for t in CARET_TESTS if t[0] in ("caret-left", "caret-left-many", "caret-left-telex", "caret-left-word", "caret-home-end")] + [
     ("ui-words", "vni", "d9a38ng ca61p tuye65t d9o61i", "đẳng cấp tuyệt đối", 110),
     ("ui-capital", "vni", "D9u1ng ro62i", "Đúng rồi", 110),
     ("ui-capital-tone", "vni", "O73 d9a6y", "Ở đây", 110),
     ("ui-cap-typo", "vni", "A8b{BS}n nhe1", "Ăn nhé", 110),
     ("ui-cap-typo-raw", "vni", "Ag{BS}2", "À", 110),
 ]
+# Tin gửi bằng nút bấm (trang tự xoá trắng ô bằng script, trình duyệt không được báo), tin sau mở đầu bằng một phím vốn là dấu của chữ vừa gửi: ở ô không cho biết con trỏ đứng đâu — Zalo, khung chat trong VS
+# Code — tới 1.20 mất hẳn con số ấy khi macOS đã báo cú bấm. ("⏎" trong chữ mong: chỗ tin trước được gửi.) Chỗ bấm: khoảng trống dưới ba ô của trang thử; {CLICK:600,106} là cuối dòng đầu của ô "ta".
+VSCODE_UI_SEND = [
+    ("send-digit", "vni", "ban{WAIT500}{CLICK:500,420}{WAIT900}1 cai1 ", "ban\u23ce1 cái ", 90),
+    ("send-digit-soon", "vni", "xin ban{WAIT300}{CLICK:500,420}{WAIT350}5 phu1t ", "xin ban\u23ce5 phút ", 90),
+    ("send-digit-rest", "vni", "to6i d9a6y{WAIT700}{CLICK:500,420}{WAIT2600}2 ba1n ", "tôi đây\u23ce2 bán ", 90),
+    ("send-one", "vni", "ban{WAIT500}{CLICK:500,420}{WAIT1200}1", "ban\u23ce1", 90),
+    ("send-telex", "telex", "ban{WAIT500}{CLICK:500,420}{WAIT1200}sao ", "ban\u23cesao ", 90),
+    ("send-word", "vni", "ban{WAIT500}{CLICK:500,420}{WAIT900}d9a38ng ca61p ", "ban\u23ceđẳng cấp ", 90),
+]
+VSCODE_UI_CLICK = [("click-end", "vni", "xin ba{WAIT500}{CLICK:600,106}{WAIT600}5 ", "xin bạ ", 90), ("click-end-late", "vni", "xin ba{WAIT1500}{CLICK:600,106}{WAIT350}5 nha1 ", "xin bạ nhá ", 90)]
 VSCODE_UI_EXT = {
     "package.json": json.dumps({
         "name": "gtvlab", "version": "0.0.1", "publisher": "gtvlab", "engines": {"vscode": "^1.80.0"}, "main": "./ext.js",
@@ -3457,7 +3521,7 @@ VSCODE_UI_EXT = {
 const at = n => path.join(__dirname, n);
 exports.activate = ctx => {
   let panel = null, seen = '';
-  const html = `<!doctype html><body style="font:16px sans-serif">
+  const html = `<!doctype html><body style="font:16px sans-serif;min-height:92vh">
 <textarea id=ta rows=3 cols=50></textarea>
 <div id=ce contenteditable=true style="border:1px solid #888;min-height:40px"></div>
 <div id=pt contenteditable="plaintext-only" style="border:1px solid #888;min-height:40px;white-space:pre-wrap"></div>
@@ -3465,12 +3529,20 @@ exports.activate = ctx => {
 const v = acquireVsCodeApi(), g = i => document.getElementById(i);
 const nl = String.fromCharCode(10), clean = s => { while (s.endsWith(nl)) s = s.slice(0, -1); return s.split(String.fromCharCode(160)).join(' '); };
 const val = e => e.id === 'ta' ? e.value : clean(e.innerText);
-let cur = null;
-const send = () => cur && v.postMessage({text: val(cur)});
+let cur = null, sent = '';
+const send = () => cur && v.postMessage({text: sent + val(cur)});
+const empty = () => { if (cur.id === 'ta') cur.value = ''; else cur.textContent = ''; };
+// Khoảng trống của trang là nút gửi: ô chat vẫn giữ focus, trang lấy chữ đi rồi tự xoá trắng ô bằng script.
+addEventListener('mousedown', e => {
+  if (!cur || e.target.closest('#ta, #ce, #pt')) return;
+  e.preventDefault();
+  const t = val(cur);
+  setTimeout(() => { sent += t + '\\u23ce'; empty(); send(); }, 4);
+});
 for (const i of ['ta', 'ce', 'pt']) g(i).addEventListener('input', send);
 addEventListener('message', m => {
-  cur = g(m.data.kind);
-  if (cur.id === 'ta') cur.value = ''; else cur.textContent = '';
+  cur = g(m.data.kind); sent = '';
+  empty();
   window.focus(); cur.focus(); send();
   setTimeout(() => v.postMessage({ready: m.data.n, focus: document.hasFocus() && document.activeElement === cur}), 150);
 });
@@ -3559,7 +3631,7 @@ def run_vscode_ui(only=None, tag=None):
             if kind in ("find",):
                 sh(["open", "-a", VSCODE, str(work / "a.txt")])      # ⌘F cần một trình soạn thảo đang mở
                 time.sleep(2)
-            for name, method, keys, expect, ms in VSCODE_UI_TESTS:
+            for name, method, keys, expect, ms in VSCODE_UI_TESTS + (VSCODE_UI_SEND if kind in ("ta", "ce", "pt") else []) + (VSCODE_UI_CLICK if kind == "ta" else []):
                 if only and name not in only:
                     continue
                 r = {"terminal": f"{app}-{kind}", "style": "-", "test": name, "expect": expect}
@@ -3632,7 +3704,9 @@ def run_race(bid, out_file, ready):
 def run_deaf():
     """Ô vừa mở, đang bận 0,3 giây đúng lúc chế độ V/E hay nguồn gõ đổi: macOS bỏ qua bước mở phiên nhập, biểu tượng hiện V mà gõ ra số tới khi ô mất focus (tìm ra 27/12/2026).
     GTV phải tự nối lại trong chưa đầy hai giây, trước khi có phím nào được gõ. `toggle`: GTV tự đổi chế độ; `outside`: một công cụ chọn; `from-abc`: ứng dụng mở lúc máy ở ABC rồi một
-    công cụ chọn GTV; `own`: GTV tự về từ ABC (như sau khi mở khoá máy), ô không bận — phải gắn được ngay."""
+    công cụ chọn GTV; `own`: GTV tự về từ ABC (như sau khi mở khoá máy), ô không bận — phải gắn được ngay.
+    `restart*` (`DEAF_WAYS`): GTV khởi động lại — như lúc nó tự cập nhật — khi ô đã có phiên với nó: ngay dưới tay, lúc ứng dụng ở phía sau, nhiều lần liền,
+    hay kèm một vòng qua ABC. (28/12/2026: ứng dụng của người dùng gõ ra số mãi sau nhiều lần GTV bị khởi động lại.)"""
     out, file, d = [], L / "deaf.txt", "com.gtv.inputmethod.GTV"
     exe = str(FIELD_APP / "Contents/MacOS/field")
 
@@ -3663,7 +3737,7 @@ def run_deaf():
 
     configure("vni", "auto")
     for i in range(int(os.environ.get("DEAF_REPEAT", "8"))):
-        for way in ("toggle", "outside", "from-abc", "own"):
+        for way in os.environ.get("DEAF_WAYS", "toggle outside from-abc own").split():
             r = {"terminal": "deaf", "style": "-", "test": f"{way}-r{i + 1}", "expect": "á"}
             try:
                 mark = log_mark()
@@ -3678,6 +3752,24 @@ def run_deaf():
                     time.sleep(0.4)
                     drv(FIELD_ID, "x", 40)
                     inside("enter")
+                elif way.startswith("restart"):
+                    fresh(f"{d}.vi")
+                    drv(FIELD_ID, "x", 40)
+                    time.sleep(0.3)
+                    for _ in range(12 if way == "restart-many" else 1):
+                        if way == "restart-away":
+                            sh(["open", "-a", "Finder"])
+                            time.sleep(0.6)
+                        if way == "restart-abc":
+                            sh([str(L / "is"), "select", "com.apple.keylayout.ABC"])
+                            time.sleep(0.3)
+                        sh(["pkill", "-x", "GTVInput"])
+                        time.sleep(0.9)
+                        if way == "restart-abc":
+                            sh([str(L / "is"), "select", f"{d}.vi"])
+                    if way == "restart-away":
+                        sh(["open", str(FIELD_APP)])
+                        time.sleep(0.6)
                 else:
                     fresh(f"{d}.vi")
                     drv(FIELD_ID, "x", 40)
