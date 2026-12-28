@@ -88,6 +88,8 @@ GUARDS = [
      [("*upper*", "upper-*")], 60),
     ("Java (Burp Suite): lùi về từ vừa gõ rồi bấm phím dấu ngay (tự tìm ra 2026-12-27)",
      [("swingattach*", "caret-left*")], 7),
+    ("Bấm sang ô khác, hay bấm nút gửi, lúc từ còn dở rồi gõ ngay: từ đầu nằm nguyên phím, mất chữ hay thừa chữ (tự tìm ra 2026-12-28)",
+     [("*forms*", "forms-away*"), ("*forms*", "forms-send*")], 40),
     ("Ứng dụng GTK, SDL 3, Tk, Emacs: gõ thẳng, không gạch chân (2026-12-26)",
      [("gtk*", "*"), ("sdl3*", "*"), ("tk*", "*"), ("emacs*", "*")], 130),
 ]
