@@ -66,7 +66,7 @@ final class CodeMirror5Tests: XCTestCase {
         var erased = 0, backs = 0, shown = 0
         for seed in 1...n {
             var d = Dice(s: UInt64(seed) &* 0x9E3779B97F4A7C15 | 1); let m: InputMethod = d.next(3) == 0 ? .telex : .vni
-            let vni = ["xin ", "cha2o ", "ba5n ", "tie61ng ", "d9i ", "u72 ", "hoa2", "la1", "a1 "], telex = ["xin ", "chaof ", "banj ", "tieengs ", "ddi ", "uwf ", "hoaf", "las", "as "]
+            let vni = ["xin ", "? ", ", ", "cha2o ", "ba5n ", "tie61ng ", "d9i ", "u72 ", "hoa2", "la1", "a1 "], telex = ["xin ", "? ", ", ", "chaof ", "banj ", "tieengs ", "ddi ", "uwf ", "hoaf", "las", "as "]
             var script = ""
             for _ in 0..<(8 + d.next(10)) {
                 switch d.next(12) {
@@ -76,11 +76,13 @@ final class CodeMirror5Tests: XCTestCase {
                 case 5: script += "⏎"
                 case 6: script += "✉"
                 case 7: script += "{\([300, 700, 1500][d.next(3)])}" + (m == .vni ? "a" : "e")
-                default: script += (m == .vni ? vni : telex)[d.next(9)]
+                default: script += (m == .vni ? vni : telex)[d.next(11)]
                 }
             }
             let caret: RestInsideAWordTests.Caret = [.shown, .hidden, .stuck][d.next(3)], chat = d.next(3) > 0
-            let f = NewMessageAfterARestTests.field(d.next(4) == 0 ? "cũ " : "", caret, chat: chat, editContext: !chat && d.next(4) == 0)
+            var f = NewMessageAfterARestTests.field(d.next(4) == 0 ? "cũ " : "", caret, chat: chat, editContext: !chat && d.next(4) == 0)
+            // (CKEditor 5: trình soạn tự làm ⌫ bằng script, chữ còn nguyên, chỉ trình duyệt là không được báo.)
+            f.quietErase = d.next(3) == 0
             let p = NewMessageAfterARestTests.play(m, [f], script, known: [0, 0.2, 1e9][d.next(3)], guesses: true, step: [55.0, 90, 140][d.next(3)], end: 900, pointer: d.next(2) == 0, cost: [0.0005, 0.004, 0.012][d.next(3)])
             if p.erasedByUs > 0 {
                 erased += 1
@@ -89,6 +91,16 @@ final class CodeMirror5Tests: XCTestCase {
         }
         print("không phải CodeMirror 5: \(n) phiên, \(backs) lần ⌫, tự làm ở \(erased) phiên")
         XCTAssertEqual(erased, 0)
+    }
+
+    /// … và chuỗi gõ thường ngày từng nhầm: bỏ dấu cách thừa, nghỉ một lúc, đặt dấu câu, gõ tiếp.
+    func testSpaceTakenBackBeforeAStop() {
+        for step in [70.0, 110, 220] { for cost in [0.001, 0.004, 0.012] { for rest in [400.0, 1000, 2500] { for (keys, want) in [("? la1⌫a1 ", "xin? lá "), (", cu5⌫u5 ", "xin, cụ "), ("h la1⌫a2 ", "xinh là ")] {
+            var f = NewMessageAfterARestTests.field(); f.quietErase = true
+            let p = NewMessageAfterARestTests.play(.vni, [f], "xin ⌫{\(Int(rest))}" + keys, guesses: true, step: step, end: 1200, cost: cost)
+            XCTAssertEqual(p.erasedByUs, 0, "xin ⌫ nghỉ \(rest) \(keys) mỗi \(step) ms, trang \(cost)")
+            XCTAssertEqual(p.texts[0], want, "xin ⌫ nghỉ \(rest) \(keys) mỗi \(step) ms, trang \(cost)")
+        } } } }
     }
 
     /// Mũi tên rồi phím dấu: không chữ nào được mọc thừa. (Con số nằm nguyên: chữ đứng trước con trỏ không còn trong ô, không cách nào sửa được.)
