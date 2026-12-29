@@ -43,7 +43,7 @@ private struct ChromiumCache {
 /// Bộ theo dõi ô nuốt phím, chạy trên mô hình bộ đệm của Chromium: ô nuốt phím (trang không báo gì) và ô thường (trang báo
 /// lại chữ thật sau mỗi phím).
 final class SwallowedKeysWatchTests: XCTestCase {
-    private var watch = SwallowedKeysWatch()
+    fileprivate var watch = SwallowedKeysWatch()
     private var cache = ChromiumCache()
     private var now = 50.0
     /// Ô thường: chữ thật và con trỏ thật của trang. nil: ô nuốt phím.
@@ -784,7 +784,7 @@ final class WtermPage: TextClient {
     var options = EngineOptions()
     /// Bật theo dõi (Helium); tắt: đường ô web như 1.15.4.
     var watching = true
-    private var watch = SwallowedKeysWatch()
+    fileprivate var watch = SwallowedKeysWatch()
     private var cache = ChromiumCache()
     private(set) var line = ""
     private(set) var lines: [String] = []
@@ -856,6 +856,152 @@ final class WtermPage: TextClient {
     /// Ô THƯỜNG người dùng vừa chuyển sang (cùng trang: bộ gõ không được gắn lại): giữ chữ, trang báo lại sau mỗi lần đổi. nil: đang ở
     /// terminal.
     private(set) var field: String?
+    /// Google Docs vừa tải ở Chromium: trang lấy ký tự ở keypress và không báo gì — bộ gõ thấy một ô trống nuốt phím, y như terminal —, tới khi nhận một chuỗi của bộ gõ dài hơn một
+    /// ký tự thì phơi cả đoạn văn ra (đo ở Helium, IME Lab 52452922261). `field`: chữ của đoạn văn, con trỏ ở cuối.
+    private(set) var docsClosed = false
+    private var docs = false
+    /// Số chữ của tài liệu đứng sau con trỏ (← →).
+    private var behind = 0
+    /// Số chữ đang bôi đen ngay sau con trỏ (⇧←): gõ gì vào thì trang thay chúng bằng nó.
+    private var chosen = 0
+    /// Trang còn đang tải, đứng hình: mọi thứ gửi tới nằm xếp hàng, câu hỏi của bộ gõ không được trả lời. (Chỉ cho Docs.)
+    var frozen = false {
+        didSet {
+            guard !frozen else { return }
+            let work = backlog
+            backlog = []
+            work.forEach { $0() }
+        }
+    }
+    private var backlog: [() -> Void] = []
+    /// Trang chậm: mỗi phím nó bận ngần này giây, mọi thứ gửi tới sau thì xếp hàng. (Chỉ cho Docs.)
+    var cost = 0.0
+    /// Câu trả lời sau một lần đợi lâu chưa nói lên gì.
+    var unsureAfterStall = false
+    private var queue: [() -> Void] = []
+    private var busyUntil = 0.0
+    private func deliver(cost: Double = 0, _ work: @escaping () -> Void) {
+        if frozen { return backlog.append(work) }
+        guard cost > 0 || !queue.isEmpty else { return work() }
+        queue.append(work)
+        busyUntil = max(busyUntil, now) + cost
+        timers.append((busyUntil, { [weak self] in if let self, !self.queue.isEmpty { self.queue.removeFirst()() } }))
+    }
+    /// Câu hỏi đồng bộ đứng chờ tới khi trang làm xong mọi thứ đã gửi.
+    private func drain() {
+        guard !queue.isEmpty else { return }
+        now = max(now, busyUntil)
+        while !queue.isEmpty { queue.removeFirst()() }
+    }
+    /// Chuỗi của một lần nhập kèm vùng tới trang của Docs. Lúc còn giấu chữ, trong ô chỉ có dấu "_": thay (0, 1) là thay ký tự ngay trước con trỏ của tài liệu; vùng khác thì trang bỏ lần
+    /// nhập, rồi cho ô mất focus và lấy lại ngay.
+    private func replaceInDocs(location: Int, length: Int, with t: String, between: Bool) {
+        let text = t.filter { $0 != "\u{E000}" }
+        if docsClosed {
+            if location == 0, length == 1, field!.count > behind || chosen > 0 {
+                let at = field!.index(field!.endIndex, offsetBy: -behind)
+                if chosen > 0 {
+                    field!.replaceSubrange(at..<field!.index(at, offsetBy: chosen), with: text)
+                    (behind, chosen) = (behind - chosen, 0)
+                } else {
+                    field!.replaceSubrange(field!.index(before: at)..<at, with: text)
+                }
+                seen.append(field!)
+            } else if location == 0, length == 1 { field!.insert(contentsOf: text, at: field!.index(field!.endIndex, offsetBy: -behind)); seen.append(field!) }
+            // (Trong lúc xử lý một phím thì trang đặt lại dấu "_" mà trình duyệt không được báo: bộ đệm vẫn là chữ đoán — hàng docs-first-telex, IME Lab 52466546002.)
+            if between || location > 0 || length != 1 {
+                cache.report("_", caret: 1)
+                cache.anchor = 1
+            }
+            return
+        }
+        var old = Array(field!.utf16)
+        guard location <= old.count else { return }
+        old.replaceSubrange(location..<min(old.count, location + length), with: Array(text.utf16))
+        field = String(decoding: old, as: UTF16.self)
+        report()
+    }
+    /// Đang giao cho trang những gì của một phím.
+    private var inEvent = false
+    /// Như `ClientAdapter.replaceInWindow`: mỗi lần một ký tự trước con trỏ của tài liệu.
+    func replaceInWindow(deleting count: Int, with text: String) -> Bool {
+        guard docs, field != nil else { return false }
+        if count == 0, text.utf16.count == 1 { insertText(text); return true }
+        if watching { watch.gaveInWindow(text, deleting: count) }
+        if inKey { ranged.append(("", .max)) }
+        let between = !inKey
+        for part in Array(repeating: "\u{E000}", count: max(0, count - 1)) + [text.isEmpty ? "\u{E000}" : text] {
+            deliver { self.replaceInDocs(location: 0, length: count == 0 ? 0 : 1, with: part, between: between) }
+        }
+        return true
+    }
+    var webIsWindow: Bool { watching && watch.placeholder }
+    var webLedgerMark: (epoch: Int, at: Int)? { watching ? watch.ledgerMark : nil }
+    func webLedger(since mark: (epoch: Int, at: Int)) -> String? { watching ? watch.ledger(since: mark) : nil }
+    /// Trình duyệt thật (`InputController.probeWindow`): hỏi xem ô là terminal hay Docs. (Ô nhập của terminal, ô thường: Blink bỏ lần nhập ngoài vùng.)
+    var browser = true
+    private(set) var probes = 0
+    var probeAnswers = 0.0
+    private func probeWindow() {
+        watch.probed()
+        probes += 1
+        // (Trang nhả focus rồi lấy lại, trình duyệt được báo sau chừng này giây: đo ở Helium, 17–57 ms.)
+        if docs { deliver { self.schedule(after: self.probeAnswers) { [weak self] in if let self, self.docsClosed { self.cache.report("_", caret: 1); self.cache.anchor = 1 } } } }
+        let serial = recheckSerial
+        schedule(after: 0.001) { [weak self] in
+            guard let self, self.recheckSerial == serial else { return }
+            _ = self.settle(looking: false)
+            self.schedule(after: 0.004) { [weak self] in
+                guard let self, self.recheckSerial == serial else { return }
+                self.lookAtField()
+            }
+        }
+    }
+    /// Hỏi ngay sau chữ đầu tiên (`InputController.askEarly`). Docs trả lời làm hai nhịp: "_\0", rồi mới tới "_" (đo ở Helium: 10–21 ms).
+    private(set) var asks = 0
+    /// Con trỏ đứng đúng chỗ của một tab Docs vừa mở đã gặp (`DocsPlaces` của GTVInput): chỉ ở đó mới hỏi sớm.
+    var knownDocsPlace = false
+    private func askEarly() {
+        let serial = recheckSerial
+        schedule(after: 0.001) { [weak self] in
+            guard let self, self.recheckSerial == serial, !self.session.webRepairPending, self.watch.mayAsk else { return }
+            self.watch.asked(at: self.now)
+            self.asks += 1
+            guard self.docs else { return }
+            self.deliver {
+                self.schedule(after: 0.004) { [weak self] in if let self, self.docsClosed { self.cache.report("_\0", caret: 2); self.cache.anchor = 2 } }
+                self.schedule(after: 0.018) { [weak self] in if let self, self.docsClosed { self.cache.report("_", caret: 1); self.cache.anchor = 1 } }
+            }
+        }
+    }
+    func webLookAgain() { if docs { lookAtField() } }
+    private func lookAtField() {
+        let proof = watch.recheck(caret: cache.caret, now: now, read: { self.cache.read($0, $1) })
+        if proof, browser, watch.mayProbe {
+            if let wait = watch.answerDue(at: now) {
+                let serial = recheckSerial
+                return schedule(after: wait) { [weak self] in
+                    guard let self, self.recheckSerial == serial, self.session.webRepairPending || self.watch.mayTurn else { return }
+                    self.lookAtField()
+                }
+            }
+            if !watch.unanswered || cost > 0 { return probeWindow() }
+            watch.probed()
+        }
+        if watch.window, !session.webRepairPending { session.webBecomesWindow(self) }
+        guard session.webRepairPending else { return }
+        if watch.pageReported || watch.keepsText { session.cancelWebRepair() }
+        guard proof, !needsKey, session.repairWebWord(self) != nil else { return }
+        repairs += 1
+        lookForKept()
+    }
+    func openDocs(_ text: String = "") {
+        (field, docsClosed, docs, behind, chosen) = (text, true, true, 0, 0)
+        cache.report("", caret: 0)
+        cache.anchor = 0
+    }
+    /// Chữ người dùng thấy trong tài liệu sau mỗi lần đổi.
+    private(set) var seen: [String] = []
     /// Ô thường: ký tự gõ bằng phím có được nhận không (ô số lọc ở keypress — chữ bộ gõ đưa thì ô ấy vẫn nhận), và giới hạn độ dài.
     var accepts: (Character) -> Bool = { _ in true }
     var maxLength = Int.max
@@ -871,9 +1017,10 @@ final class WtermPage: TextClient {
     /// Có một click mà phím kế tiếp là phím đầu tiên biết tới (sổ phím, chuột đã dời).
     private var clicked = false
     private func report() {
-        guard !silentReports else { return }
-        cache.report(field!, caret: field!.utf16.count)
-        cache.anchor = field!.utf16.count
+        seen.append(field!)
+        guard !silentReports, !docsClosed else { return }
+        cache.report(field!, caret: field!.utf16.count - behind)
+        cache.anchor = field!.utf16.count - behind
     }
     /// Trang vừa đứng hình: nó vẫn nhận mọi thứ đúng thứ tự, mà báo cáo của nó chưa tới trình duyệt.
     var silentReports = false
@@ -882,16 +1029,49 @@ final class WtermPage: TextClient {
     /// Ô thường đang có gì lúc ⏎ tới nó.
     private(set) var fieldAtReturn: String?
     /// Đưa `t` vào cuối ô thường (con trỏ luôn ở cuối); `byKey`: qua keypress.
-    private func put(_ t: String, byKey: Bool) {
+    private func put(_ typed: String, byKey: Bool) {
+        guard docs else { return receive(typed, byKey: byKey, inEvent: inEvent) }
+        let event = inEvent
+        deliver { self.receive(typed, byKey: byKey, inEvent: event) }
+    }
+    private func receive(_ typed: String, byKey: Bool, inEvent: Bool) {
+        if chosen > 0 {
+            let at = field!.index(field!.endIndex, offsetBy: -behind)
+            field!.removeSubrange(at..<field!.index(at, offsetBy: chosen))
+            (behind, chosen) = (behind - chosen, 0)
+        }
+        // Trang lọc vùng dùng riêng, giữ DEL. Chuỗi dài đi cùng một phím thì phơi cả đoạn văn ra; giữa hai phím thì chỉ đặt lại dấu "_", và lần này trình duyệt được báo.
+        let t = docs ? typed.filter { $0 != "\u{E000}" } : typed
+        if docsClosed, byKey || typed.utf16.count > 1 {
+            if inEvent, typed.utf16.count > 1 {
+                // Trình duyệt được báo chính chuỗi ấy trước (dấu "_" rồi tới nó), rồi mới tới cả đoạn văn — mà lần sau chỉ khi con trỏ của đoạn văn là một con số KHÁC: từ mới có một
+                // chữ ở đầu đoạn thì hai con số trùng nhau, và trình duyệt không được báo gì thêm (đo ở Helium trên macOS 27, 29/12/2026: hàng docs-capital).
+                docsClosed = false
+                cache.report("_" + typed, caret: 1 + typed.utf16.count)
+                cache.anchor = 1 + typed.utf16.count
+                field!.insert(contentsOf: t, at: field!.index(field!.endIndex, offsetBy: -behind))
+                if field!.utf16.count - behind == 1 + typed.utf16.count { seen.append(field!) } else { report() }
+                return
+            } else {
+                let at = field!.index(field!.endIndex, offsetBy: -behind)
+                field!.insert(contentsOf: t, at: at)
+                seen.append(field!)
+                if !byKey {
+                    cache.report("_", caret: 1)
+                    cache.anchor = 1
+                }
+                return
+            }
+        }
         let room = max(0, maxLength - field!.utf16.count)
         let taken = String(decoding: Array((byKey ? t.filter(accepts) : t).utf16).prefix(room), as: UTF16.self)
         guard !taken.isEmpty else { return }        // không đổi gì thì trang không báo gì
-        field! += taken
+        field!.insert(contentsOf: taken, at: field!.index(field!.endIndex, offsetBy: -behind))
         report()
     }
 
     func insertText(_ t: String) {
-        cache.guess(t, swallowing: field == nil)
+        cache.guess(t, swallowing: field == nil || docsClosed)
         if inKey {
             plain += t
             parts.append(t)
@@ -901,6 +1081,13 @@ final class WtermPage: TextClient {
         }
     }
     func replaceText(location: Int, length: Int, with t: String) {
+        if docs, field != nil {
+            let between = !inKey
+            if inKey { ranged.append((t, .max)) }
+            if watching { watch.replaced(at: location, length: length, with: t) }
+            deliver { self.replaceInDocs(location: location, length: length, with: t, between: between) }
+            return
+        }
         if var old = field.map({ Array($0.utf16) }) {
             guard location <= old.count else { return }     // vùng ngoài chữ của ô: Blink bỏ cả lần thay
             old.replaceSubrange(location..<min(old.count, location + length), with: Array(t.utf16))
@@ -939,19 +1126,22 @@ final class WtermPage: TextClient {
     func setMarkedText(_ t: String) { XCTFail("không gạch chân ở ô web") }
     func currentTime() -> Double { now }
     func schedule(after delay: Double, _ work: @escaping () -> Void) { timers.append((now + delay, work)) }
-    func settle() -> Bool {
-        guard !silentReports || answersFirst else { return false }          // (đang đứng hình thì nó cũng chưa trả lời)
+    func settle() -> Bool { settle(looking: true) }
+    private func settle(looking: Bool) -> Bool {
+        guard !silentReports || answersFirst, !frozen else { return false }          // (đang đứng hình thì nó cũng chưa trả lời)
+        let asked = now
+        drain()
         _ = ask(0) { 0 }
+        // (Như `PageQueue`: câu hỏi phải đợi lâu thì có khi trang mới xử lý được nửa chừng — chưa tính là rào.)
+        if unsureAfterStall, now - asked > 0.05 { return true }
         watch.settled(at: now)
-        if watching, session.webRepairPending {
+        if browser, watching, knownDocsPlace, !session.webRepairPending, watch.mayAsk { askEarly() }
+        if looking, watching, session.webRepairPending || (browser && watch.mayTurn) {
             // Như InputController (`swallowBarrierAnswered`): một nhịp sau rào, xem lại bộ đệm — có bằng chứng thì sửa từ ngay.
             let serial = recheckSerial
             schedule(after: 0.004) { [weak self] in
-                guard let self, self.recheckSerial == serial, self.session.webRepairPending else { return }
-                let proof = self.watch.recheck(caret: self.cache.caret, now: self.now, read: { self.cache.read($0, $1) })
-                if self.watch.pageReported || self.watch.keepsText { self.session.cancelWebRepair() }
-                guard proof, !self.needsKey, self.session.repairWebWord(self) != nil else { return }
-                self.repairs += 1
+                guard let self, self.recheckSerial == serial, self.session.webRepairPending || self.watch.mayTurn else { return }
+                self.lookAtField()
             }
         }
         return true
@@ -965,7 +1155,7 @@ final class WtermPage: TextClient {
     private(set) var undecidedEdits = 0
     func webTerminal(typedBefore: Bool, atWordStart: Bool) -> Bool? {
         guard watching else { return false }
-        if atWordStart { return webCrowdedTerminal ? true : watch.plausible || hidden ? nil : false }
+        if atWordStart { return webCrowdedTerminal || watch.window ? true : watch.plausible || hidden ? nil : false }
         var answer = watch.verdict(typedBefore: typedBefore, caretUnmoved: unmoved || hidden)
         if lands, answer != true, typedBefore, plain.isEmpty, watch.landable(caretUnmoved: unmoved && !hidden) {
             if let landed = landsElsewhere() { answer = landed }
@@ -994,7 +1184,7 @@ final class WtermPage: TextClient {
     var lands = false
     var webSwallowsNow: Bool { lands && watching && watch.provenNow }
     var webHoldsText: Bool {
-        !watching || watch.keepsText || !(watch.plausible || watch.keepsSome || watch.hasOwnMarks || watch.proven || watch.drawsItself)
+        !watching || watch.keepsText || !(watch.plausible || watch.keepsSome || watch.hasOwnMarks || watch.proven || watch.drawsItself || watch.misleads)
     }
     func webMayEatKeys(typedBefore: Bool) -> Bool { watching && !watch.keepsText && (watch.plausible || hidden || !typedBefore) }
     /// Trình duyệt không có chỗ con trỏ cho ô (`ClientAdapter.swallowCaretHidden`).
@@ -1071,11 +1261,16 @@ final class WtermPage: TextClient {
             reference = settledLongAgo || lastKeyAt.map { now - $0 >= 0.3 } ?? true
             lastKeyAt = now
             if let stained = watch.takeStained() {
+                if !cleanKept(proven: true) {
                 let clean = watch.cleaned(stained)
                 cleanups += 1
                 replaceText(location: 0, length: stained.utf16.count, with: clean)
                 session.webFieldCleaned(clean, from: stained)
+                }
+            } else {
+                cleanKept()
             }
+            if watch.window, !session.webRepairPending { session.webBecomesWindow(self) }
             let lastChance = keepsFocus                 // ⏎, ⌫
             // (Như `InputController`: phím ra chữ mà từ còn nguyên văn thì hỏi thẳng chỗ chèn.)
             let landed = lands && !keepsFocus && session.webRepairPending && !watch.swallowed && watch.landable(caretUnmoved: unmoved && !hidden)
@@ -1085,26 +1280,54 @@ final class WtermPage: TextClient {
             if watch.pageReported || watch.keepsText { session.cancelWebRepair() }
             if watch.plausible || hidden, !session.webTerminal { session.recheckWebTerminal() }
             let leaves = session.webTerminal && watch.showsPlainText
-            if watch.plausible || hidden || (session.webTerminal && !leaves) || session.webTerminalIsUndecided { style = .inlineKeyed }
+            if watch.plausible || hidden || (session.webTerminal && !leaves) || session.webTerminalIsUndecided { style = watch.placeholder ? .window : watch.wasWindow ? nil : .inlineKeyed }
         }
         session.keyPressedAt = now
-        let handled = session.handle(k, self, options: options, forceMarked: false, gap: clicked ? .bypassed : .none, legacy: bytes,
+        var handled = session.handle(k, self, options: options, forceMarked: false, gap: clicked ? .bypassed : .none, legacy: bytes,
                                      web: true, webTerminalStyle: style)
         clicked = false
+        // (Như `InputController`: từ đầu tiên vừa hết thì ký tự ngăn cách làm trang phơi cả đoạn văn ra, và phím kế tiếp bắt đầu như sau một cú click.)
+        if docs, watching, !handled, style == .window, watch.known, watch.openable, session.webTerminalBetweenWords, bytes.unicodeScalars.count == 1, (0x20..<0x7F).contains(bytes.unicodeScalars.first!.value) {
+            session.webWindowOpened()
+            insertText(bytes + EditWindow.eraser)
+            watch.windowOpened()
+            (handled, clicked) = (true, true)
+        }
         inKey = false
+        inEvent = true
+        defer { inEvent = false }
         if session.webTerminal { terminalKeys += 1 }
         let printable = bytes.unicodeScalars.count == 1 && bytes.unicodeScalars.first!.value >= 0x20
             && bytes.unicodeScalars.first!.value != 0x7f
         for r in ranged where r.location <= 1 { print(ranged: r.text) }     // ImeCommitText có vùng: tới trang ngay
+        if docs, cost > 0 { deliver(cost: cost) {} }            // (keydown)
         if field != nil {
-            if !handled, printable { cache.guess(bytes, swallowing: false) }
+            if !handled, printable { cache.guess(bytes, swallowing: docsClosed) }
             let whole = plain + (!handled && printable ? bytes : "")
             if !whole.isEmpty { put(whole, byKey: whole.utf16.count == 1) }
-            if !handled, bytes == "\u{7f}", !field!.isEmpty {
+            if !handled, bytes == "\u{7f}", docs {
+                deliver {
+                    guard self.field!.count > self.behind else { return }
+                    self.field!.remove(at: self.field!.index(self.field!.endIndex, offsetBy: -self.behind - 1))
+                    self.report()
+                }
+            } else if !handled, bytes == "\u{7f}", !field!.isEmpty {
                 field!.removeLast()
                 report()
             }
             if !handled, bytes == "\r" { fieldAtReturn = field }
+            if !handled, docs, arrow {
+                deliver {
+                    (self.behind, self.chosen) = (bytes.hasSuffix("D") ? min(self.behind + 1, self.field!.count) : max(self.behind - 1, 0), 0)
+                    self.report()
+                }
+            }
+            if !handled, docs, bytes == "⇧←" {
+                deliver {
+                    if self.behind < self.field!.count { (self.behind, self.chosen) = (self.behind + 1, self.chosen + 1) }
+                    if !self.docsClosed { self.report() }
+                }
+            }
         } else if xterm {
             let whole = plain + (!handled && printable ? bytes : "")
             if !handled, printable { cache.guess(bytes) }
@@ -1145,7 +1368,8 @@ final class WtermPage: TextClient {
         let text = plain + (handled ? "" : typed ?? "")
         let inserted = text.isEmpty ? nil : text
         watch.keyEnded(inserted: inserted, parts: parts + (handled ? [] : [typed ?? ""]), keepsFocus: keepsFocus, transparent: !ranged.isEmpty || (handled && typed != nil) || arrow,
-                       enter: bytes == "\r", passed: !handled)
+                       enter: bytes == "\r", passed: !handled, arrow: arrow, leftwards: arrow && bytes.hasSuffix("D"))
+        if watch.mayKeep || watch.mayHide { lookForKept() }
         if inserted != nil || !ranged.isEmpty, session.webRepairPending {
             // Như InputController: rào sau ký tự vừa gõ, rồi xem lại bộ đệm — có bằng chứng thì sửa từ ngay.
             let serial = recheckSerial
@@ -1162,6 +1386,34 @@ final class WtermPage: TextClient {
         if watching { watch.focusMayHaveMoved() }
         app(text)
         kept = ""
+    }
+
+    /// Như `InputController.cleanKept`, `lookForKept`.
+    @discardableResult
+    private func cleanKept(proven: Bool = false) -> Bool {
+        guard watching, !inEvent || !docsClosed, proven || watch.mayKeep || watch.mayHide, let kept = watch.kept(caret: cache.caret, now: now, proven: proven, read: { self.cache.read($0, $1) }) else { return false }
+        if field == nil { XCTFail("terminal trong trang bị coi là ô giữ chữ: \(kept)") }
+        cleanups += 1
+        let clean = session.webPaid(kept.clean, from: kept.dirty)
+        let at = kept.at, old = Array(kept.dirty.utf16), new = Array(clean.utf16)
+        let same = zip(old, new).prefix { $0 == $1 }.count
+        if kept.inWindow {
+            if old.count > same { _ = replaceInWindow(deleting: old.count - same, with: String(decoding: new[same...], as: UTF16.self)) }
+            return true
+        }
+        replaceText(location: at + same, length: old.count - same, with: String(decoding: new[same...], as: UTF16.self))
+        session.webFieldCleaned(clean, from: kept.dirty, at: at)
+        return true
+    }
+    private func lookForKept(_ step: Int = 0) {
+        let looks = watch.mayKeep ? [0.002, 0.004, 0.007, 0.011, 0.016, 0.024, 0.04, 0.07, 0.12, 0.25, 0.5, 1] : [0.012, 0.045, 0.14]
+        guard step < looks.count, watch.mayKeep || watch.mayHide else { return }
+        let serial = recheckSerial
+        schedule(after: looks[step] - (step > 0 ? looks[step - 1] : 0)) { [weak self] in
+            guard let self, self.recheckSerial == serial, !self.cleanKept() else { return }
+            if self.watch.holdsPlace(caret: self.cache.caret, read: { self.cache.read($0, $1) }) { _ = self.settle() }
+            self.lookForKept(step + 1)
+        }
     }
 
     func pause(_ ms: Double) { tick(ms) }
@@ -1209,7 +1461,7 @@ final class WtermPage: TextClient {
 
     func type(_ keys: String, ms: Double = 90) { timed(keys.map { ($0, ms) }) }
     /// Every key with its own pause before it.
-    func timed(_ keys: [(Character, Double)]) {
+    func timed(_ keys: [(Character, Double)], rest: Bool = true) {
         for (k, ms) in keys {
             switch k {
             case "⌫": key(.backspace, bytes: "\u{7f}", keepsFocus: true, ms: ms)
@@ -1218,11 +1470,12 @@ final class WtermPage: TextClient {
             case "←": key(.char(Session.leftArrow), bytes: "\u{1b}[D", arrow: true, ms: ms)
             case "→": key(.char(Session.rightArrow), bytes: "\u{1b}[C", arrow: true, ms: ms)
             case "⎘": paste("dán", ms: ms)
+            case "⇤": key(.other, bytes: "⇧←", ms: ms)
             case "☞": clicked = true                    // tới giờ bộ gõ mới biết có cú click (nó đã xảy ra từ trước)
             default: key(.char(k), bytes: String(k), ms: ms)
             }
         }
-        guard !lump else { return }
+        guard !lump, rest else { return }
         tick(200)
         readChunk()
     }
@@ -1230,6 +1483,160 @@ final class WtermPage: TextClient {
 
 /// Gõ vào trang kiểu fx.sh qua phiên gõ thật.
 final class WebPageTerminalTests: XCTestCase {
+    /// Google Docs vừa tải ở Chromium: từ đầu tiên đúng, không ký tự lạ nào nằm lại, dù mọi thứ bộ gõ thấy đều giống một terminal. (Tới 1.21.0: "d9xđẳng", "xin cu5␡␡ụ".)
+    func testDocsJustLoadedInChromium() {
+        for start in ["", "Mở đầu. "] {
+            for ms in [110.0, 60, 30] {
+                for lands in [true, false] {
+                    for (m, keys, want) in [(InputMethod.vni, "d9a38ng ca61p ", "đẳng cấp "), (.vni, "a1 o6ng u7 ", "á ông ư "), (.vni, "ban oi←←←5", "bạn oi"), (.vni, "cha oi←←←2o→→→ d9i ", "chào oi đi "), (.telex, "w tuw ", "ư tư "), (.vni, "cu5", "cụ"), (.vni, "xin cu5", "xin cụ"), (.vni, "D9", "Đ"), (.vni, "D9u1ng ro6i2 ", "Đúng rồi "), (.vni, "A1 anh ", "Á anh "), (.vni, "xin cha2o ba5n ", "xin chào bạn "),
+                                            (.vni, "to6i d9ang go4 tie61ng Vie65t ", "tôi đang gõ tiếng Việt "), (.vni, "tie61nj⌫g d9a38ng ", "tiếng đẳng "), (.vni, "xin cha2o⌫⌫a1 ", "xin chá "),
+                                            (.telex, "ddawngr caaps ", "đẳng cấp "), (.telex, "xin w tuw uwowcs ", "xin ư tư ước "), (.telex, "xin user class ok ", "xin user class ok ")] {
+                        let t = WtermPage(m)
+                        t.lands = lands
+                        t.place = (100, 100)
+                        t.visible = true
+                        t.openDocs(start)
+                        t.type(keys, ms: ms)
+                        t.pause(1500)
+                        XCTAssertEqual(t.field, start + want, "\(t.seen) \(keys) \(ms) ms, hỏi chỗ chèn \(lands)")
+                    }
+                }
+            }
+        }
+    }
+
+    /// Docs vừa tải, từ mới có đúng MỘT chữ ở đầu đoạn văn rồi tới phím dấu, và dừng tay ở đó: không phím nào tới để trang báo thêm, dấu vẫn phải ra ngay.
+    func testDocsOneLetterThenNothing() {
+        for (m, keys, want) in [(InputMethod.vni, "D9", "Đ"), (.vni, "d9", "đ"), (.vni, "a1", "á"), (.vni, "O7", "Ơ"), (.vni, "u7", "ư"), (.telex, "dd", "đ"), (.telex, "as", "á"), (.telex, "Oo", "Ô")] {
+            for start in ["", "x", "Mở đầu. "] {
+                for ms in [110.0, 60, 30] {
+                    let t = WtermPage(m)
+                    (t.lands, t.visible, t.place) = (true, true, (100, 100))
+                    t.openDocs(start)
+                    t.type(keys, ms: ms)            // (`type` chờ thêm 200 ms)
+                    XCTAssertEqual(t.field, start + want, "\(keys) \(ms) ms sau \(start.debugDescription): \(t.seen)")
+                    t.type("ng ", ms: ms)
+                    t.pause(1500)
+                    XCTAssertEqual(t.field, start + want + "ng ", "\(keys) \(ms) ms sau \(start.debugDescription), rồi \"ng \": \(t.seen)")
+                }
+            }
+        }
+    }
+
+    /// Docs còn đang tải: trang khựng giữa từ đầu tiên, phím dấu tới lúc chữ trước nó còn xếp hàng. `after`: khựng sau phím thứ mấy.
+    func testDocsStallsWhileLoading() {
+        for (m, keys, want) in [(InputMethod.vni, "to6i d9ang ", "tôi đang "), (.vni, "d9a38ng ca61p ", "đẳng cấp "), (.vni, "a1 o6ng ", "á ông "), (.vni, "nghie6ng qua3 ", "nghiêng quả "), (.vni, "Vie65t Nam ", "Việt Nam "),
+                                (.telex, "tooi ddang ", "tôi đang "), (.telex, "ddawngr caaps ", "đẳng cấp "), (.telex, "w tuw ", "ư tư "), (.vni, "lo71n lo72i ", "lớn lời "), (.telex, "lowns ", "lớn ")] {
+            for start in ["", "Mở đầu. "] {
+                for after in 0...9 {
+                    for (ms, stall, answers) in [(90.0, 260.0, 0.0), (60, 330, 0), (30, 260, 0), (110, 500, 0), (30, 100, 0), (90, 260, 0.02), (60, 330, 0.03), (30, 260, 0.045), (110, 330, 0.02), (17, 330, 0.02)] {
+                        for second in [0, 2, 5] {
+                            let t = WtermPage(m)
+                            (t.lands, t.visible, t.place) = (true, true, (100, 100))
+                            (t.probeAnswers, t.knownDocsPlace) = (answers, second == 5)
+                            t.openDocs(start)
+                            // `second`: khựng thêm một lần nữa, sau ngần ấy phím.
+                            var keys = keys.map { ($0, ms) }
+                            for n in [after, second] where n < keys.count && !(n == second && second == 0) {
+                                t.timed(Array(keys.prefix(n)), rest: false)
+                                keys.removeFirst(n)
+                                let count = min(keys.count, max(1, Int(stall / ms)))
+                                t.frozen = true
+                                t.timed(Array(keys.prefix(count)), rest: false)
+                                keys.removeFirst(count)
+                                t.frozen = false
+                            }
+                            t.timed(keys)
+                            t.pause(1500)
+                            XCTAssertEqual(t.field, start + want, "khựng \(stall) ms sau phím \(after), rồi sau \(second) phím nữa, nhịp \(ms) ms, sau \(start.debugDescription): \(t.seen)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Tab Docs vừa mở, trang không bận gì: từ đầu tiên ra dấu ngay, không con số nào lóe lên trong tài liệu — phím dấu tới sau chữ đầu tiên chừng một nhịp vẽ là đủ ("đẳng" từng ra "d9ẳng").
+    func testDocsFirstWordNeverShowsTheDigit() {
+        for (m, keys, want) in [(InputMethod.vni, "d9a38ng ca61p ", "đẳng cấp "), (.vni, "a1 o6ng ", "á ông "), (.vni, "D9a4 ", "Đã "), (.vni, "U7 ", "Ư "), (.telex, "ddawngr caaps ", "đẳng cấp "), (.telex, "as oong ", "á ông "),
+                                (.telex, "w tuw ", "ư tư "), (.vni, "xin cha2o ", "xin chào "), (.vni, "d9", "đ")] {
+            for start in ["", "Mở đầu. "] { for lands in [true, false] { for ms in [30.0, 45, 60, 75, 90, 110, 200, 600] {
+                let t = WtermPage(m)
+                (t.lands, t.visible, t.place, t.knownDocsPlace) = (lands, true, (100, 100), true)
+                t.openDocs(start)
+                t.type(keys, ms: ms)
+                t.pause(1500)
+                XCTAssertEqual(t.field, start + want, "nhịp \(ms) ms, sau \(start.debugDescription), xem chỗ chèn \(lands): \(t.seen)")
+                XCTAssertTrue(t.watch.sawPlace, "không nhận ra Docs")
+                // (Chỗ chưa gặp: không hỏi gì sớm, chữ cuối cùng vẫn đúng.)
+                let n = WtermPage(m)
+                (n.lands, n.visible, n.place) = (lands, true, (100, 100))
+                n.openDocs(start)
+                n.type(keys, ms: ms)
+                n.pause(1500)
+                XCTAssertEqual(n.field, start + want, "chỗ chưa gặp, nhịp \(ms) ms, sau \(start.debugDescription), xem chỗ chèn \(lands): \(n.seen)")
+                XCTAssertEqual(n.asks, 0)
+                let odd = t.seen.filter { s in s.contains("\u{7F}") || (m == .vni && s.dropFirst(start.count).contains(where: \.isNumber)) }
+                if ms >= 45 { XCTAssertEqual(odd, [], "\(keys) nhịp \(ms) ms, sau \(start.debugDescription), xem chỗ chèn \(lands): \(t.seen)") }
+            } } }
+        }
+    }
+
+    /// Trang khựng ngay ở chữ đầu tiên, chỗ chưa gặp lần nào, từ đầu chỉ có một chữ và dấu của nó: lần thay đi trước, phím sau mới có bằng chứng "ô nuốt phím" và chuỗi kiểu terminal theo sau.
+    /// Không còn chữ gõ thẳng nào trong sổ để nói đó là Docs — dấu "_" thì nói được. ("áx␡␡␡␡á" nằm lại trong tài liệu, Chrome, IME Lab 52543419522.)
+    func testDocsStallsAtTheFirstLetter() {
+        for (m, keys, want) in [(InputMethod.vni, "a1 o6ng u7 ", "á ông ư "), (.vni, "o6 ", "ô "), (.vni, "a1 ", "á "), (.telex, "as oong w ", "á ông ư "), (.vni, "U7 a2 ", "Ư à "), (.vni, "y1 ", "ý ")] {
+            // `next`: các phím bấm trong lúc trang đứng dồn lại, tới nối nhau cách chừng ấy mili giây.
+            for start in ["", "Mở đầu. "] { for next in stride(from: 12.0, through: 130, by: 3) { for stall in [0.09, 0.26, 0.4] { for (known, unsure) in [(false, true), (false, false), (true, false), (true, true)] {
+                let t = WtermPage(m)
+                (t.lands, t.visible, t.place, t.knownDocsPlace, t.unsureAfterStall) = (true, true, (100, 100), known, unsure)
+                t.openDocs(start)
+                t.cost = stall
+                t.timed([(keys.first!, 200)], rest: false)
+                t.cost = 0
+                t.timed(keys.dropFirst().enumerated().map { ($1, $0 < 2 ? next : 130) })
+                t.pause(2500)
+                XCTAssertEqual(t.field, start + want, "\(keys) trang đứng \(stall) giây ở chữ đầu, hai phím dồn cách \(next) ms, chỗ đã gặp \(known), sau \(start.debugDescription): \(t.seen.suffix(6))")
+            } } } }
+        }
+    }
+
+    /// Docs còn đang tải: phím nào trang cũng bận một lúc, nên nó luôn báo trễ hơn tay gõ vài phím. Không ký tự lạ nào được nằm lại.
+    func testDocsSlowWhileLoading() {
+        for (m, keys, want) in [(InputMethod.vni, "d9a38ng ca61p ", "đẳng cấp "), (.vni, "a1 o6ng u7 ", "á ông ư "), (.vni, "to6i d9ang ", "tôi đang "), (.vni, "tie61ng Vie65t o73 ", "tiếng Việt ở "), (.vni, "cu5", "cụ"),
+                                (.telex, "ddawngr caaps ", "đẳng cấp "), (.telex, "w tuw ddawngr ", "ư tư đẳng "), (.telex, "tooi ddang ", "tôi đang ")] {
+            for start in ["", "Mở đầu. "] {
+                for ms in [110.0, 80, 60, 30] {
+                    for cost in [0.02, 0.045, 0.06, 0.09] {
+                        let t = WtermPage(m)
+                        (t.lands, t.visible, t.place) = (true, true, (100, 100))
+                        t.openDocs(start)
+                        t.cost = cost
+                        t.type(keys, ms: ms)
+                        t.pause(2500)
+                        XCTAssertEqual(t.field, start + want, "trang bận \(cost) giây mỗi phím, nhịp \(ms) ms, sau \(start.debugDescription): \(t.seen)")
+                    }
+                }
+            }
+        }
+    }
+
+    /// Docs vừa tải, bôi đen chữ vừa gõ rồi gõ đè: chữ trình duyệt đoán quanh con trỏ không phải chữ đang ở đó. ("w" từng ra "ơ": "o" của "chao" còn nằm trong bộ đệm.)
+    func testDocsTypingOverASelection() {
+        for (m, before, over, want) in [(InputMethod.telex, "xin chao", "w tuw ", "xin ư tư "), (.telex, "xin chao", "ddawngr ", "xin đẳng "), (.vni, "xin chao", "d9a38ng ", "xin đẳng "), (.vni, "xin toto", "a1 ", "xin á ")] {
+            for ms in [110.0, 60, 30] {
+                for lands in [true, false] {
+                    let t = WtermPage(m)
+                    (t.lands, t.visible, t.place) = (lands, true, (100, 100))
+                    t.openDocs()
+                    t.type(before + "⇤⇤⇤⇤" + over, ms: ms)
+                    t.pause(1500)
+                    XCTAssertEqual(t.field, want, "\(before) ⇧←×4 \(over) \(ms) ms, hỏi chỗ chèn \(lands): \(t.seen)")
+                }
+            }
+        }
+    }
+
     /// Terminal của VS Code (không có con trỏ trên màn hình), từ đầu mở bằng chữ hoa, gõ nhầm một chữ rồi ⌫, rồi phím dấu và dừng tay: ⌫ mà chữ trong ô nhập ẩn còn nguyên là bằng
     /// chứng. Ô thường không cho biết con trỏ thì ⌫ xoá thật, và không bao giờ nhận ký tự xoá.
     func testBackspaceIgnoredByTheFieldIsProof() {

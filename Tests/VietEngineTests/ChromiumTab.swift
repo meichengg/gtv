@@ -28,7 +28,26 @@ final class ChromiumTab: TextClient {
     private static func sentenced(_ s: String) -> String { s.isEmpty ? s : s.prefix(1).uppercased() + s.dropFirst() }
     /// `breaks`: the box of an editor (ProseMirror, Lexical, Quill: 1; Slate: 2; measured in the real VS Code on 2026-12-28): empty, it still holds so many characters of its own, so it takes an edit that begins at its
     /// second or third letter too. The caret stays in front of what came in (ProseMirror, Quill) or goes behind it (`breaksAhead`: Lexical, Slate).
-    struct Field { var frame = false; var breaks = 0; var breaksAhead = false; var units: [UInt16] = []; var caret = 0; var x = 100.0, y = 500.0; var max = Int.max; var advance = false; var chat = false; var silentClear = true; var shrink = 0.0; var shape = Case.none; var hidden = false; var wrap = Int.max; var rewrite: ((String) -> String)?; var complete: ((String) -> String?)?; var tail = 0; var multi = false; var later: Double?; var onBlur = false; var slate = false; var trailing = false; var editContext = false; var pairs = false; var indent = ""; var jumps = false; var word: String?; var stuck = false }
+    struct Field { var frame = false; var breaks = 0; var breaksAhead = false; var units: [UInt16] = []; var caret = 0; var x = 100.0, y = 500.0; var max = Int.max; var advance = false; var chat = false; var silentClear = true; var shrink = 0.0; var shape = Case.none; var hidden = false; var wrap = Int.max; var rewrite: ((String) -> String)?; var complete: ((String) -> String?)?; var tail = 0; var multi = false; var later: Double?; var onBlur = false; var slate = false; var trailing = false; var editContext = false; var pairs = false; var indent = ""; var jumps = false; var word: String?; var stuck = false
+        /// CodeMirror 5 (HackMD, HedgeDoc): the text lives in the page's own document; the hidden box only holds what was typed since it was last emptied. The page handles ⌫ itself, at keydown: the last character of
+        /// the document goes, the box is emptied by script, and the browser is not told (IME Lab 52453036420: caret 3 at the next key).
+        var document: [UInt16]?; var mirrored: [UInt16] = []
+        /// How many units of the document stand behind its caret. An arrow key moves that caret, by script too, and the box is emptied.
+        var behind = 0
+        /// CKEditor 5: the page erases the character itself, by script; the text is all there, only the browser is not told (IME Lab 52466567333).
+        var quietErase = false
+        /// Characters nobody sees that the page puts in front of the caret of an empty box to carry its formatting (Google Sheets, TinyMCE: U+FEFF; CKEditor 5: seven U+2060), and takes out by script, untold, so long after the
+        /// last change (Sheets: 250 ms).
+        var filler = ""; var tidy = 0.25
+        /// Typing tests (Monkeytype: " "; 10fastfingers): a space ends the word, and the page puts the box back to this in the same event. The browser is told the result, never the word with its space.
+        var home: String?; var words: [String] = []
+        /// The grid of a spreadsheet: a character typed here opens the editor (the next field) and lands there.
+        var opens = false
+        /// The page cancels an insertion (what stands in the box, what is coming in): Monkeytype takes a replacement for more letters and refuses what would not fit on the line. The browser has
+        /// selected the replaced part by then, and it stays selected.
+        var refuses: ((String, String) -> Bool)?
+        /// It takes several composed letters out again and adds them one by one, and each of them is refused too.
+        var dropsComposed = false }
     var fields: [Field]
     var focus = 0
     let session = Session()
@@ -42,7 +61,7 @@ final class ChromiumTab: TextClient {
     private var fully = false
     func settleFully(anew: Bool) -> Bool { fully = true; defer { fully = false }; return settle() }
     /// Work of the page's own (painting, its timers) that begins `after` seconds from now and keeps it busy for `seconds`.
-    func noise(after: Double, seconds: Double) { schedule(after: after) { [unowned self] in work.append((now, seconds, {})) } }
+    func noise(after: Double, seconds: Double) { schedule(after: after) { [unowned self] in work.append((now, seconds, {}, nil)) } }
     var watching = true
     /// An empty field reports no caret (lab logs: 0–1 × 12) until the place of its first letter arrives.
     var emptyHides = false
@@ -67,7 +86,9 @@ final class ChromiumTab: TextClient {
         func raw(_ t: String) -> Bool { var last: Character = " "; for c in t { if c.isNumber, last.isLetter { return true }; last = c }; return false }
         return seen.filter { raw($0.text) && !raw(texts[$0.field]) }.count
     }
-    private var work: [(arrive: Double, cost: Double, run: () -> Void)] = []
+    /// A ranged replacement is one task of the page, but the browser hears of the selection as it begins, and of the text only `half` seconds later: the page's own `beforeinput` / `input` handlers.
+    var half = 0.0
+    private var work: [(arrive: Double, cost: Double, run: () -> Void, begin: (() -> Void)?)] = []
     private var freeAt = 0.0
     var cUnits: [UInt16] = [], cCaret = 0, base = 0, cLen = 0
     var cPlace: (x: Double, y: Double)
@@ -75,6 +96,11 @@ final class ChromiumTab: TextClient {
     private var timers: [(at: Double, order: Int, run: () -> Void)] = []
     private var order = 0
     var watch = SwallowedKeysWatch()
+    /// A quick typist: nothing of what was composed between two keys is reported before the next one.
+    var composedLate = false
+    /// As the real client: ⌫ with or without a modifier.
+    private(set) var webKeyErases = false
+    private var composedQuiet = false
     private var inKey = false, plain = "", parts: [String] = [], replaced = false
     private var keySerial = 0, settledKey = -1, settledAt = -1.0, settleTook = 0.0
     private(set) var webSettledAll = false
@@ -105,18 +131,28 @@ final class ChromiumTab: TextClient {
             for (k, v) in [("trên hàng khác", "OTHER"), ("ô kế tiếp", "NEXTBOX"), ("viết hoa", "CAPS"), ("terminal (chữ gõ", "TERM")] where t.contains(k) { log.append(v) }
         }
     }
-    var texts: [String] { fields.map { String(decoding: $0.units, as: UTF16.self) } }
+    var texts: [String] { fields.map { f in String(decoding: f.document ?? f.units, as: UTF16.self).filter { !f.filler.contains($0) } } }
+    private func mirror() {
+        guard var doc = fields[focus].document else { return }
+        let f = fields[focus], same = zip(f.mirrored, f.units).prefix { $0 == $1 }.count
+        let tail = Array(doc.suffix(f.behind)); doc.removeLast(f.behind)
+        doc.removeLast(Swift.min(doc.count, f.mirrored.count - same))
+        fields[focus].document = doc + f.units[same...] + tail
+        fields[focus].mirrored = f.units
+    }
     private func place() -> (x: Double, y: Double) {
         let f = fields[focus], c = f.wrap == .max ? f.caret : f.caret % f.wrap, row = f.wrap == .max ? 0 : f.caret / f.wrap
         if f.stuck { return (f.x + (f.caret > 0 ? 7 : 0), f.y + shift) }      // VS Code: one place while empty, another one for ever after
         return (f.x + 7 * Double(c), f.y + shift - 18 * Double(row) * 0 + 18 * Double(row))
     }
-    private func post(_ run: @escaping () -> Void) { work.append((now, cost + nextStall, run)); nextStall = 0 }
+    private func post(half extra: Double = 0, begin: (() -> Void)? = nil, _ run: @escaping () -> Void) { work.append((now, cost + nextStall + extra, run, begin)); nextStall = 0 }
     private var told: (Int, Int, Int)?
     private func report(text said: Bool = true) {
+        if composedQuiet { return }
+        mirror()
         let f = fields[focus], p = place(), end = now, text = said && !(f.editContext && told.map { $0 == (focus, f.caret, f.tail) } ?? false)
-        if text { told = (focus, f.caret, f.tail) } else if said { seen.append((focus, String(decoding: f.units, as: UTF16.self))); seenAt.append(now) }
-        if text { seen.append((focus, String(decoding: f.units, as: UTF16.self))); seenAt.append(now) }
+        if text { told = (focus, f.caret, f.tail) } else if said { seen.append((focus, String(decoding: f.document ?? f.units, as: UTF16.self))); seenAt.append(now) }
+        if text { seen.append((focus, String(decoding: f.document ?? f.units, as: UTF16.self))); seenAt.append(now) }
         order += 1
         if text { let told = f.trailing && !f.units.isEmpty ? f.units + [0x0a] : f.units; deliveries.append((end + reportDelay, order, { [unowned self] in (cUnits, cCaret, base, cLen) = (told, f.caret, f.caret, f.tail) })) }
         order += 1
@@ -129,6 +165,7 @@ final class ChromiumTab: TextClient {
         while true {
             var best = Double.infinity, kind = 0
             if left > 0, let w = work.first { let s = Swift.max(w.arrive, freeAt) + w.cost; if s <= end { (best, kind) = (s, 1) } }
+            if left > 0, let w = work.first, w.begin != nil { let s = Swift.max(w.arrive, freeAt) + w.cost - half; if s <= end { (best, kind) = (s, 4) } }
             if browser {
                 if let d = deliveries.min(by: { ($0.at, $0.order) < ($1.at, $1.order) }), d.at <= end, d.at < best { (best, kind) = (d.at, 2) }
                 if let t = timers.min(by: { ($0.at, $0.order) < ($1.at, $1.order) }), t.at <= end, t.at < best { (best, kind) = (t.at, 3) }
@@ -136,6 +173,7 @@ final class ChromiumTab: TextClient {
             guard kind != 0 else { break }
             now = Swift.max(now, best)
             switch kind {
+            case 4: let b = work[0].begin!; work[0].begin = nil; b()
             case 1: let w = work.removeFirst(); freeAt = now; left -= 1; w.run()
             case 2: let i = deliveries.indices.min { (deliveries[$0].at, deliveries[$0].order) < (deliveries[$1].at, deliveries[$1].order) }!; deliveries.remove(at: i).run()
             default: let i = timers.indices.min { (timers[$0].at, timers[$0].order) < (timers[$1].at, timers[$1].order) }!; let t = timers.remove(at: i); nest.timer(t.run)
@@ -148,6 +186,15 @@ final class ChromiumTab: TextClient {
 
     private var editSerial = 0
     private func rewriteLater(_ i: Int) {
+        if !fields[i].filler.isEmpty {
+            editSerial += 1; order += 1
+            let serial = editSerial, filler = Array(fields[i].filler.utf16)
+            deliveries.append((now + fields[i].tidy, order, { [unowned self] in
+                guard editSerial == serial, fields[i].units.count > filler.count, fields[i].units.starts(with: filler) else { return }
+                fields[i].units.removeFirst(filler.count); fields[i].caret = fields[i].units.count
+                report(text: false)
+            }))
+        }
         guard let wait = fields[i].later else { return }
         editSerial += 1; order += 1
         let serial = editSerial
@@ -191,13 +238,19 @@ final class ChromiumTab: TextClient {
         let room = Swift.max(0, f.max - f.units.count), taken = Array(Array(t.utf16).prefix(room))
         guard !taken.isEmpty else { return }
         remember()
+        if f.opens, focus + 1 < fields.count { focus += 1; put(t); return }
         if f.slate, f.units == [0xFEFF] { f.units = []; f.caret = 0 }
+        if f.units.isEmpty, !f.filler.isEmpty { f.units = Array(f.filler.utf16); f.caret = f.units.count }
         if f.tail > 0 { f.units.removeSubrange(Swift.min(f.caret, f.units.count)..<Swift.min(f.caret + f.tail, f.units.count)); f.tail = 0; f.caret = Swift.min(f.caret, f.units.count) }
         f.units.insert(contentsOf: taken, at: f.caret); f.caret += taken.count
         if f.pairs, let close = ["(": ")", "[": "]", "{": "}", "\"": "\""][t] { f.units.insert(contentsOf: Array(close.utf16), at: f.caret) }
         if f.jumps { f.caret = f.units.count }
         settle(&f)
         suggest(&f)
+        if let home = f.home, t.hasSuffix(" ") {
+            f.words.append(String(String(decoding: f.units, as: UTF16.self).dropFirst(home.count).dropLast()))
+            f.units = Array(home.utf16); f.caret = f.units.count
+        }
         fields[focus] = f
         report()
         rewriteLater(focus)
@@ -214,8 +267,10 @@ final class ChromiumTab: TextClient {
     /// Keys that were handled inside a question.
     var nestedKeys = 0
     private func ask<T>(_ none: T, _ answer: () -> T) -> T { asks += 1; if inKey { asksInKey += 1 }; let k = keysHandled; defer { if keysHandled != k { nestedKeys += 1 } }; return nest.ask(none, inKey: inKey, answer) }
-    func selectedRange() -> (location: Int, length: Int)? { ask(nil) { (cCaret, cLen) } }
-    func text(location: Int, length: Int) -> String? { ask(nil) { shownText(location, length) } }
+    /// The page is moving the focus: the browser has no caret to tell about, and what is typed goes in raw.
+    var nowhere = false
+    func selectedRange() -> (location: Int, length: Int)? { ask(nil) { nowhere ? nil : (cCaret, cLen) } }
+    func text(location: Int, length: Int) -> String? { ask(nil) { nowhere ? nil : shownText(location, length) } }
     private func shownText(_ location: Int, _ length: Int) -> String? {
         let lo = Swift.max(0, location), hi = Swift.min(cUnits.count, location + length)
         guard lo < hi else { return length == 0 ? "" : nil }
@@ -225,20 +280,53 @@ final class ChromiumTab: TextClient {
         guess(t)
         if inKey { plain += t; parts.append(t) } else { queue?.sentBetweenKeys(at: now); if watching { watch.insertedBetweenKeys(t) }; post { [unowned self] in put(t) } }
     }
-    func replaceText(location: Int, length: Int, with t: String) {
+    /// Set in a key and committed right after it: the page sees keydown 229, never the ⌫ itself.
+    func hidesBackspace() -> Bool { inKey }
+    func replaceHidingKey(location: Int, length: Int, with t: String) {
+        if !inKey || t.isEmpty { XCTFail("⌫ hidden outside a key, or nothing to set") }
+        hides = true
+        replace(location, length, t, composing: true)
+    }
+    private var hides = false
+    /// Insertions the page has refused.
+    var refused = 0
+    /// Set and committed between two keys: no page can refuse that.
+    func composeOver(_ units: [(at: Int, text: String)], caretAt end: Int) {
+        if inKey { XCTFail("composed in a key") }
+        // (The browser is told where the last composed letter ends, never that the caret went on to the end of the word: Helium, 2026-12-30.)
+        if composedLate {
+            // (Until the page has worked on the next key the browser shows its own guess: the new letter put in beside the old one.)
+            for u in units { cUnits.insert(contentsOf: Array(u.text.utf16), at: Swift.min(u.at, cUnits.count)); (cCaret, cLen) = (u.at + u.text.utf16.count, 0) }
+            composedQuiet = true
+        }
+        for u in units { replace(u.at, u.text.utf16.count, u.text, composing: true) }
+        post { [unowned self] in fields[focus].caret = Swift.min(end, fields[focus].units.count); composedQuiet = false }
+    }
+    func replaceText(location: Int, length: Int, with t: String) { replace(location, length, t, composing: false) }
+    private func replace(_ location: Int, _ length: Int, _ t: String, composing: Bool) {
         if t.isEmpty { return }             // (InputMethodKit does not pass an empty string on)
         if inKey { replaced = true } else { queue?.sentBetweenKeys(at: now) }
         if watching { watch.replaced(at: location, length: length, with: t) }
-        post { [unowned self] in
+        let split = half > 0 && !composing && length > 0 && !fields[focus].editContext
+        post(half: split ? half : 0, begin: split ? { [unowned self] in
+            let f = fields[focus]
+            guard !composedQuiet, location + length <= f.units.count else { return }
+            order += 1
+            deliveries.append((now + reportDelay, order, { [unowned self] in (cUnits, cCaret, base, cLen) = (f.units, location, location, length) }))
+        } : nil) { [unowned self] in
             var f = fields[focus]
             let own = f.units.isEmpty && location > 0 && location <= f.breaks, location = own ? 0 : location
             guard location <= f.units.count else { log.append("RANGE"); return }
+            if !composing, let no = f.refuses, no(String(decoding: f.units, as: UTF16.self), t) {
+                (f.caret, f.tail) = (location, Swift.min(length, f.units.count - location)); fields[focus] = f; refused += 1; report(); return
+            }
+            let before = String(decoding: f.units, as: UTF16.self)
             remember()
             let hi = Swift.min(f.units.count, location + length)
             // (A length limit holds for edits by range too: Blink cuts what does not fit.)
             let new = Array(Array(t.utf16).prefix(f.max == .max ? .max : Swift.max(0, f.max - (f.units.count - (hi - location))))); f.tail = 0
             f.units.replaceSubrange(location..<hi, with: new)
-            if own { f.caret = f.breaksAhead ? new.count : 0 } else if f.caret >= hi { f.caret += new.count - (hi - location) } else if f.caret > location { f.caret = location + new.count }
+            if composing, f.dropsComposed, t.utf16.count > 1, let no = f.refuses, no(before, t) { f.units.removeSubrange(location..<(location + new.count)); f.caret = location } else if composing { f.caret = location + new.count } else if own { f.caret = f.breaksAhead ? new.count : 0 } else if f.caret >= hi { f.caret += new.count - (hi - location) } else if f.caret > location { f.caret = location + new.count }
             settle(&f)
             suggest(&f)
             fields[focus] = f
@@ -333,9 +421,10 @@ final class ChromiumTab: TextClient {
     func webPageSilent() -> Bool { watching && watch.silent(caret: cCaret) { read($0, $1) } }
     var webRangesPrinted: Bool { watching && watch.rangesPrint }
 
-    private func key(_ k: Key, bytes: String, focusKept: Bool = false, arrow: Bool = false, page: @escaping () -> Void) {
+    private func key(_ k: Key, bytes: String, focusKept: Bool = false, arrow: Bool = false, erases: Bool = false, page: @escaping () -> Void) {
+        webKeyErases = erases || bytes == "\u{7f}"
         keySerial += 1; keysHandled += 1
-        plain = ""; parts = []; replaced = false
+        plain = ""; parts = []; replaced = false; hides = false
         if ProcessInfo.processInfo.environment["GTV_TRACE"] != nil { print(String(format: "   %.3f key ", now) + bytes.debugDescription + " cache " + String(decoding: cUnits, as: UTF16.self).debugDescription + " caret \(cCaret) place \(cPlace) page \(texts)") }
         (webPointerMoved, pointerMoved) = (pointerMoved, false)
         let clicked = clickKnownAt.map { now >= $0 } ?? false
@@ -399,8 +488,10 @@ final class ChromiumTab: TextClient {
         }
         switch c {
         case "⌫": key(.backspace, bytes: "\u{7f}", focusKept: true) { [unowned self] in
+            if let doc = fields[focus].document { let at = doc.count - fields[focus].behind; guard at > 0 else { return }; fields[focus].document?.remove(at: at - 1); (fields[focus].units, fields[focus].caret, fields[focus].mirrored) = ([], 0, []); seen.append((focus, texts[focus])); seenAt.append(now); return }
             var f = fields[focus]; if f.tail > 0 { f.units.removeSubrange(f.caret..<(f.caret + f.tail)); f.tail = 0; fields[focus] = f; report(); return }; guard f.caret > 0 else { return }
             if f.slate, f.units == [0xFEFF] { return }; remember()
+            if f.quietErase { f.units.remove(at: f.caret - 1); f.caret -= 1; fields[focus] = f; seen.append((focus, texts[focus])); seenAt.append(now); return }
             f.units.remove(at: f.caret - 1); f.caret -= 1; if f.slate, f.units.isEmpty { f.units = [0xFEFF]; f.caret = 1 }; if f.rewrite != nil || f.shape != .none { settle(&f) }; fields[focus] = f; report() }
         case "⇥" where fields[focus].word != nil: key(.char("\t"), bytes: "\t") { [unowned self] in           // the editor completes the word
             var f = fields[focus]; let head = String(decoding: f.units[..<f.caret], as: UTF16.self), part = String(head.reversed().prefix { $0.isLetter || $0.isNumber }.reversed()), whole = f.word!
@@ -415,12 +506,15 @@ final class ChromiumTab: TextClient {
         case "Ⓐ": key(.other, bytes: "") { [unowned self] in fields[focus].caret = 0; fields[focus].tail = fields[focus].units.count; report() }
         case "⇤": key(.other, bytes: "") { [unowned self] in                                                    // ⌥⇧←: the word before the caret is selected
             var f = fields[focus]; let end = f.caret + f.tail; var i = f.caret; while i > 0, f.units[i - 1] == 0x20 { i -= 1 }; while i > 0, f.units[i - 1] != 0x20, f.units[i - 1] != 0x0a { i -= 1 }; f.caret = i; f.tail = end - i; fields[focus] = f; report() }
-        case "⌥": key(.other, bytes: "") { [unowned self] in erase { u, c in var i = c; while i > 0, u[i - 1] == 0x20 { i -= 1 }; while i > 0, u[i - 1] != 0x20, u[i - 1] != 0x0a { i -= 1 }; return i } }
-        case "⌃": key(.other, bytes: "") { [unowned self] in erase { u, c in var i = c; while i > 0, u[i - 1] != 0x0a { i -= 1 }; return i } }
+        case "⌥": key(.other, bytes: "", erases: true) { [unowned self] in erase { u, c in var i = c; while i > 0, u[i - 1] == 0x20 { i -= 1 }; while i > 0, u[i - 1] != 0x20, u[i - 1] != 0x0a { i -= 1 }; return i } }
+        case "⌃": key(.other, bytes: "", erases: true) { [unowned self] in erase { u, c in var i = c; while i > 0, u[i - 1] != 0x0a { i -= 1 }; return i } }
         case "↶": key(.other, bytes: "") { [unowned self] in guard let last = undo.popLast() else { return }; (fields[focus].units, fields[focus].caret) = last; report() }
         case "⎘": key(.other, bytes: "") { [unowned self] in put(clipboard) }
         case "↑": key(.other, bytes: "") { [unowned self] in fields[focus].caret = 0; report() }
         case "↓": key(.other, bytes: "") { [unowned self] in fields[focus].caret = fields[focus].units.count; report() }
+        case "←" where fields[focus].document != nil, "→" where fields[focus].document != nil: key(.char(c == "←" ? Session.leftArrow : Session.rightArrow), bytes: c == "←" ? "\u{1b}[D" : "\u{1b}[C", arrow: true) { [unowned self] in
+            fields[focus].behind = c == "←" ? Swift.min(fields[focus].document!.count, fields[focus].behind + 1) : Swift.max(0, fields[focus].behind - 1)
+            (fields[focus].units, fields[focus].caret, fields[focus].mirrored) = ([], 0, []) }
         case "←": key(.char(Session.leftArrow), bytes: "\u{1b}[D", arrow: true) { [unowned self] in if fields[focus].caret > 0 { fields[focus].caret -= 1; report() } }
         case "→": key(.char(Session.rightArrow), bytes: "\u{1b}[C", arrow: true) { [unowned self] in if fields[focus].caret < fields[focus].units.count { fields[focus].caret += 1; report() } }
         case "⚑": fill("Nguyễn Văn An")
@@ -453,7 +547,7 @@ final class ChromiumTab: TextClient {
     /// The page starts on something of its own three milliseconds before this key.
     func pressBusy(_ c: Character, ms: Double, _ seconds: Double) { if seconds > 0 { wait(ms - 3); busy(seconds); press(c, ms: 3) } else { press(c, ms: ms) } }
     /// The page has something of its own to do (an autosave, a debounced handler): nothing sent now is handled, nothing asked is answered, for that long.
-    func busy(_ seconds: Double) { work.append((now, seconds, {})) }
+    func busy(_ seconds: Double) { work.append((now, seconds, {}, nil)) }
     /// Another app comes to the front (`deactivateServer`: the word is committed), and later this one again.
     func leaveApp() { session.commit(self); session.reset(); session.fieldChanged() }
     /// The input method is attached again without having been detached (`activateServer`).

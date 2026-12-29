@@ -4,6 +4,33 @@ Mỗi phiên bản là một mục `## <phiên bản> — <ngày>`. Nội dung c
 note trên trang GitHub Releases (workflow `Release`). Phiên bản phải khớp `MARKETING_VERSION` trong
 `project.yml`.
 
+## 1.22.0 — 2026-12-30
+
+**Tóm tắt.** Google Docs, Google Slides: tab vừa mở, gõ ngay là ra dấu, kể cả từ đầu tiên và lúc trang còn đang tải. "đẳng" không còn thành "d9ẳng". Zen, Firefox, LibreWolf: xoá cả ô bằng ⌘A, ⌫ rồi gõ lại thì con số không còn nằm trơ hơn một giây.
+Google Sheets, trang luyện gõ (Monkeytype), trình soạn thảo trên web (CodeMirror 5, Ace, CKEditor 4) không còn mất dấu hay thừa chữ.
+
+### Sửa lỗi
+- **Google Docs, Slides, tab vừa mở: từ đầu tiên ra "d9ẳng" ở Zen, Firefox, LibreWolf, và ra "dxđẳng" ở Chrome, Helium, Brave, Edge.** Có từ 1.16.0. Tới lần đầu con trỏ dời đi, trang Docs không cho bộ gõ thấy gì của tài liệu, nên GTV tưởng
+  đó là một ô trống hay một terminal. Nay GTV nhận ra trang ấy và gõ đúng kiểu của nó. Đo trên 28 bài gõ ở tab vừa mở: 1.21.0 đúng 4 bài ở Helium, 20 bài ở Zen và Firefox; nay đúng cả 28.
+- **Cũng ở tab ấy, lúc trang còn đang tải hay đứng khựng: chữ gõ trong lúc đó mất dấu, hoặc lẫn ký tự xoá vô hình.** Nay GTV nhớ các phím đã gõ và sửa lại ngay khi trang trả lời. ⌫ giữa từ, bôi đen chữ vừa gõ rồi gõ đè cũng đúng.
+- **Zen, Firefox, LibreWolf, ở mọi ô: ⌘A, ⌫ rồi gõ lại thì con số của từ đầu tiên nằm trơ hơn một giây ("u72", "cu5") rồi mới thành dấu.** Trình duyệt chưa kịp báo con trỏ về đầu ô nên GTV chờ. Nay nó hiểu ngay ô vừa được xoá trắng.
+  Gõ thật trên Google, YouTube, Google Dịch, Maps, Wikipedia, ChatGPT, Gemini, Bing, DuckDuckGo ở Zen: không còn con số nào hiện ra.
+- **Google Sheets: gõ dở một từ trong ô, dừng tay, rồi bấm phím dấu: "cuụ" thay vì "cụ".** Dừng tay chừng một phần tư giây là Sheets lặng lẽ bỏ một ký tự vô hình ở đầu ô, và mọi vị trí lệch đi một.
+- **Google Sheets, gõ thật nhanh ngay khi chọn ô: từ đầu ra "d9ẳng".** Phím thứ hai tới đúng lúc trang chuyển sang ô soạn. Nay GTV ghép lại các phím ấy.
+- **Trang luyện gõ (Monkeytype) ở Chrome, Helium, Brave, Edge: mất dấu ở từ đứng sau một từ không dấu ("đợi" ra "dợi"), và mất cả chữ ở từ cuối dòng ("thầy" ra "th").** Trang ấy tự đặt lại ô sau mỗi dấu cách, và chặn lần thay chữ khi
+  dòng sắp tràn. Nay gõ thật trên Monkeytype ở Helium: 180 trên 180 từ đúng.
+- **HackMD, HedgeDoc, CodePen, W3Schools và các trang dùng CodeMirror 5: ⌫ giữa một từ rồi gõ tiếp thì thừa chữ** ("d9a3đả8ng", "hoàòa", "đảng ẳ"); **← rồi bấm phím dấu cũng vậy** ("lớnờn"). Trang tự làm hai phím ấy rồi lặng lẽ làm trống
+  ô nhập của nó. Nay GTV tự xoá chữ trong ô, nên phần còn lại của từ vẫn ra dấu (còn lại gì thì xem "Cần biết").
+- **Ace ở Zen, Firefox, LibreWolf: từ đầu mở bằng chữ hoa ra "úng rồi Đ" thay vì "Đúng rồi".**
+- **CKEditor 4 ở Zen, Firefox, LibreWolf: ⌘A rồi gõ đè thì thừa một chữ** ("đẳng d").
+
+### Cần biết
+- Google Docs ở Chrome, Helium, Brave, Edge: lần đầu tiên gõ vào một tab mới ở một cỡ cửa sổ, con số của phím dấu đầu tiên có khi lóe lên chừng hai khung hình. GTV nhớ chỗ ấy, từ lần sau thì không.
+- CodeMirror 5 (HackMD, HedgeDoc, CodePen, W3Schools): lần ⌫ hay mũi tên ĐẦU TIÊN sau khi bấm vào trang, GTV chưa biết đó là loại trang nào, nên từ đang gõ có thể nằm nguyên con số. Từ đó về sau thì đúng. Dời con trỏ về một từ cũ rồi bấm
+  phím dấu thì dấu không vào được: con số nằm nguyên, có khi không hiện ra gì. Trang không cho bộ gõ thấy chữ ở đó.
+- Monkeytype ở Zen, Firefox, LibreWolf: dấu chưa vào được ("này" ra "nayày"), như các bản trước. Trang luôn kéo con trỏ về cuối ô, còn Firefox thay chữ bằng hai bước nên bước sau rơi nhầm chỗ. Các trang luyện gõ khác như 10fastfingers thì được. Đang sửa cho bản kế tiếp.
+- Ô điền trong tệp PDF mở ngay trong Helium: trình duyệt không đưa phím nào cho bộ gõ của macOS, nên không gõ được dấu. Mở tệp ấy bằng Preview thì gõ được.
+
 ## 1.21.0 — 2026-12-29
 
 **Tóm tắt.** Bấm phím số thì chỉ hiện dấu: con số không còn nhảy ra trước rồi mới thành dấu — ở Zalo, ứng dụng Claude, khung chat trong VS Code, và khi bấm chuột vào một từ có sẵn để sửa dấu ở mọi trình duyệt. Gửi tin bằng nút bấm rồi mở đầu tin sau

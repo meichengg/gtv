@@ -30,6 +30,99 @@ final class NewMessageAfterARestTests: XCTestCase {
         var f = ChromiumTab.Field(units: Array(text.utf16), caret: text.utf16.count); (f.hidden, f.stuck, f.chat, f.silentClear, f.editContext, f.multi, f.frame) = (caret == .hidden, caret == .stuck, chat, chat, editContext, editContext, frame); return f
     }
 
+    /// Tin vừa gửi bằng nút bấm có mấy từ, tin sau chỉ có một chữ một dấu ("ạ"): trang đã báo ô chỉ còn chữ ấy, nên dấu hiện ra ngay. (Tới 1.21.0 chuỗi cũ còn được nhớ và một chữ thì chưa đủ làm chứng: dấu hiện chậm
+    /// một phần tư giây, hay đợi phím kế tiếp — CKEditor 5, Ace ở Helium, IME Lab 52453036420.)
+    func testOneLetterAfterTheBoxWasEmptied() {
+        for (known, pointer) in [(0.0, true), (0.2, true), (1e9, true), (1e9, false)] { for c in RestInsideAWordTests.Caret.allCases { for gap in [70, 134] { for script in [nil, 0.0, 6] { for arrow in [false, true] { for hides in [false, true] { for click in [false, true] {
+            for (m, first, a, b, want) in [(InputMethod.vni, "a1 o6ng u7 ", Character("a"), Character("5"), "ạ"), (.vni, "d9a38ng ca61p ", "d", "9", "đ"), (.telex, "chaof em ", "a", "j", "ạ"), (.vni, "xin chao ban", "o", "6", "ô")] {
+                // Gửi bằng nút bấm, hay chính trang tự xoá ô bằng script (nó xử lý ⏎ xong mới xoá): không có cú bấm nào cả.
+                let p = Self.play(m, [Self.field("", c, chat: true)], first + (script == nil ? "✉" : ""), known: known, end: 900, pointer: pointer) { $0.emptyHides = hides }
+                // (Dòng trống có khi cao thấp khác dòng có chữ: chỗ con trỏ trên màn hình không nói lên gì.)
+                if let script { p.wait(900); (p.fields[0].units, p.fields[0].caret) = ([], 0); p.layout(script); p.wait(900) }
+                if click { p.clickAt(0, knownAfter: 0); p.wait(700) }          // bấm lại vào ô rồi mới gõ
+                if arrow { p.press("→", ms: 300); p.wait(700) }
+                p.press(a, ms: 90); p.press(b, ms: Double(gap))
+                p.wait(45)
+                XCTAssertEqual(p.texts[0], want, "\(first)✉ \(a)\(b) cách \(gap) ms, trang tự xoá \(script.map { "\($0)" } ?? "không"), có → \(arrow), bấm lại vào ô \(click), con trỏ \(c), chuột có dời \(pointer), biết sau \(known), ô trống không cho biết con trỏ \(hides): 45 ms sau phím dấu")
+                p.wait(1500)
+                XCTAssertEqual(p.texts[0], want, "\(first)✉ \(a)\(b)")
+            }
+        } } } } } } }
+    }
+
+    /// CodeMirror 5 ở Chromium: trang tự xử lý ⌫, làm trống ô nhập ẩn, và trình duyệt không được báo. Không chữ nào được mọc thừa hay sai thứ tự; từ gõ sau ⌫ đúng như thường. (Tới 1.21.0: "đảng ẳ".)
+    func testBackspaceHandledByThePage() {
+        for step in [120.0, 80, 50] { for cost in [0.004, 0.015] {
+            for (m, keys, want) in [(InputMethod.vni, "d9a3k⌫ng ca61p ", ["đảng cấp "]), (.vni, "xin chao⌫⌫ba5n ", ["xin chbạn "]), (.vni, "tie61ng⌫ ba5n o7i ", ["tiến bạn ơi "]), (.vni, "to6i⌫⌫⌫to6i d9i ", ["tôi đi "]), (.vni, "ba5n⌫⌫⌫ma21y ba2 ", ["máy bà "]),
+                                    (.vni, "cha2o⌫1 ba5n ", ["chà1 bạn ", "chà bạn "]), (.telex, "chaof⌫⌫⌫⌫ddawngr ", ["đẳng "]), (.vni, "a1⌫a1 a1⌫⌫⌫o6ng ", ["ông "]), (.vni, "cha2o ba5n nha⌫⌫⌫⌫⌫⌫ ba5n ", ["chào b bạn "]), (.vni, "vie65t⌫t nam ho5c ", ["việt nam học "]), (.vni, "d9a3k⌫8ng ", ["đả8ng "]), (.telex, "chaof⌫s ban ", ["chàs ban ", "chà ban "])] {
+                var f = Self.field(); f.document = []; f.breaks = 1           // (ô nhập vừa bị làm trống vẫn nhận lần sửa ở chữ thứ hai: "đảẳ", IME Lab 52453036420)
+                let p = Self.play(m, [f], keys, guesses: true, step: step, end: 900, cost: cost)
+                XCTAssertTrue(want.contains(p.texts[0]), "\(keys) mỗi \(step) ms, trang bận \(cost): \(p.texts[0]) — \(p.seen.map(\.text))")
+            }
+        } }
+    }
+
+    /// Ô bảng tính của Google Sheets, chữ vừa bật đậm ở TinyMCE hay CKEditor 5: trước chữ đầu tiên có ký tự vô hình của trang, một lúc sau trang tự bỏ nó đi mà trình duyệt không được báo. Dừng tay lúc nào thì dấu cũng đúng chỗ.
+    /// (Tới 1.21.0, IME Lab 52471257114: "cuụ", "aá", "9ẳng".)
+    func testInvisibleCharacterThePageTakesOut() {
+        for filler in ["\u{FEFF}", "\u{2060}\u{2060}\u{2060}\u{2060}\u{2060}\u{2060}\u{2060}", "\u{200B}"] { for tidy in [0.004, 0.06, 0.25] { for c in RestInsideAWordTests.Caret.allCases { for attach in [false, true] {
+            for (m, keys, want) in [(InputMethod.vni, "d9a38ng ca61p ", "đẳng cấp "), (.vni, "d{420}9a{420}38ng ", "đẳng "), (.vni, "cu{420}5", "cụ"), (.vni, "a{420}1", "á"), (.vni, "A{420}1 ", "Á "), (.telex, "tieng{420}es ", "tiếng "), (.telex, "uw{420}s ", "ứ "),
+                                    (.telex, "w{420}s ", "ứ "), (.vni, "xin{420} cha{420}2o ba{420}5n ", "xin chào bạn "), (.vni, "tie61nk⌫g ", "tiếng "), (.vni, "15 a1 ", "15 á "), (.vni, "d9i{1300}5 ", "đị ")] {
+                // (Bảy ký tự của CKEditor 5 thì trang bỏ ngay khi có chữ. Ô không cho biết con trỏ mà bị gắn lại giữa từ, từ chỉ có một chữ: chưa có gì làm chứng.)
+                if filler.count > 1, tidy > 0.1 || keys.hasPrefix("cu") || keys.hasPrefix("tieng") { continue }
+                if attach, c == .hidden, keys == "a{420}1" { continue }
+                var f = Self.field("", c); f.filler = filler; f.tidy = tidy
+                let p = ChromiumTab(m, [f]); (p.eager, p.pointerCounts) = (true, false); p.wait(1500)
+                var ms = 110.0, number: String?, first = true
+                for k in keys {
+                    if k == "{" { number = ""; continue }
+                    if k == "}" { ms = Double(number!)!; number = nil; continue }
+                    if number != nil { number!.append(k); continue }
+                    p.press(k, ms: ms); ms = 110
+                    // (Sheets mở ô ngay ở chữ đầu tiên: macOS gắn lại bộ gõ giữa từ.)
+                    if first, attach { p.wait(40); p.attachedAgain(); p.watch.reset() }
+                    first = false
+                }
+                p.wait(1500)
+                XCTAssertEqual(p.texts[0], want, "\(keys), trang bỏ ký tự ấy sau \(tidy) giây, con trỏ \(c), gắn lại \(attach): \(p.seen.map(\.text))")
+                XCTAssertFalse(p.texts[0].contains(filler), "\(keys)")
+                // (Gắn lại ngay sau chữ đầu tiên: từ ấy vẫn là nó, con số không được hiện ra.)
+                if attach, filler == "\u{FEFF}", c == .shown, !keys.contains("k") { XCTAssertEqual(p.flashes, 0, "\(keys), trang bỏ ký tự ấy sau \(tidy) giây, gắn lại giữa từ: \(p.seen.map(\.text))") }
+            }
+        } } } }
+    }
+
+    /// Slate (Discord), Quill (Slack): ký tự vô hình ấy nằm trong và quanh một mục liền khối — tên được nhắc, biểu tượng riêng. Lần thay nào chạm tới nó thì cả mục bị xoá: chỉ được sửa đúng từ đang gõ.
+    func testMentionsAndEmojiStay() {
+        let z = "\u{FEFF}"
+        for (had, typed, want) in [("\(z)@Bob cho mình hỏi ban", "5", "\(z)@Bob cho mình hỏi bạn"), ("\(z)\(z)@Bob cho", "2", "\(z)\(z)@Bob chò"), ("\(z)@Bob\(z)", "d9a38ng ", "\(z)@Bob\(z)đẳng "),
+                                   ("xin \(z)", "a1 ba5n ", "xin \(z)á bạn "), ("\(z)\(z)", "d9i d9a6u ", "\(z)\(z)đi đâu "), ("a\n\(z)\(z)", "cu5 ", "a\n\(z)\(z)cụ "), ("\(z)@Bob\(z) xin ban", "5", "\(z)@Bob\(z) xin bạn"),
+                                   ("\(z)@Bob\(z) ", "cha2o ba5n ", "\(z)@Bob\(z) chào bạn "), ("xin \(z) ", "⌫a1 ", "xin \(z)á "), ("\(z)😀\(z)ban", "5 ", "\(z)😀\(z)bạn ")] {
+            for c in RestInsideAWordTests.Caret.allCases { for attach in [false, true] { for ms in [40.0, 110, 420] { for cost in [0.004, 0.09] {
+                // (Ô không cho biết con trỏ, chưa gõ gì ở đó mà phím đầu tiên đã là phím dấu: không có gì cho biết trước con trỏ là chữ nào.)
+                if c == .hidden, typed.count == 1 { continue }
+                let p = ChromiumTab(.vni, [Self.field(had, c)]); (p.eager, p.pointerCounts, p.cost) = (true, false, cost); p.wait(1500)
+                if attach { p.attachedAgain(); p.watch.reset(); p.wait(600) }
+                for k in typed { p.press(k, ms: ms) }
+                p.wait(1500)
+                XCTAssertEqual(p.texts[0], want, "\(typed) mỗi \(ms) ms sau \(had.debugDescription), con trỏ \(c), gắn lại \(attach), trang bận \(cost): \(p.seen.map(\.text))")
+            } } } }
+        }
+    }
+
+    /// CKEditor 5 ở Chromium: trang tự xoá ký tự ở ⌫ mà trình duyệt không được báo. Chữ còn đủ trong ô: từ vừa ⌫ vẫn đổi dấu được, không phím nào hiện thô.
+    func testBackspaceTheBrowserIsNotToldAbout() {
+        for step in [120.0, 80, 50] { for cost in [0.004, 0.015] {
+            for (m, keys, want) in [(InputMethod.vni, "d9a3k⌫8ng ", "đẳng "), (.vni, "cha2o ba5n nha⌫⌫⌫⌫⌫2n vie65t", "chào bàn việt"), (.vni, "cha2o⌫1o ", "cháo "), (.telex, "vieejtg⌫ nam hoafn⌫ ", "việt nam hoà "), (.vni, "xin cha2o⌫⌫a1 ", "xin chá "), (.vni, "cu5t⌫1 ", "cú "),
+                                    (.vni, "tie61ng⌫⌫t5 ", "tiệt "), (.telex, "chaof⌫s ban ", "chá ban ")] {
+                var f = Self.field(); f.quietErase = true
+                let p = Self.play(m, [f], keys, guesses: true, step: step, end: 900, cost: cost)
+                XCTAssertTrue([want, want.replacingOccurrences(of: "hoà", with: "hòa")].contains(p.texts[0]), "\(keys) mỗi \(step) ms, trang bận \(cost): \(p.texts[0]) — \(p.seen.map(\.text))")
+                if !keys.contains("k") { XCTAssertEqual(p.flashes, 0, "\(keys) mỗi \(step) ms, trang bận \(cost): \(p.seen.map(\.text))") }        // (gõ nhầm "k": từ trả về nguyên các phím là đúng)
+            }
+        } }
+    }
+
     /// Phím đầu của tin mới, rồi thôi (chưa gõ tiếp, gõ tiếp sau một lúc, hay ⏎ ngay): nó phải ra trên màn hình, và được gửi đi.
     func testFirstKeyOfTheNextMessage() {
         for c in RestInsideAWordTests.Caret.allCases { for w in [true, false] { for primed in [false, true] {

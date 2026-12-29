@@ -47,7 +47,7 @@ let special: [String: (CGKeyCode, CGEventFlags, String?)] = [
     "LEFT": (123, [], nil), "RIGHT": (124, [], nil), "DOWN": (125, [], nil), "UP": (126, [], nil),
     "CA": (0, .maskControl, "\u{01}"), "CE": (14, .maskControl, "\u{05}"), "CU": (32, .maskControl, "\u{15}"), "CW": (13, .maskControl, "\u{17}"),
     "CX": (7, .maskControl, "\u{18}"), "CQ": (42, .maskControl, "\u{1c}"), "CMDN": (45, .maskCommand, "n"),
-    "CMDT": (17, .maskCommand, "t"), "CMDF": (3, .maskCommand, "f"), "CMDV": (9, .maskCommand, "v"), "CMDA": (0, .maskCommand, "a"), "CMDSP": (35, [.maskCommand, .maskShift], "P"),
+    "CMDT": (17, .maskCommand, "t"), "CMDF": (3, .maskCommand, "f"), "CMDV": (9, .maskCommand, "v"), "CMDA": (0, .maskCommand, "a"), "CMDB": (11, .maskCommand, "b"), "CMDSP": (35, [.maskCommand, .maskShift], "P"),
     // ⌥⌫: xoá cả từ trước con trỏ (ô văn bản Cocoa, Swing).
     "OPTBS": (51, .maskAlternate, "\u{7f}"),
     // ⌘⌫: xoá từ đầu dòng tới con trỏ.
@@ -62,6 +62,8 @@ let special: [String: (CGKeyCode, CGEventFlags, String?)] = [
     "HOME": (115, [], nil), "END": (119, [], nil),
     "CMDLEFT": (123, .maskCommand, nil), "CMDRIGHT": (124, .maskCommand, nil),
     "OPTLEFT": (123, .maskAlternate, nil), "OPTRIGHT": (124, .maskAlternate, nil),
+    // Bôi đen từng ký tự.
+    "SHIFTLEFT": (123, .maskShift, nil), "SHIFTRIGHT": (124, .maskShift, nil),
     // ⌘P: bảng mở nhanh của VS Code.
     "CMDP": (35, .maskCommand, "p"),
     "CMDS": (1, .maskCommand, "s"),
@@ -82,8 +84,9 @@ let keyboardType = env["DRIVER_KBTYPE"].flatMap { Int64($0) }
 
 /// DRIVER_GUARD=1 (chạy trên máy thật): người dùng chạm phím, chuột hay cuộn là dừng ngay (mã 5) — không phím giả nào được rơi vào việc của họ. Chỉ nghe, không chặn gì; sự kiện của
 /// chính driver (kể cả một driver khác đang gõ) mang mã tiến trình của nó, mọi sự kiện khác là của người dùng — cả khi họ điều khiển máy từ xa. DRIVER_GUARD=watch: chỉ canh, không gõ gì.
+/// DRIVER_GUARD=window: người dùng đã giao hẳn máy, họ chạm vào cũng không dừng; vẫn không bao giờ gõ khi ứng dụng khác ở phía trước hay có cửa sổ lạ (`DRIVER_WINDOWS`).
 let guarding = env["DRIVER_GUARD"]
-if let guarding, !guarding.isEmpty {
+if let guarding, !guarding.isEmpty, guarding != "window" {
     let mask = [CGEventType.keyDown, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel].reduce(CGEventMask(0)) { $0 | 1 << $1.rawValue }
     let started = DispatchSemaphore(value: 0)
     Thread.detachNewThread {
@@ -155,7 +158,7 @@ func windowsOnScreen() -> [(id: Int, owner: String, pid: Int)] {
         return (id, ownerID(pid_t(pid)) ?? w[kCGWindowOwnerName as String] as? String ?? "không rõ", pid)
     }
 }
-if guarding == "1", let file = env["DRIVER_WINDOWS"] {
+if guarding == "1" || guarding == "window", let file = env["DRIVER_WINDOWS"] {
     if !FileManager.default.fileExists(atPath: file) { try? windowsOnScreen().map { "\($0.id)" }.joined(separator: " ").write(toFile: file, atomically: true, encoding: .utf8) }
     guard let known = try? String(contentsOfFile: file, encoding: .utf8) else { FileHandle.standardError.write("không ghi được \(file)\n".data(using: .utf8)!); exit(6) }
     let base = Set(known.split(separator: " ").compactMap { Int($0) }), mine = expected
@@ -175,6 +178,7 @@ var modifierTail: useconds_t = 0
 /// Máy thật: không bao giờ bấm đúp một phím bổ trợ — Claude, Raycast, JetBrains… lấy đó làm phím tắt chung cho cả máy. Hai phím tắt liền nhau cùng phím bổ trợ thì giữ nó như tay người;
 /// buông rồi bấm lại trong vòng `doubleTap` giây thì không bấm (mã 8, `thu.py` bỏ bài ấy).
 let doubleTap = 1.5
+let realMac = guarding == "1" || guarding == "window"          // (29/12/2026: chỉ xét "1", nên lượt chạy liền đã bấm đúp ⌥ và ô hỏi nhanh của Claude bật lên)
 var stickyFlags: [(CGEventFlags, CGKeyCode)] = [], lastUp: [CGKeyCode: UInt64] = [:]
 func dropSticky() {
     guard !stickyFlags.isEmpty else { return }
@@ -287,10 +291,10 @@ func post(_ code: CGKeyCode, _ flags: CGEventFlags, _ text: String?) {
     // ⌃/⌥/⌘ (không tính ⇧ của chữ hoa) đi kèm flagsChanged như phím thật: GTV dựa vào đó để biết có phím tắt.
     let held = modifierKeys.filter { flags.contains($0.0) && $0.0 != .maskShift }
     var current = CGEventFlags()
-    let again = guarding == "1" && !held.isEmpty && held.map(\.1) == stickyFlags.map(\.1)
+    let again = realMac && !held.isEmpty && held.map(\.1) == stickyFlags.map(\.1)
     if again { stickyFlags = []; for (flag, _) in held { current.insert(flag) } } else {
         dropSticky()
-        if guarding == "1", held.contains(where: { m in lastUp[m.1].map { Double(now() - $0) / 1e9 < doubleTap } ?? false }) {
+        if realMac, held.contains(where: { m in lastUp[m.1].map { Double(now() - $0) / 1e9 < doubleTap } ?? false }) {
             FileHandle.standardError.write("BỎ: bài này bấm đúp một phím bổ trợ\n".data(using: .utf8)!)
             bail(8)
         }
@@ -309,7 +313,7 @@ func post(_ code: CGKeyCode, _ flags: CGEventFlags, _ text: String?) {
         if down { usleep(6000) }
     }
     if !held.isEmpty, modifierTail > 0 { usleep(modifierTail) }
-    if guarding == "1" { stickyFlags = held; return }
+    if realMac { stickyFlags = held; return }
     for (flag, mcode) in held.reversed() { current.remove(flag); postFlags(mcode, current) }
 }
 

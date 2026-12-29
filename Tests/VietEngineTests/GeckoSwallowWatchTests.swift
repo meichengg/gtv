@@ -753,6 +753,71 @@ final class GeckoPage: TextClient {
     var reattaches = false
     /// Trang viết lại `value` ở mỗi sự kiện nhập (ô tự viết hoa): lần soạn đang có bị kết thúc ngay.
     var uppercases = false
+    /// Trình soạn có định dạng: chữ đầu tiên vào thì trang mở một đoạn, và Gecko tính một dấu xuống dòng trước nó (đo ở Zen, IME Lab 52453044774): ngay lúc ấy (Rooster), ở khung hình kế tiếp (Trix), hay ở
+    /// keydown của phím sau (CKEditor 4) — trước khi chữ của bộ gõ cho phím ấy tới nơi.
+    enum Wrap { case atOnce, later(Double), atKeydown }
+    var wraps: Wrap?
+    /// Thứ trang đặt trước chữ ấy: dấu xuống dòng của đoạn, hay một ký tự vô hình (Google Sheets: U+FEFF).
+    var wrapper: UInt16 = 0x0A
+    /// Trang tự bỏ ký tự ấy bằng script ngần này giây sau lần nhập cuối (Google Sheets).
+    var tidy: Double?
+    private var tidySerial = 0
+    private func tidyLater() {
+        guard let tidy else { return }
+        tidySerial += 1
+        let serial = tidySerial
+        schedule(after: tidy) { [weak self] in
+            guard let self, self.tidySerial == serial, self.units.first == self.wrapper, self.units.count > 1 else { return }
+            self.units.removeFirst()
+            self.caret = max(0, self.caret - 1)
+            self.wraps = nil
+            self.changed()
+        }
+    }
+    private func wrapNow() {
+        guard wraps != nil, !units.isEmpty, units[0] != wrapper else { return }
+        units.insert(wrapper, at: 0)
+        caret += 1
+        changed()
+    }
+    private func wrap() {
+        defer { tidyLater() }
+        guard let wraps, !units.isEmpty, units[0] != wrapper else { return }
+        switch wraps {
+        case .atOnce:
+            units.insert(wrapper, at: 0)
+            caret += 1
+        case let .later(seconds): schedule(after: seconds) { [weak self] in self?.wrapNow() }
+        case .atKeydown: break
+        }
+    }
+    /// CodeMirror 5: chữ thật nằm trong tài liệu của trang; ô nhập ẩn chỉ giữ những gì gõ từ lần cuối nó bị làm trống. Trang tự xử lý ⌫ ngay ở keydown: bỏ ký tự cuối của tài liệu rồi làm trống ô.
+    var document: String?
+    private var mirrored: [UInt16] = []
+    private func mirror() {
+        guard var doc = document.map({ Array($0.utf16) }) else { return }
+        let same = zip(mirrored, units).prefix { $0 == $1 }.count
+        doc.removeLast(min(doc.count, mirrored.count - same))
+        document = String(decoding: doc + units[same...], as: UTF16.self)
+        mirrored = units
+    }
+    /// Keydown của ⌫ chỉ được phát khi bộ gõ làm việc đầu tiên trong phím, hay khi nó trả phím về; việc ấy mà là soạn thì trang chỉ thấy "Process" (`replaceHidingKey`).
+    private var ownBackspacePending = false
+    private func ownKeydown() { if ownBackspacePending { ownBackspacePending = false; deliver { self.ownBackspace() } } }
+    func hidesBackspace() -> Bool { inKey }
+    func replaceHidingKey(location: Int, length: Int, with t: String) {
+        ownBackspacePending = false
+        replaceText(location: location, length: length, with: t)
+    }
+    private func ownBackspace() {
+        guard document?.isEmpty == false else { return }
+        document?.removeLast()
+        (units, caret, mirrored) = ([], 0, [])
+        changed()
+    }
+    /// Chữ người dùng thấy trong trình soạn, và sau mỗi lần đổi.
+    var written: String { document ?? (text.utf16.first == wrapper && wraps != nil ? String(decoding: Array(text.utf16).dropFirst(), as: UTF16.self) : text) }
+    private(set) var writtenLog: [(at: Double, text: String)] = []
     /// Con trỏ của ô nằm đúng chỗ một terminal vẽ trong trang đã biết (`GeckoTerminalPlaces` của GTVInput). Một kết luận
     /// "nuốt phím" bật nó lên (`learns`), như ở GTVInput.
     var eager: Bool
@@ -855,7 +920,7 @@ final class GeckoPage: TextClient {
 
     /// `attributedSubstring(from:)` như Gecko trả lời.
     private func imk(_ location: Int, _ length: Int) -> String? {
-        guard length > 0 else { return nil }
+        guard length > 0, !deaf else { return nil }
         var at = location
         if let w = wOwn {
             let own = Array(w.text.utf16)
@@ -940,12 +1005,17 @@ final class GeckoPage: TextClient {
         nest.type(keys, wait: { tick(to: now + ms / 1000) }) { k in keyNow(k == "⌫" ? .backspace : k == "⏎" ? .enter : .char(k)) }
         tick(to: now + 4)
     }
+    /// Một bảng thông báo của trình duyệt đang mở trên trang (Zen, IME Lab 52449052754): phím vẫn tới trang, còn mọi câu hỏi và mọi chữ của bộ gõ thì không.
+    var deaf = false
+    private(set) var lost = ""
     private func selection() -> (location: Int, length: Int)? {
+        if deaf { return nil }
         let sel = widgetSelection()
         if watching, wOwn == nil, wSel != nil, sel.location > 0, sel.length == 0, (imk(0, 1) ?? "").isEmpty { return (0, 0) }
         return sel
     }
     private func reported(_ location: Int, _ length: Int) -> String? {
+        if deaf { return nil }
         if wOwn != nil { return length == 0 ? "" : imk(location, length) }
         guard location >= 0, length >= 0, location + length <= cUnits.count else { return nil }
         return String(decoding: cUnits[location..<(location + length)], as: UTF16.self)
@@ -961,6 +1031,8 @@ final class GeckoPage: TextClient {
     }
 
     func insertText(_ t: String) {
+        ownKeydown()
+        if deaf { lost += t; return }
         if watch.probing { editsWhileComposing += 1 }
         commitProbeBeforeEdit()
         if inKey, !composedInKey {
@@ -978,6 +1050,8 @@ final class GeckoPage: TextClient {
         }
     }
     func replaceText(location: Int, length: Int, with t: String) {
+        ownKeydown()
+        if deaf { lost += t; return }
         if bothWays, watching { watch.replaced(at: location, length: length, with: t) }
         if watch.probing { editsWhileComposing += 1 }
         commitProbeBeforeEdit()
@@ -995,6 +1069,7 @@ final class GeckoPage: TextClient {
                 self.units.replaceSubrange(lo..<hi, with: Array(clean.utf16))
                 self.caret = lo + clean.utf16.count
                 self.selLen = 0
+                self.wrap()
                 self.reformat()
                 self.suggest()
                 self.changed()
@@ -1025,6 +1100,7 @@ final class GeckoPage: TextClient {
     var webHoldsText: Bool { !watching || watch.lettersSeen || !(watch.looksEmpty || watch.maybeXterm || watch.keepsSome || watch.latched) }
     var webLikelyTerminal: Bool { bothWays && watching && watch.likely }
     func replaceBothWays(location: Int, length: Int, marks: String, with t: String) {
+        if deaf { lost += t; return }
         watch.replacedBothWays(at: location, length: length, marks: marks, with: t)
         rangedInKey = true
         sendsInKey += 1
@@ -1087,6 +1163,8 @@ final class GeckoPage: TextClient {
 
     /// Trang vừa đổi: `lag` giây sau bộ đệm nhận đúng trạng thái lúc này.
     private func changed() {
+        mirror()
+        writtenLog.append((now, written))
         shown.append(typed)
         let snapshot = (units, caret, selLen, composition?.lowerBound)
         reportSerial += 1
@@ -1173,6 +1251,7 @@ final class GeckoPage: TextClient {
             caret += 1
             if autoAdvance { advanceCell() }
         }
+        wrap()
         reformat()
         suggest()
         changed()
@@ -1193,6 +1272,7 @@ final class GeckoPage: TextClient {
         } else {
             units.insert(contentsOf: Array(clean.utf16), at: caret)
             caret += clean.utf16.count
+            wrap()
             if autoAdvance, !clean.isEmpty { advanceCell() }
             reformat()
             suggest()
@@ -1326,6 +1406,8 @@ final class GeckoPage: TextClient {
         case char(Character), backspace, enter, tab, arrow
         /// ← / → tới bộ gõ như ký tự (như `InputController`), và dời con trỏ.
         case move(left: Bool)
+        /// ⌘A: bộ gõ chỉ thấy một phím tắt.
+        case selectAll
     }
 
     private func key(_ stroke: Stroke, ms: Double) {
@@ -1402,6 +1484,8 @@ final class GeckoPage: TextClient {
             eaten = false
         }
         inKey = true
+        if case .atKeydown? = wraps { deliver { self.wrapNow() } }
+        if document != nil, case .backspace = stroke { ownBackspacePending = true }
         let handled: Bool
         var typed: String?
         switch stroke {
@@ -1421,10 +1505,13 @@ final class GeckoPage: TextClient {
         case .arrow:
             handled = session.handle(.other, self, options: options, forceMarked: false, legacy: "\u{1b}[C", web: true,
                                      webTerminalStyle: style)
+        case .selectAll:
+            handled = session.handle(.other, self, options: options, forceMarked: false, legacy: nil, web: true, webTerminalStyle: style)
         case let .move(left):
             handled = session.handle(.char(left ? Session.leftArrow : Session.rightArrow), self, options: options, forceMarked: false,
                                      legacy: left ? "\u{1b}[D" : "\u{1b}[C", web: true, webTerminalStyle: style)
         }
+        ownKeydown()
         inKey = false
         cancelledInKey = false
         if session.webTerminal { terminalKeys += 1 }
@@ -1473,6 +1560,8 @@ final class GeckoPage: TextClient {
                         if self.swallow { self.app("\t") } else { self.changed() }
                     case .arrow:
                         break               // → ở cuối dòng: không đổi gì
+                    case .selectAll:
+                        if !self.swallow { (self.caret, self.selLen) = (0, self.units.count); self.changed() }
                     case let .move(left):
                         if self.swallow {
                             self.right = left ? min(self.right + 1, self.line.count) : max(self.right - 1, 0)
@@ -1493,7 +1582,7 @@ final class GeckoPage: TextClient {
                 case .backspace: self.app("\u{7f}")
                 case .enter: self.app("\r")
                 case .tab: self.app("\t")
-                case .arrow, .move: break
+                case .arrow, .move, .selectAll: break
                 }
             }
         }
@@ -1535,7 +1624,7 @@ final class GeckoPage: TextClient {
         var emptier = kind == .lineEnd
         switch stroke {
         case .backspace, .tab, .enter: emptier = true
-        case .arrow, .move: emptier = false
+        case .arrow, .move, .selectAll: emptier = false
         case .char: break
         }
         watch.keyEnded(kind, letter: letter, held: bothWays && handled && typed != nil && plainInKey.isEmpty && !rangedInKey, asked: asked, emptier: emptier, now: now)
@@ -1546,6 +1635,7 @@ final class GeckoPage: TextClient {
         return watch.looksLikeXterm(caret: sel?.length == 0 ? sel?.location : nil, now: now) { self.imk($0, $1) }
     }
 
+    func idle(_ seconds: Double) { tick(to: now + seconds) }
     /// "→" dời con trỏ; false: như các bài cũ (→ ở cuối dòng, một phím không biết tác dụng).
     var movesCaret = false
     func type(_ keys: String, ms: Double = 90) {
@@ -1557,6 +1647,7 @@ final class GeckoPage: TextClient {
             case "→": key(movesCaret ? .move(left: false) : .arrow, ms: ms)
             case "←": key(.move(left: true), ms: ms)
             case "⎋": key(.arrow, ms: ms)             // một phím không ra chữ, không đổi gì trong ô
+            case "⌘": key(.selectAll, ms: ms)
             default: key(.char(k), ms: ms)
             }
         }
@@ -1627,6 +1718,133 @@ final class GeckoPage: TextClient {
 
 /// Gõ vào trang kiểu fx.sh và vào ô thường trong Gecko, qua phiên gõ thật.
 final class GeckoWebPageTerminalTests: XCTestCase {
+    /// Trình soạn có định dạng còn rỗng (TinyMCE, Trix, CKEditor 4, Rooster ở Zen): từ đầu tiên đúng dù trang bọc nó vào một đoạn lúc nào, và dấu đầu tiên hiện ra ngay. (Tới 1.21.0: "đẳng cấp d" ở Trix, và chỗ dấu đầu
+    /// tiên hiện chậm một phần mười giây.)
+    func testFirstWordInAParagraphEditor() {
+        for (wraps, wrapper) in [(GeckoPage.Wrap.atOnce, 0x0A), (.later(0.004), 0x0A), (.later(0.016), 0x0A), (.later(0.035), 0x0A), (.atKeydown, 0x0A), (.atOnce, 0xFEFF), (.atOnce, 0x200B)] as [(GeckoPage.Wrap, UInt16)] {
+            for ms in [110.0, 60, 30, 22] {
+                for lag in [0.004, 0.01, 0.018] {
+                    // (Phím dấu thứ hai tới trước khi trang kịp báo lần sửa đầu: chưa ai biết đoạn đã mở hay chưa.)
+                    if case .later(0.016) = wraps, ms < 25, lag > 0.01 { continue }
+                    if case .atKeydown = wraps, ms / 1000 < lag * 1.7 + 0.006 { continue }
+                    for (m, keys, want) in [(InputMethod.vni, "d9a38ng ca61p ", "đẳng cấp "), (.vni, "a1 o6ng ", "á ông "), (.vni, "u71 ", "ứ "), (.vni, "a5", "ạ"), (.telex, "ddawngr caaps ", "đẳng cấp "), (.telex, "as oong ", "á ông "),
+                                            (.telex, "uwowc ", "ươc "), (.vni, "xin cha2o ", "xin chào ")] {
+                        let page = GeckoPage(m, swallow: false, lag: lag)
+                        page.bothWays = true
+                        (page.wraps, page.wrapper) = (wraps, wrapper)
+                        page.type(keys, ms: ms)
+                        page.idle(3)
+                        XCTAssertEqual(page.written, want, "\(keys) bọc \(wraps) \(wrapper), \(ms) ms, báo sau \(lag): \(page.writtenLog.map(\.text))")
+                    }
+                }
+            }
+        }
+        let page = GeckoPage(.vni, swallow: false, lag: 0.004)
+        page.bothWays = true
+        page.wraps = .atOnce
+        page.type("d", ms: 100)
+        page.type("9", ms: 100)
+        page.pause(12)
+        XCTAssertEqual(page.written, "đ")
+    }
+
+    /// Google Sheets ở Zen, Firefox: ký tự vô hình trang đặt trước chữ đầu tiên bị nó tự bỏ một phần tư giây sau khi tay ngừng, cả chuỗi dời lại một chỗ.
+    func testInvisibleCharacterThePageTakesOut() {
+        for (parts, want) in [(["o6", "1 "], "ố "), (["d9a3k", "⌫", "8ng "], "đẳng "), (["tie61ng ", "Vie65t"], "tiếng Việt"), (["cu", "5 ba", "2 "], "cụ bà "), (["a", "1"], "á")] {
+            for rest in [300.0, 650, 1500] {
+                for lag in [0.004, 0.012] {
+                    // (Ô thường cùng nhịp: nghỉ tay hơn một giây giữa một từ đang nằm nguyên phím thì ô nào cũng gõ tiếp nguyên phím.)
+                    let pages = [true, false].map { hidden -> GeckoPage in
+                        let page = GeckoPage(.vni, swallow: false, lag: lag)
+                        page.bothWays = true
+                        if hidden { (page.wraps, page.wrapper, page.tidy) = (.atOnce, 0xFEFF, 0.25) }
+                        for part in parts {
+                            page.type(part, ms: 110)
+                            page.pause(rest)
+                        }
+                        page.idle(2)
+                        return page
+                    }
+                    XCTAssertEqual(pages[0].written, pages[1].written, "\(parts), nghỉ \(rest) ms, báo sau \(lag): \(pages[0].writtenLog.map(\.text))")
+                    if rest < 1000 || !parts.contains("⌫") { XCTAssertEqual(pages[1].written, want, "ô thường: \(parts), nghỉ \(rest) ms") }
+                }
+            }
+        }
+    }
+
+    /// CodeMirror 5 (HackMD, HedgeDoc): trang tự xử lý ⌫ rồi làm trống ô nhập ẩn. Chữ gõ trước ⌫ không còn sửa được, nhưng không được sinh chữ thừa, và từ gõ sau đó đúng như thường. (Tới 1.21.0: "d9a3đả8ng".)
+    func testBackspaceHandledByThePage() {
+        for ms in [110.0, 60, 35] {
+            for lag in [0.004, 0.012] {
+                for (m, keys, want) in [(InputMethod.vni, "d9a3k⌫ng ca61p ", ["d9a3ng cấp "]), (.vni, "xin chao⌫⌫ba5n ", ["xin chbạn "]), (.vni, "tie61ng⌫ ba5n o7i ", ["tiến bạn ơi "]), (.vni, "to6i⌫⌫⌫to6i d9i ", ["tôi đi "]),
+                                        (.telex, "vieejtg⌫ nam hoaf ", ["vieejt nam hoà ", "vieejt nam hòa "]), (.telex, "nam hoafn⌫ tieesng ", ["nam hoà tiếng "]), (.vni, "ba5n⌫⌫⌫ma21y ba2 ", ["máy bà "]), (.vni, "a1⌫a1 a1⌫⌫⌫o6ng ", ["ông "])] {
+                    let page = GeckoPage(m, swallow: false, lag: lag)
+                    page.bothWays = true
+                    page.document = ""
+                    page.type(keys, ms: ms)
+                    page.idle(3)
+                    XCTAssertTrue(want.contains(page.written), "\(keys) \(ms) ms, báo sau \(lag): \(page.written) — \(page.writtenLog.map(\.text))")
+                }
+            }
+        }
+        // Ô thường, trang khựng đúng lúc lùi hai chữ liền tay: dấu đang nằm ở chữ bị xoá thì về lại chữ còn lại.
+        for ms in [75.0, 110] {
+            for lag in [0.02, 0.15, 0.45] {
+                for (m, keys, want) in [(InputMethod.telex, "axin⌫⌫ ", "ã "), (.telex, "hoafn⌫⌫ ", "hò "), (.vni, "a4in⌫⌫ ", "ã "), (.telex, "axin⌫⌫⌫b ", "ab "), (.telex, "xin axin⌫⌫n ", "xin ãn ")] {
+                    let page = GeckoPage(m, swallow: false, lag: lag)
+                    page.bothWays = true
+                    page.type(keys, ms: ms)
+                    page.idle(3)
+                    XCTAssertEqual(page.written, want, "\(keys) \(ms) ms, báo sau \(lag): \(page.writtenLog.map(\.text))")
+                }
+            }
+        }
+        // Ô thường: gõ nhầm làm từ hết là tiếng Việt, ⌫ thì dấu trở lại.
+        for ms in [110.0, 60, 30] {
+            let page = GeckoPage(.vni, swallow: false, lag: 0.006)
+            page.bothWays = true
+            page.type("d9a3k⌫8ng tie61nk⌫g ", ms: ms)
+            page.idle(3)
+            XCTAssertEqual(page.written, "đẳng tiếng ", "\(ms) ms: \(page.writtenLog.map(\.text))")
+            let stop = GeckoPage(.vni, swallow: false, lag: 0.006)
+            stop.bothWays = true
+            stop.type("xin d9a3k⌫", ms: ms)
+            stop.pause(40)
+            XCTAssertEqual(stop.written, "xin đả", "dấu trở lại không đợi phím kế tiếp: \(stop.writtenLog.map(\.text))")
+        }
+    }
+
+    /// Trình duyệt đang không nhận gì từ bộ gõ: không phím nào được mất, và hết lúc ấy thì chữ thành dấu như thường. (Tới 1.21.0 "đẳng cấp" ra "dang cap": bộ gõ giữ các phím số rồi đưa chữ vào chỗ không
+    /// ai nhận.)
+    func testBrowserThatTakesNothingFromTheInputMethod() {
+        for swallowing in [false] {
+            for (m, keys, raw, want) in [(InputMethod.vni, "d9a38ng ca61p ", "d9a38ng ca61p ", "đẳng cấp "), (.vni, "cu5", "cu5", "cụ"), (.telex, "w ddawngr ", "w ddawngr ", "ư đẳng "), (.vni, "xin cha2o", "xin cha2o", "xin chào")] {
+                for bothWays in [false, true] {
+                    let page = GeckoPage(m, swallow: swallowing)
+                    page.bothWays = bothWays
+                    page.deaf = true
+                    page.type(keys, ms: 110)
+                    XCTAssertEqual(page.text, raw, "\(keys) \(bothWays)")
+                    XCTAssertEqual(page.lost, "", keys)
+                    // Bảng ấy đóng lại, tay nghỉ: chữ còn nguyên phím được sửa. (Từ đã xong từ lâu thì thôi.)
+                    page.deaf = false
+                    page.idle(1.4)
+                    if !keys.contains(" ") { XCTAssertEqual(page.text, want, "\(keys) \(bothWays)") }
+                    page.type(m == .vni ? " xin cha2o " : " xin chaof ", ms: 110)
+                    XCTAssertTrue(page.text.hasSuffix(" xin chào "), page.text)
+                }
+                // Đóng giữa chừng.
+                let page = GeckoPage(m, swallow: swallowing)
+                page.deaf = true
+                page.type(String(keys.prefix(3)), ms: 110)
+                page.deaf = false
+                page.type(String(keys.dropFirst(3)), ms: 110)
+                page.idle(1.4)
+                XCTAssertEqual(page.text, want, "\(keys) đóng giữa chừng")
+            }
+        }
+    }
+
     /// Firefox, Zen, LibreWolf: gõ nhầm rồi ⌫ lúc chưa biết ô là gì. Ở Gecko lần sửa đúng cả hai khả năng đi cùng được với ⌫ của ứng dụng — phải đi đường ấy, thay kiểu
     /// ô thường thì terminal in thêm chữ.
     func testMistypedWordWhereTheFieldIsUndecided() {

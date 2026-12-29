@@ -202,4 +202,21 @@ final class CaretMoveTests: XCTestCase {
             }
         }
     }
+
+    /// Bộ gõ bị gắn lại giữa một từ, và một phím đã tới đúng lúc trình duyệt chưa có con trỏ (Google Sheets mở ô soạn ở phím chữ đầu tiên): từ ấy vẫn ra dấu.
+    func testAttachedAgainInsideAWord() {
+        for (m, keys, want) in [(InputMethod.vni, "d9a38ng ", "đẳng "), (.vni, "u72 ", "ừ "), (.vni, "a1 ", "á "), (.telex, "ddawngr ", "đẳng "), (.vni, "to6i ", "tôi "), (.vni, "xin ", "xin "), (.vni, "12 ", "12 ")] {
+            for step in [40.0, 80, 120] { for start in ["", "a b "] { for detached in [false, true] {
+                var grid = NewMessageAfterARestTests.field("x"); (grid.caret, grid.tail, grid.opens) = (0, 1, true)
+                let p = ChromiumTab(m, [grid, NewMessageAfterARestTests.field(start)]); p.wait(1500); p.queue = PageQueue()
+                for (i, c) in keys.enumerated() {
+                    if i == 1 { p.wait(step - 6); p.nowhere = true; if detached { p.attachedAgain() }; p.press(c, ms: 6); continue }
+                    if i == 2 { p.wait(step - 6); p.nowhere = false; p.attachedAgain(); p.press(c, ms: 6); continue }
+                    p.press(c, ms: step)
+                }
+                p.wait(900)
+                XCTAssertEqual(p.texts[1], start + want, "\(m) \(keys) mỗi \(step) ms, bị gỡ ra trước phím ấy \(detached), sau \(start.debugDescription) — \(p.seen.map(\.text).suffix(6))")
+            } } }
+        }
+    }
 }

@@ -1,0 +1,74 @@
+<!doctype html><meta charset="utf-8"><title>GTV Lab sheet</title>
+<style>body{font:16px system-ui;margin:0;padding:16px}table{border-collapse:collapse}td{border:1px solid #bbb;width:150px;height:24px;font:13px Arial;padding:0 3px}td.on{outline:2px solid #06f}
+#box{position:fixed;left:4px;top:-9998px;width:0;height:30px;overflow:hidden;background:#fff}#box.on{width:auto;min-width:240px;height:auto;outline:2px solid #06f;overflow:visible}#cell{outline:none;font:13px Arial;padding:3px;white-space:pre-wrap}</style>
+<p>Bản viết lại cách một ô bảng tính của Google Sheets nhận chữ. <span id="how"></span></p><table id="grid"></table>
+<div id="box" class="input-box"><div id="cell" contenteditable="true" spellcheck="false" role="textbox"></div></div>
+<script>
+// Viết lại (không chép) theo mã công khai của trang, đọc ngày 29/12/2026, và theo ô nhập của bảng tính mẫu công khai (chỉ xem) của Google — chưa phải trang thật:
+//  · Chưa sửa ô nào: ô nhập (một contenteditable) nằm khuất 9.998 px phía trên, chứa hai dấu xuống dòng, bôi đen cả, và vẫn giữ focus.
+//  · Gõ một chữ: trang mở ô nhập ngay trên ô bảng tính, bên trong là một thẻ định dạng chỉ có U+FEFF, con trỏ TRƯỚC ký tự ấy (?after=1: sau nó, như lúc vừa đổi cỡ chữ); chữ rồi mới vào.
+//  · 250 ms sau lần đổi cuối cùng, đoạn chữ dài hơn một ký tự mà còn U+FEFF thì trang bỏ nó đi bằng script và đặt con trỏ về cuối đoạn. Chromium không báo việc đó cho bộ gõ.
+//  · ⏎, ⇥: nhận chữ, sang ô kế.
+const q = new URLSearchParams(location.search), $ = id => document.getElementById(id), box = $('box'), cell = $('cell'), grid = $('grid');
+const TAB = Math.random().toString(36).slice(2), net = window.fetch.bind(window);          // (thẻ nấp phía sau không được nhặt lệnh: `run.py`)
+window.fetch = (to, o) => net(to + (to.includes('?') ? '&' : '?') + 'tab=' + TAB + '&v=' + (document.hidden ? 0 : 1), o);
+const post = (to, body) => fetch(to, {method: 'POST', body});
+let done = [], editing = false, timer = 0, TL = [], sent, held = false, log = [];
+const show = v => v == null ? v : v.replace(/[\u200b\u007f\ufeff\ue000-\uf8ff]/g, c => '<' + c.charCodeAt(0).toString(16) + '>');
+const note = (k, x) => { if (q.get('ev')) log.push(JSON.stringify({t: Math.round(performance.now() * 10) / 10, type: k, data: x})) };
+if (q.get('ev')) setInterval(() => { if (log.length) { post('/ev', log.join('\n') + '\n'); log = [] } }, 60);
+const now = () => editing ? cell.innerText.replace(/\ufeff/g, '').replace(/\n$/, '').replace(/\u00a0/g, ' ') : '';
+const text = () => [...done, ...(editing ? [now()] : [])].join('\u23ce') + (!editing && done.length ? '\u23ce' : '');
+function send() { const v = text(); if (v === sent) return; sent = v; TL.push([Date.now(), v]); post('/t', v) }
+function draw() {
+  grid.innerHTML = '';
+  for (let r = 0; r < 9; r++) { const tr = grid.insertRow(); for (let c = 0; c < 4; c++) { const td = tr.insertCell(); if (c == 1) { td.textContent = done[r] || ''; if (r == done.length) td.className = 'on' } } }
+}
+const put = (node, at) => { const s = getSelection(), r = document.createRange(); r.setStart(node, at); r.collapse(true); s.removeAllRanges(); s.addRange(r) };
+function rest() {
+  editing = false; clearTimeout(timer); box.className = 'input-box'; box.style.left = '4px'; box.style.top = '-9998px';
+  cell.innerHTML = '<br><br>'; draw(); if (!held) { cell.focus(); const s = getSelection(), r = document.createRange(); r.selectNodeContents(cell); s.removeAllRanges(); s.addRange(r) }
+}
+function open() {
+  if (editing) return;
+  editing = true; note('open');
+  const at = grid.rows[Math.min(done.length, 8)].cells[1].getBoundingClientRect();
+  box.className = 'input-box on'; box.style.left = at.left + 'px'; box.style.top = at.top + 'px';
+  cell.innerHTML = '<span style="font-family:Arial;font-size:13px;color:#000">\ufeff</span>' + (/Chrome/.test(navigator.userAgent) ? '' : '<br>');
+  put(cell.firstChild.firstChild, q.get('after') ? 1 : 0);
+}
+function tidy() {
+  const s = getSelection(), n = s.isCollapsed && s.anchorNode;
+  if (!editing || !n || n.nodeType != 3 || n.data.length < 2 || !n.data.includes('\ufeff')) return;
+  n.data = n.data.replace(/\ufeff/g, ''); put(n, n.data.length); note('tidy', show(n.data));
+}
+const slow = +q.get('slow') || 0;
+cell.addEventListener('keydown', e => {
+  if (slow) { const t0 = performance.now() + slow; while (performance.now() < t0) {} }
+  note('keydown', e.key + ' ' + e.keyCode);
+  if (e.metaKey || e.ctrlKey) return;
+  if (e.key == 'Enter' || e.key == 'Tab') { e.preventDefault(); if (editing) { done.push(now()); rest() } send(); return }
+  if (!editing && (e.key == 'Backspace' || e.key.startsWith('Arrow'))) e.preventDefault();
+});
+cell.addEventListener('keypress', () => open());
+// (Chữ tới mà không qua keypress — bộ gõ chèn thẳng: trang thật mở ô ở "textInput"; bắt đầu soạn thì ở "compositionstart".)
+cell.addEventListener('textInput', e => { note('textInput', show(e.data)); open() });
+cell.addEventListener('compositionstart', () => { note('compositionstart'); open() });
+cell.addEventListener('beforeinput', e => note('beforeinput', e.inputType + ' ' + show(e.data)));
+cell.addEventListener('input', () => { note('input', show(cell.textContent)); clearTimeout(timer); timer = setTimeout(tidy, 250); send() });
+async function serve() {
+  for (;;) {
+    try {
+      const c = await (await fetch('/cmd')).text();
+      if (c == 'clear') { done = []; sent = undefined; rest(); send() }
+      else if (c == 'sync') { const tl = JSON.stringify(TL); TL = []; await post('/tl', tl); post('/t?sync=1', text()) }
+      else if (c == 'reload') { location.reload(); return }
+      else if (c == 'blur') { held = true; cell.blur() }
+      else if (c == 'refocus') { held = false; cell.focus(); if (!editing) rest() }
+      else if (!held && document.activeElement !== cell) { cell.focus(); if (!editing) rest() }
+    } catch (e) {}
+    await new Promise(r => setTimeout(r, 100));
+  }
+}
+setTimeout(() => { rest(); serve(); post('/ready', 'sheet · ' + navigator.userAgent) }, 300);
+</script>

@@ -265,6 +265,28 @@ JAVA_COMPOSE_TESTS = APP_TESTS + [
 # Gõ ngay khi cửa sổ vừa được kích hoạt (như TinyCast: ⌘Space rồi gõ liền): phím đầu có thể tới trước lời gọi setValue mà
 # InputMethodKit gửi sau mỗi lần gắn bộ gõ — lỗi cũ: "d9a38ng" ra "d9ẳng".
 RACE = ("vni", "d9a38ng", "đẳng", 10)
+# Bôi đen rồi gõ đè luôn, không ⌫: ⌘A gõ lại cả ô, ⇧← sửa một từ. (Nhật ký máy người dùng 29/12/2026: Dorion, "đẳng" ⌘A "đẳng" bốn lần, một lần ra "d9ẳng".)
+OVER_TESTS = [
+    ("over-all", "vni", "d9a38ng{WAIT260}{CMDA}{WAIT190}d9a38ng{WAIT300}{CMDA}{WAIT560}d9a38n{WAIT300}{CMDA}{WAIT170}d9a38ng{WAIT250}{CMDA}{WAIT380}d9a38ng ", "đẳng ", 100),
+    ("over-all-fast", "vni", "d9a38ng{CMDA}d9a38ng{CMDA}d9a38ng{CMDA}d9a38ng{CMDA}d9a38ng ", "đẳng ", 55),
+    ("over-all-tone", "vni", "a1{WAIT300}{CMDA}{WAIT200}a2{WAIT300}{CMDA}{WAIT250}o6ng u7 ", "ông ư ", 110),
+    ("over-all-telex", "telex", "ddawngr{WAIT260}{CMDA}{WAIT190}ddawngr{WAIT300}{CMDA}{WAIT400}ddawngr ", "đẳng ", 100),
+    ("over-left", "vni", "xin chao{SHIFTLEFT}{SHIFTLEFT}{SHIFTLEFT}{SHIFTLEFT}d9a38ng ca61p ", "xin đẳng cấp ", 110),
+    ("over-left-telex", "telex", "xin chao{SHIFTLEFT}{SHIFTLEFT}{SHIFTLEFT}{SHIFTLEFT}ddawngr caaps ", "xin đẳng cấp ", 110),
+    # Xoá cả ô bằng ⌘A, ⌫ rồi gõ lại (ô tìm kiếm): tới 1.21 ở Zen, Firefox, LibreWolf con số của từ đầu nằm trơ hơn một giây — không bài nào có từ có dấu ngay sau ⌘A ⌫ (30/12/2026).
+    ("clear-word", "vni", "xin chao{WAIT300}{CMDA}{WAIT180}{BS}{WAIT350}u72 cu5 ", "ừ cụ ", 95),
+    ("clear-one", "vni", "xin{WAIT300}{CMDA}{WAIT180}{BS}{WAIT500}cu{WAIT500}5", "cụ", 95),
+    ("clear-fast", "vni", "xin chao{CMDA}{BS}d9a38ng ca61p ", "đẳng cấp ", 75),
+    ("clear-telex", "telex", "xin chao{WAIT300}{CMDA}{WAIT180}{BS}{WAIT350}uwf ddi ", "ừ đi ", 95),
+]
+# Bật chữ đậm (⌘B) rồi gõ: trình soạn đặt vài ký tự vô hình ở chỗ con trỏ cho tới khi có chữ, rồi tự bỏ chúng đi (CKEditor 5: bảy U+2060; TinyMCE: U+FEFF).
+BOLD_TESTS = [
+    ("bold-word", "vni", "xin {CMDB}d9a38ng{CMDB} ca61p ", "xin đẳng cấp ", 110),
+    ("bold-first", "vni", "{CMDB}d9a38ng ca61p{CMDB} a1 ", "đẳng cấp á ", 110),
+    ("bold-pause", "vni", "xin {CMDB}d{WAIT420}9a{WAIT420}38ng{CMDB} ca61p ", "xin đẳng cấp ", 110),
+    ("bold-telex", "telex", "xin {CMDB}ddawngr{CMDB} caaps ", "xin đẳng cấp ", 110),
+    ("bold-tone", "vni", "xin {CMDB}a1{CMDB} o6ng ", "xin á ông ", 110),
+]
 # Gõ dở một từ (phím cuối là phím dấu — lần thay cùng độ dài), xoá bằng ⌥⌫ / ⌘⌫ rồi gõ lại: nhật ký máy người dùng 2026-11-19
 # (VS Code 1.147, Zalo) — từ gõ lại ra số, các từ sau cũng vậy tới khi ⏎ / ⌘Tab. Ô EditContext (VS Code) chỉ báo lại cho bộ đệm
 # của Chromium khi con trỏ đổi chỗ: sau phím dấu bộ đệm còn chữ cũ.
@@ -580,7 +602,7 @@ WEB_EDIT_TESTS = [t for t in APP_TESTS if t[0] in ("vni-words", "vni-fast", "tel
                                                     "vni-bs-burst", "vni-fast3", "vni-abbrev", "telex-abbrev",
                                                     "vni-typo", "telex-typo", "vni-bs-words", "telex-bs-words",
                                                     "vni-burst", "telex-burst")] \
-    + DELETE_RETYPE_TESTS + WEB_PARTIAL_TESTS + WEB_FLASH_TESTS + LAST_TESTS + CARET_TESTS
+    + DELETE_RETYPE_TESTS + WEB_PARTIAL_TESTS + WEB_FLASH_TESTS + LAST_TESTS + CARET_TESTS + OVER_TESTS
 # Trình soạn Monaco thật trong trình duyệt (`PAGE_KINDS`): gõ như ô web thường, thêm từ đầu tiên sau khi gắn lại bộ gõ
 # ({COLD}: chỗ này chưa từng được nhớ là terminal; không có {COLD}: nhớ theo `GECKO_PROOF` của lượt) và nhiều dòng.
 # Trình soạn thật khác Slate (`EDITORS`): từ đầu tiên ở ô vừa được focus lại, gõ nhanh hơn trang kịp báo — ở Gecko lần sửa ấy gồm một chuỗi mồi rồi phần dọn nó.
@@ -594,7 +616,7 @@ ED_TESTS = [
     ("ed-first-bs", "vni", "{COLD}d9a3k{BS}8ng ", "đẳng ", 60),
     ("ed-first-burst", "vni", "{COLD}d9a38ng ca61p ", "đẳng cấp ", 12),
     ("ed-first-again", "telex", "{COLD}tieengs vieetj ", "tiếng việt ", 45),
-] + SLATE_TESTS + [t for t in WEB_EDIT_TESTS if t[0] in ("vni-words", "telex-words", "vni-backspace", "vni-bs-words", "telex-typo", "vni-fast")]
+] + BOLD_TESTS + SLATE_TESTS + OVER_TESTS + [t for t in WEB_EDIT_TESTS if t[0] in ("vni-words", "telex-words", "vni-backspace", "vni-bs-words", "telex-typo", "vni-fast")]
 MONACO_TESTS = WEB_EDIT_TESTS + CARET_LINE_TESTS + [
     ("monaco-first-word", "vni", "{COLD}d9a38ng ca61p ", "đẳng cấp ", 110),
     ("monaco-first-telex", "telex", "{COLD}ddawngr caaps ", "đẳng cấp ", 110),
@@ -606,7 +628,7 @@ MONACO_TESTS = WEB_EDIT_TESTS + CARET_LINE_TESTS + [
 # Chrome (Chromium: cũng là Electron, VS Code, Claude desktop…): gõ rất nhanh (bộ đệm văn bản phía trình duyệt cập nhật
 # chậm sau lần thay của bộ gõ: có thể mất dấu) và ⌫ làm dời dấu thanh (kiểu cũ: "hoàn" ⌫ → "hòa"; Chromium có thể vừa
 # nhận lần thay của bộ gõ vừa tự xoá).
-CHROME_TESTS = APP_TESTS + DELETE_RETYPE_TESTS + WEB_PARTIAL_TESTS + WEB_FLASH_TESTS + LAST_TESTS + CARET_TESTS + CARET_LINE_TESTS + [
+CHROME_TESTS = APP_TESTS + DELETE_RETYPE_TESTS + WEB_PARTIAL_TESTS + WEB_FLASH_TESTS + LAST_TESTS + CARET_TESTS + CARET_LINE_TESTS + OVER_TESTS + [
     ("telex-fast8", "telex", "Vieetj Nam ddaij hocj tieengs Vieetj nguwowif ", "Việt Nam đại học tiếng Việt người ", 8),
     ("vni-fast6", "vni", "Vie65t Nam d9a5i ho5c tie61ng Vie65t ngu7o72i ", "Việt Nam đại học tiếng Việt người ", 6),
     ("telex-bs-tone", "telex", "hoafn{BS} ", "hòa ", 45),
@@ -614,6 +636,31 @@ CHROME_TESTS = APP_TESTS + DELETE_RETYPE_TESTS + WEB_PARTIAL_TESTS + WEB_FLASH_T
 ]
 # Google Docs / Slides (`gdocs.html`, viết lại theo mã nhập liệu công khai của trang): ô nhận chữ không cho thấy gì của tài liệu, chỉ thay được ký tự ngay trước
 # con trỏ. Từ ĐẦU TIÊN phải đúng, không gạch chân, ở mọi trình duyệt.
+# Ô bảng tính của Google Sheets (`sheet.html`): ô nhập khuất phía trên trang, mở ra ở chữ đầu tiên; ký tự vô hình trong đó bị trang bỏ đi 250 ms sau khi tay ngừng.
+SHEET_TESTS = [
+    ("sheet-word", "vni", "d9a38ng ca61p{RET}", "đẳng cấp\u23ce", 110),
+    ("sheet-telex", "telex", "ddawngr caaps{RET}", "đẳng cấp\u23ce", 110),
+    ("sheet-fast", "vni", "d9a38ng{RET}ca61p{RET}tuye65t{RET}", "đẳng\u23cecấp\u23cetuyệt\u23ce", 40),
+    ("sheet-pause-mark", "vni", "d9a{WAIT420}3{WAIT420}8ng{RET}", "đẳng\u23ce", 110),
+    ("sheet-pause-first", "vni", "d{WAIT420}9i{RET}cu{WAIT420}5{RET}", "đi\u23cecụ\u23ce", 110),
+    ("sheet-pause-last", "vni", "xin cu{WAIT900}5{RET}", "xin cụ\u23ce", 110),
+    ("sheet-pause-telex", "telex", "tieng{WAIT420}es{RET}uw{WAIT420}s{RET}", "tiếng\u23ceứ\u23ce", 110),
+    ("sheet-one-letter", "vni", "a{WAIT420}1{RET}o6{WAIT420}1{RET}", "á\u23ceố\u23ce", 110),
+    ("sheet-capital", "vni", "D9u1ng{RET}A{WAIT420}1{RET}", "Đúng\u23ceÁ\u23ce", 110),
+    ("sheet-w", "telex", "w tw{RET}w{WAIT420}s{RET}", "ư tư\u23ceứ\u23ce", 110),
+    ("sheet-typo", "vni", "tie61nk{BS}g{RET}d9a3k{WAIT420}{BS}{WAIT420}8ng{RET}", "tiếng\u23ceđẳng\u23ce", 110),
+    ("sheet-numbers", "vni", "2024{RET}15{RET}a1{RET}", "2024\u23ce15\u23ceá\u23ce", 110),
+    ("sheet-words-pause", "vni", "xin{WAIT420} cha{WAIT420}2o ba{WAIT420}5n{RET}", "xin chào bạn\u23ce", 110),
+]
+# Trang luyện gõ (`typetest.html`): ô nhập được đặt lại ngay trong phím cách, và từ cuối dòng thì trang chặn mọi lần thay chữ làm tràn dòng. Câu phải gõ là câu của trang ấy (`WORDS`).
+TYPETEST_TESTS = [
+    ("typetest-late", "vni", "hay d9o7i5 a8n thi thay62 em d9uoc75 duoi71 nam nuoc71 nhe1 am61 nguoi72 u72 o73 lon71 ", "hay đợi ăn thi thầy em được dưới nam nước nhé ấm người ừ ở lớn ", 95),
+    ("typetest-inside", "vni", "hay d9o75i a8n thi tha62y em d9u7o75c du7o71i nam nu7o71c nhe1 a61m ngu7o72i u72 o73 lo71n ", "hay đợi ăn thi thầy em được dưới nam nước nhé ấm người ừ ở lớn ", 95),
+    ("typetest-fast", "vni", "hay d9o7i5 a8n thi thay62 em d9uoc75 duoi71 nam nuoc71 nhe1 am61 nguoi72 u72 o73 lon71 ", "hay đợi ăn thi thầy em được dưới nam nước nhé ấm người ừ ở lớn ", 60),
+    ("typetest-telex", "telex", "hay ddowij awn thi thaayf em dduwowcj duwowis nam nuwowcs nhes aams nguwowif uwf owr lowns ", "hay đợi ăn thi thầy em được dưới nam nước nhé ấm người ừ ở lớn ", 95),
+    ("typetest-typo", "vni", "hay d9oi{BS}7i5 a8nh{BS} thi thay62 emk{BS} d9uoc75 ", "hay đợi ăn thi thầy em được ", 95),
+    ("typetest-pause", "vni", "hay{WAIT700} d9o7i{WAIT700}5 a{WAIT700}8n thi{WAIT700} thay62 em ", "hay đợi ăn thi thầy em ", 95),
+]
 DOCS_TESTS = [
     ("docs-first-word", "vni", "{COLD}d9a38ng ca61p ", "đẳng cấp ", 110),
     ("docs-first-telex", "telex", "{COLD}ddawngr caaps ", "đẳng cấp ", 110),
@@ -634,6 +681,16 @@ DOCS_TESTS = [
     ("docs-left-two", "vni", "ban oi{LEFT}{LEFT}{LEFT}5", "bạn oi", 130),
     ("docs-enter", "vni", "xin cha2o{RET}d9a38ng ca61p{RET}a1 ", "xin chào\u23ceđẳng cấp\u23ceá ", 110),
     ("docs-plain", "vni", "hello the world v1 ", "hello the world v1 ", 80),
+    # Trang vừa tải còn bận: phím dấu tới trước khi trang làm xong chữ đầu tiên. Và gõ đè lên chữ đang bôi đen: ô ẩn lúc ấy lại khác.
+    ("docs-first-fast", "vni", "{COLD}d9a38ng ca61p ", "đẳng cấp ", 30),
+    ("docs-first-fast-tone", "vni", "{COLD}a1 cu5 ", "á cụ ", 30),
+    ("docs-first-fast-telex", "telex", "{COLD}w tuw ddawngr ", "ư tư đẳng ", 30),
+    ("docs-first-last", "vni", "{COLD}cu5", "cụ", 110),
+    ("docs-over", "vni", "xin chao{SHIFTLEFT}{SHIFTLEFT}{SHIFTLEFT}{SHIFTLEFT}d9a38ng ca61p ", "xin đẳng cấp ", 110),
+    ("docs-over-fast", "vni", "xin chao{SHIFTLEFT}{SHIFTLEFT}{SHIFTLEFT}{SHIFTLEFT}{MS:30}d9a38ng ca61p ", "xin đẳng cấp ", 110),
+    ("docs-over-telex", "telex", "xin chao{SHIFTLEFT}{SHIFTLEFT}{SHIFTLEFT}{SHIFTLEFT}w tuw ", "xin ư tư ", 110),
+    ("docs-over-all", "vni", "xin chao{CMDA}d9a38ng ", "đẳng ", 130),
+    ("docs-over-delete", "vni", "xin chao{CMDA}{BS}d9a38ng ", "đẳng ", 130),
 ]
 # Ô mật khẩu (2026-12-22: macOS 27 không còn chuyển sang ABC ở đó, GTV vẫn nhận phím và sửa chữ — người dùng không thấy gì ngoài các
 # dấu chấm): mọi phím đi nguyên văn; ⇥ sang ô thường cạnh nó thì lại gõ tiếng Việt. Kết quả là "<mật khẩu>|<ô thường>".
@@ -748,10 +805,13 @@ CHROMIUMS = ("chrome", "helium", "brave")
 PAGE_KINDS = {"": "", "slow": "?slow=100", "ec": "?ec=1", "ce": "?ce=1", "rich": "?ce=2", "ac": "?ac=1", "slate": "?slate=1",
               "wterm": "?wterm=1", "fx": None, "ev": "?ev=1", "wtermev": "?wterm=1&ev=1", "adv": "?adv=1",
               "advslow": "?adv=1&slow=60", "upper": "?upper=1", "upperslow": "?upper=1&slow=60",
-              "monaco": "?monaco=1", "pass": "?pass=1", "docs": "gdocs.html", "docsev": "gdocs.html?ev=1", "docsslow": "gdocs.html?slow=60", "docsdefer": "gdocs.html?defer=1", "docsfresh": "gdocs.html?fresh=1&ev=1", "docsfreshslow": "gdocs.html?fresh=1&ev=1&slow=60",
+              "monaco": "?monaco=1", "pass": "?pass=1", "docs": "gdocs.html", "docsev": "gdocs.html?ev=1", "docsslow": "gdocs.html?slow=60", "docsdefer": "gdocs.html?defer=1", "docsfresh": "gdocs.html?fresh=1&ev=1", "docsfreshhang": "gdocs.html?fresh=1&ev=1&hang=260", "docsfreshjam": "gdocs.html?fresh=1&ev=1&jam=330", "docsfreshslow": "gdocs.html?fresh=1&ev=1&slow=60", "docsfreshdefer": "gdocs.html?fresh=1&ev=1&defer=1", "docsfreshlate": "gdocs.html?fresh=1&ev=1&late=1",
+              "docsreal": None, "sheet": "sheet.html?ev=1", "sheetafter": "sheet.html?after=1&ev=1", "sheetslow": "sheet.html?slow=60&ev=1", "typetest": "typetest.html?ev=1",
               "xterm": "?xterm=1", "xtermev": "?xterm=1&ev=1", "wtermslow": "?wterm=1&slow=60", "xtermslow": "?xterm=1&slow=60", "forms": "?forms=1", "formsslow": "?forms=1&slow=220"}
 # Trình soạn thật khác Slate (`?ed=`), lúc thường và lúc trang bận 60 ms ở mỗi phím (từ đầu tiên được sửa trước khi trang kịp báo chữ nào về).
-EDITORS = ("lexical", "pm", "quill", "cm", "draft")
+# "cke5" (CKEditor 5: Teams, nhiều trang quản trị), "cke4" (CKEditor 4: diễn đàn, trang quản trị cũ), "tiny" (TinyMCE: WordPress, Joomla), "ace" (Ace: bảng điều khiển AWS, trang chấm bài), "cm5" (CodeMirror 5:
+# W3Schools, Jupyter, HedgeDoc), "trix" (Basecamp, HEY), "editorjs" (trình soạn theo khối), "rooster" (Outlook trên web): nạp từ jsDelivr.
+EDITORS = ("lexical", "pm", "quill", "cm", "draft", "cke5", "cke4", "tiny", "ace", "cm5", "trix", "editorjs", "rooster")
 PAGE_KINDS.update({k: f"?ed={k}" for k in EDITORS})
 PAGE_KINDS.update({k + "slow": f"?ed={k}&slow=60" for k in EDITORS})
 PAGE_KINDS["slateslow"] = "?slate=1&slow=60"
@@ -790,6 +850,10 @@ def web_tests(kind):
         return ED_TESTS
     if kind.startswith("docs"):
         return DOCS_TESTS
+    if kind.startswith("sheet"):
+        return SHEET_TESTS
+    if kind == "typetest":
+        return TYPETEST_TESTS
     if kind in ("wtermslow", "xtermslow"):
         return WTERM_SLOW_TESTS + WTERM_TESTS
     return {"": CHROME_TESTS, "slow": CHROME_SLOW_TESTS, "ac": WEB_AC_TESTS, "fx": FX_TESTS, "slate": SLATE_TESTS + WEB_EDIT_TESTS, "wterm": WTERM_TESTS, "wtermev": WTERM_TESTS,
@@ -840,6 +904,35 @@ def close_browser(name):
         if sh(["pgrep", "-f", f"{name}-profile"]).returncode:
             break
         time.sleep(0.1)
+# Tài liệu mẫu công khai của chính Google (chỉ xem được: không phím nào gõ gì vào tài liệu của ai).
+REAL_DOC = "https://docs.google.com/document/d/195j9eDD3ccgjQRttHhJPymLJUCOUjs-jmwTrekvdjFE/edit"
+
+
+def measure_real_docs(app, name):
+    """Lượt đo: trang Google Docs THẬT vừa tải — ô nhận chữ ẩn trả lời bộ gõ những gì (vùng chọn, chữ, chỗ con trỏ trên màn hình) trước và sau lần đầu con trỏ của tài liệu dời đi."""
+    d, bid = "com.gtv.inputmethod.GTV", BROWSERS[name][1]
+    configure("vni", "auto", proof="none")
+    sh(["defaults", "write", d, "labRectProbe", "-bool", "true"])
+    mark = log_mark()
+    open_browser(name, REAL_DOC)
+    time.sleep(25)
+    dismiss_dialogs()
+    if front() != bid:
+        sh(["open", "-a", BROWSERS[name][0]])
+        time.sleep(2)
+    ensure_mode(bid, "vi")
+    shot(f"{app}-loaded")
+    for keys in ("d", "9", "a", "{RIGHT}", "d", "9", "{LEFT}", "a", "1"):
+        drv(bid, keys, 60)
+        time.sleep(0.7)
+    shot(f"{app}-typed")
+    lines = [x for x in log_since(mark).splitlines() if re.search(r"đo ô|đo vùng|phím |activateServer|deactivateServer|ô web|Docs", x)]
+    sh(["defaults", "delete", d, "labRectProbe"])
+    close_browser(name)
+    print("\n".join(f"{app}: {x}" for x in lines[-120:]), flush=True)
+    return [{"terminal": app, "style": "-", "test": "docsreal", "expect": None, "final": None, "log": lines}]
+
+
 KILLS = []                              # các lần chính bài thử tắt tiến trình bộ gõ
 FIELD_APP = L / "GTVField.app"
 FIELD_ID = "com.gtv.lab.field"
@@ -869,7 +962,9 @@ def load_off():
 def front():
     asn = sh(["lsappinfo", "front"]).stdout.strip()
     out = sh(["lsappinfo", "info", "-only", "bundleid", asn]).stdout
-    return out.split("=", 1)[1].strip().strip('"') if "=" in out else ""
+    # (macOS 15, 26: "CFBundleIdentifier"="…"; macOS 27: bundleID="…", một bản chép vừa mở có khi kèm mấy dòng "bundle path=[ NULL ]" nữa.)
+    m = re.search(r'(?:bundleID|CFBundleIdentifier)"?\s*=\s*"([^"]+)"', out, re.I)
+    return m.group(1) if m else ""
 
 
 def drv(bid, keys, ms=45, timeout=120):
@@ -1978,10 +2073,14 @@ def wait_file(p, timeout=20):
 
 
 def read_text(p):
-    try:
-        return p.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return None
+    for last in [False] * 40 + [True]:
+        try:
+            return p.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return None
+        except UnicodeDecodeError:           # (hai lượt ghi của trang chồng lên nhau: đọc lại)
+            if last: raise
+            time.sleep(0.005)
 
 
 def drive(bid, keys, ms, out_file):
@@ -2053,7 +2152,7 @@ def clear_field(out_file, web=None):
     else:
         flag.write_text("1")
     for _ in range(600):            # máy ảo Intel: trình duyệt vừa mở có lúc đứng hơn 5 giây (lab 51106905086 bỏ cả loạt bài vì thế)
-        if not flag.exists() and not (web and web.cmd) and read_text(out_file) == "":
+        if not flag.exists() and not (web and web.cmd) and read_text(out_file) == "" and (not isinstance(web, _Web) or web.done()):
             time.sleep(0.2)
             return
         time.sleep(0.05)
@@ -2223,6 +2322,7 @@ if (q.get('ec')) {
     s.src = src; s.onload = ok; s.onerror = bad;
     document.head.appendChild(s);
   });
+  const CDN = 'https://cdn.jsdelivr.net/npm/';
   let read = () => '', wipe = () => {}, take = () => {};
   value = () => read().replace(/\\n$/, '');
   clear = () => wipe();
@@ -2283,9 +2383,90 @@ if (q.get('ec')) {
       wipe = () => { set(Draft.EditorState.moveFocusToEnd(Draft.EditorState.createEmpty())); };
       take = () => { if (!host.contains(document.activeElement) && ref) ref.focus(); };
     },
+    cke5: async () => {
+      await load(CDN + '@ckeditor/ckeditor5-build-classic@44.3.0/build/ckeditor.js');
+      const ed = await ClassicEditor.create(host, {licenseKey: 'GPL'});
+      ed.model.document.on('change:data', () => send());
+      const plain = e => e.is('$text') ? e.data : e.is('element', 'softBreak') ? '\\n' : [...e.getChildren()].map(plain).join('');
+      read = () => [...ed.model.document.getRoot().getChildren()].map(plain).join('\\n');
+      wipe = () => ed.setData('');
+      take = () => { if (!ed.editing.view.document.isFocused) ed.editing.view.focus(); };
+    },
+    cke4: async () => {
+      window.CKEDITOR_BASEPATH = CDN + 'ckeditor4@4.22.1/';
+      await load(CDN + 'ckeditor4@4.22.1/ckeditor.js');
+      const ed = CKEDITOR.replace(host, {height: 160, versionCheck: false, removePlugins: 'elementspath,resize,magicline,autogrow', toolbar: [['Bold']]});
+      await new Promise(ok => ed.on('instanceReady', ok));
+      const body = () => ed.document.getBody().$;
+      ed.document.$.addEventListener('input', () => send());
+      ed.on('change', () => send());
+      read = () => body().innerText.replace(/\\u200b/g, '').replace(/\\u00a0/g, ' ');
+      wipe = () => { body().innerHTML = '<p><br></p>'; const rg = ed.createRange(); rg.moveToElementEditStart(ed.editable()); rg.select(); };
+      take = () => { if (!ed.focusManager.hasFocus) ed.focus(); };
+    },
+    tiny: async () => {
+      await load(CDN + 'tinymce@7.6.1/tinymce.min.js');
+      const [ed] = await tinymce.init({target: host, license_key: 'gpl', base_url: CDN + 'tinymce@7.6.1', suffix: '.min', menubar: false, toolbar: false, statusbar: false, promotion: false, height: 200});
+      ed.getDoc().addEventListener('input', () => send());
+      ed.on('change keyup SetContent', () => send());
+      read = () => ed.getBody().innerText.replace(/[\\u200b\\ufeff]/g, '').replace(/\\u00a0/g, ' ');
+      wipe = () => ed.setContent('');
+      take = () => { if (!ed.hasFocus()) ed.focus(); };
+    },
+    ace: async () => {
+      await load(CDN + 'ace-builds@1.36.5/src-min-noconflict/ace.js');
+      const ed = ace.edit(host, {showGutter: false, useWorker: false, fontSize: 18, showPrintMargin: false});
+      ed.session.on('change', () => setTimeout(send, 0));
+      read = () => ed.getValue();
+      wipe = () => ed.setValue('', 1);
+      take = () => { if (!ed.isFocused()) ed.focus(); };
+    },
+    cm5: async () => {
+      const link = document.createElement('link'); link.rel = 'stylesheet'; link.href = CDN + 'codemirror@5.65.18/lib/codemirror.css'; document.head.appendChild(link);
+      await load(CDN + 'codemirror@5.65.18/lib/codemirror.js');
+      const ed = CodeMirror(host, {value: '', lineWrapping: true});
+      ed.on('change', () => send());
+      read = () => ed.getValue();
+      wipe = () => ed.setValue('');
+      take = () => { if (!ed.hasFocus()) ed.focus(); };
+    },
+    trix: async () => {
+      await load(CDN + 'trix@2.1.12/dist/trix.umd.min.js');
+      const e = document.createElement('trix-editor'); e.style = 'display:block;min-height:140px;outline:none'; host.appendChild(e);
+      await new Promise(ok => { if (e.editor) ok(); else e.addEventListener('trix-initialize', ok, {once: true}); });
+      e.addEventListener('trix-change', () => send());
+      read = () => e.editor.getDocument().toString();
+      wipe = () => { e.editor.loadHTML(''); e.editor.setSelectedRange([0, 0]); };
+      take = () => { if (document.activeElement !== e) e.focus(); };
+    },
+    editorjs: async () => {
+      await load(CDN + '@editorjs/editorjs@2.30.8/dist/editorjs.umd.min.js');
+      const ed = new EditorJS({holder: host, minHeight: 60});
+      await ed.isReady;
+      host.addEventListener('input', () => send());
+      const rows = () => [...host.querySelectorAll('[contenteditable=true]')];
+      read = () => rows().map(e => e.innerText).join('\\n');
+      wipe = () => { const [first, ...rest] = rows(); rest.forEach(e => e.closest('.ce-block').remove()); if (first) { first.textContent = ''; first.focus(); } };
+      take = () => { if (!host.contains(document.activeElement)) { const e = rows()[0]; if (e) e.focus(); } };
+    },
+    rooster: async () => {
+      await load(CDN + 'roosterjs@9.20.0/dist/rooster.js');
+      host.contentEditable = 'true';
+      const ed = roosterjs.createEditor(host);
+      host.addEventListener('input', () => send());
+      new MutationObserver(() => send()).observe(host, {childList: true, characterData: true, subtree: true});
+      read = () => host.innerText.replace(/[\\u200b\\ufeff]/g, '').replace(/\\u00a0/g, ' ');
+      // (Qua chính API của nó: sửa thẳng DOM thì mô hình nó nhớ vẫn là chữ cũ, và lát sau nó vẽ lại chữ ấy.)
+      wipe = () => ed.formatContentModel(model => { model.blocks = [{blockType: 'Paragraph', format: {}, segments: [
+        {segmentType: 'SelectionMarker', isSelected: true, format: {}}, {segmentType: 'Br', format: {}}]}]; return true; });
+      take = () => { if (document.activeElement !== host) ed.focus(); };
+    },
   }[kind];
   if (slow) document.addEventListener('keydown', () => { const t0 = performance.now() + slow; while (performance.now() < t0) {} }, true);
-  made().then(() => setTimeout(() => { focus(); fetch('/ready', {method: 'POST', body: '1'}); }, 600))
+  // (macOS tự sửa chính tả trong Safari: "ông" thành "ổng", "việt nam" thành "Việt Nam" — không phải việc của bộ gõ.)
+  const plain = () => { for (const e of host.querySelectorAll('[contenteditable]')) for (const [k, v] of [['spellcheck', 'false'], ['autocorrect', 'off'], ['autocapitalize', 'off']]) e.setAttribute(k, v);
+    if (host.isContentEditable) { host.spellcheck = false; host.setAttribute('autocorrect', 'off'); } };
+  made().then(() => setTimeout(() => { plain(); focus(); fetch('/ready', {method: 'POST', body: '1'}); }, 600))
     .catch(err => { document.title = kind + ': ' + err; });
 } else if (q.get('forms')) {
   // ?forms=1: vài ô thường của một trang biểu mẫu; bài thử chuyển ô bằng click thật ({AT:<ô>:<ký tự>} — `_Web.spot`).
@@ -2636,6 +2817,7 @@ if (!deferReady) fetch('/ready', {method: 'POST', body: '1'});
         import threading
         web = self
         self.cmd = ""
+        self.asked = self.given = 0     # trang đã hỏi lệnh bao nhiêu lần, và lần nào được giao lệnh gần nhất
         self.synced = None
         self.timeline = []
         self.notes = []                 # điều trang thấy mà người dùng cũng thấy (chữ vẽ ra có gạch chân)
@@ -2669,10 +2851,13 @@ if (!deferReady) fetch('/ready', {method: 'POST', body: '1'});
                 if path == "/cmd":
                     c = ""
                     if mine:
+                        web.asked += 1
                         c, web.cmd = web.cmd, ""
+                        if c:
+                            web.given = web.asked
                     self._reply(c.encode())
-                elif self.path.startswith("/gdocs.html"):
-                    self._reply((HERE / "gdocs.html").read_bytes(), "text/html; charset=utf-8")
+                elif self.path.startswith(("/gdocs.html", "/sheet.html", "/typetest.html")):
+                    self._reply((HERE / self.path.split("?")[0][1:]).read_bytes(), "text/html; charset=utf-8")
                 elif "frame=1" in self.path:
                     self._reply(FRAME_PAGE.encode(), "text/html; charset=utf-8")
                 else:
@@ -2707,6 +2892,10 @@ if (!deferReady) fetch('/ready', {method: 'POST', body: '1'});
 
     def close(self):
         self.server.shutdown()
+
+    def done(self):
+        """Trang đã LÀM xong lệnh gần nhất: nó hỏi lệnh kế tiếp. (Lấy lệnh rồi mà máy bận thì nó làm sau đó cả trăm mili giây: "clear" từng xoá mất chữ đầu của bài.)"""
+        return self.asked > self.given
 
     def spot(self, field, index):
         """Chỗ click (toạ độ màn hình) ngay trước ký tự thứ `index` của ô `field` ở trang biểu mẫu."""
@@ -3080,13 +3269,15 @@ def run_app_suite(app, only=None, tag=None):
             elif app == "secure":
                 tests = PASSWORD_TESTS
             else:
-                tests = APP_TESTS + DELETE_RETYPE_TESTS + LAST_TESTS + CARET_TESTS
+                tests = APP_TESTS + DELETE_RETYPE_TESTS + LAST_TESTS + CARET_TESTS + OVER_TESTS
         elif browser:
             name, kind = browser
             if not pathlib.Path(BROWSERS[name][0]).exists():
                 return [{"terminal": app, "test": "-", "error": f"chưa cài {name}"}]
             if kind == "fx" and name == "safari":
                 return [{"terminal": app, "test": "-", "error": "trang fx.sh thật chưa đọc được ở Safari"}]
+            if kind == "docsreal":
+                return measure_real_docs(app, name)
             web = _FxSite(out_file, ready, gecko=name not in CHROMIUMS) if kind == "fx" else _Web(out_file, ready)
             tests = web_tests(kind)
             if os.environ.get("LAB_PROBE") == "digits":
@@ -3135,6 +3326,7 @@ def run_app_suite(app, only=None, tag=None):
         if os.environ.get("ROWS"):          # chỉ các hàng này (lượt đo)
             keep = os.environ["ROWS"].split()
             tests = [t for t in tests if t[0] in keep]
+            tests = tests * int(os.environ.get("ROWS_REPEAT", "1"))         # (lỗi chỉ thỉnh thoảng mới có)
         if not wait_file(ready, 60):
             shot(f"{app}-not-ready")
             return [{"terminal": app, "test": "-", "error": f"ô {app} không sẵn sàng (front={front()}, pid={front_pid()})"
@@ -3204,7 +3396,7 @@ def run_app_suite(app, only=None, tag=None):
                     keys = keys[len("{NOPLACE}"):]
                 configure(method, "auto", proof="none" if cold or noplace else None)
                 ensure_mode(bid, "vi")
-                if browser and (browser[1] in ("slate", "wterm", "fx", "wtermev", "xterm", "xtermev", "wtermslow", "xtermslow", "docs", "docsev", "docsslow", "docsdefer", "docsfresh", "docsfreshslow")
+                if browser and (browser[1] in ("slate", "wterm", "fx", "wtermev", "xterm", "xtermev", "wtermslow", "xtermslow", "docs", "docsev", "docsslow", "docsdefer") or browser[1].startswith("docsfresh")
                                 or browser[1].removesuffix("slow") in EDITORS + ("slate",)):
                     # Bài trước có thể kết thúc giữa một từ (không có dấu cách): một phím mũi tên cho bộ gõ biết từ đó đã hết —
                     # như ⏎ gửi tin hay ⌘⌫ ở ứng dụng thật — trước khi trang tự xoá ô. Không thì bài sau bắt đầu bằng "bộ gõ
@@ -3222,6 +3414,9 @@ def run_app_suite(app, only=None, tag=None):
                     if not wait_file(ready, 20):
                         raise RuntimeError("trang không tải lại được")
                     time.sleep(0.8)
+                    if browser[0] == "zen":         # (Zen bật bảng "Developer Mode" ở mỗi lần tải lại một trang trên máy này: lúc nó mở thì bộ gõ không đưa được gì vào trang)
+                        drv(bid, "{ESC}", 30)
+                        time.sleep(0.4)
                     clear_field(out_file, web)
                 elif cold and browser and browser[0] != "safari" and web:
                     reattach(web)
@@ -3510,7 +3705,7 @@ VSCODE_UI_TESTS = LAST_TESTS + [t for t in WEB_FLASH_TESTS if "pause" in t[0]] +
     ("ui-capital-tone", "vni", "O73 d9a6y", "Ở đây", 110),
     ("ui-cap-typo", "vni", "A8b{BS}n nhe1", "Ăn nhé", 110),
     ("ui-cap-typo-raw", "vni", "Ag{BS}2", "À", 110),
-]
+] + OVER_TESTS
 # Tin gửi bằng nút bấm (trang tự xoá trắng ô bằng script, trình duyệt không được báo), tin sau mở đầu bằng một phím vốn là dấu của chữ vừa gửi: ở ô không cho biết con trỏ đứng đâu — Zalo, khung chat trong VS
 # Code — tới 1.20 mất hẳn con số ấy khi macOS đã báo cú bấm. ("⏎" trong chữ mong: chỗ tin trước được gửi.) Chỗ bấm: khoảng trống dưới ba ô của trang thử; {CLICK:600,106} là cuối dòng đầu của ô "ta".
 VSCODE_UI_SEND = [

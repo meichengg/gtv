@@ -63,7 +63,7 @@ jobs:
         run: |
           echo "MODE=full" >> "$GITHUB_ENV"
           # FAST=1: chỉ gõ thử, bỏ các bước không phải gõ (bài thử Java, bản Release, dò bộ gõ sau cùng).
-          if [ -f tools/lab/lab.env ]; then grep -E '^(TERMS|METHODS|STYLES|MODE|FAST)=' tools/lab/lab.env >> "$GITHUB_ENV"; cat tools/lab/lab.env; fi
+          if [ -f tools/lab/lab.env ]; then grep -E '^(TERMS|METHODS|STYLES|MODE|FAST|ORCA_VERSION)=' tools/lab/lab.env >> "$GITHUB_ENV"; cat tools/lab/lab.env; fi
 
       - name: Select latest Xcode
         run: |
@@ -126,7 +126,7 @@ jobs:
           # Orca (Electron, terminal xterm.js có lớp nhận chữ riêng) — đúng bản người dùng báo lỗi; hồ sơ đặt sẵn "đã xong phần
           # chào" như bộ thử e2e của chính Orca, không gửi số liệu sử dụng. VS Code (xterm.js nguyên bản) cho "vscodeterm".
           case " $TERMS " in *" orca "*)
-            curl -sfL --retry 6 --retry-all-errors --retry-delay 15 "https://github.com/stablyai/orca/releases/download/${ORCA_VERSION:-v1.4.283}/orca-macos-$([ "$(uname -m)" = arm64 ] && echo arm64 || echo x64).dmg" -o "$RUNNER_TEMP/orca.dmg" && {
+            curl -sfL --retry 6 --retry-all-errors --retry-delay 15 "https://github.com/stablyai/orca/releases/download/${ORCA_VERSION:-v1.4.326}/orca-macos-$([ "$(uname -m)" = arm64 ] && echo arm64 || echo x64).dmg" -o "$RUNNER_TEMP/orca.dmg" && {
               m="$(mktemp -d)"; hdiutil attach -nobrowse -quiet -mountpoint "$m" "$RUNNER_TEMP/orca.dmg" && cp -R "$m"/Orca.app /Applications/ && hdiutil detach -quiet "$m"; } || echo "::warning::không cài được Orca"
             mkdir -p "$HOME/Library/Application Support/orca"
             cp tools/lab/orca-data.json "$HOME/Library/Application Support/orca/orca-data.json"

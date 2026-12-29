@@ -1,0 +1,63 @@
+<!doctype html><meta charset="utf-8"><title>GTV Lab typing test</title>
+<style>body{font:18px system-ui;margin:0;padding:16px}#words{line-height:2;max-width:640px}#words i{font-style:normal;color:#888;margin-right:10px}#words i.now{text-decoration:underline #06f}#words i.ok{color:#080}#words i.bad{color:#c00}
+#in{font:18px system-ui;padding:6px;width:420px;border:1px solid #888}</style>
+<p>Bản viết lại cách một trang luyện gõ (Monkeytype) nhận chữ.</p><div id="words"></div><p><input id="in" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-gramm="false"></p>
+<script>
+// Viết lại (không chép) theo mã công khai của Monkeytype, đọc ngày 29/12/2026, và theo những gì đo được trên trang thật:
+//  · Ô nhập luôn mở đầu bằng một dấu cách. Hết mỗi từ là trang đặt lại nó về đúng dấu cách ấy, ngay trong sự kiện của phím cách.
+//  · Từ cuối mỗi dòng: chữ trong ô đã đủ dài mà còn chữ nữa tới (lần thay chữ của bộ gõ cũng tính là chữ gõ thêm) thì trang chặn ở `beforeinput`, vì dòng sẽ tràn.
+//  · Chữ được soạn (composition): từ hai chữ trở lên thì trang bỏ ra rồi gõ lại từng chữ qua đúng phép kiểm ấy; một chữ thì nhận luôn.
+const q = new URLSearchParams(location.search), $ = id => document.getElementById(id), box = $('in');
+const TAB = Math.random().toString(36).slice(2), net = window.fetch.bind(window);          // (thẻ nấp phía sau không được nhặt lệnh: `run.py`)
+window.fetch = (to, o) => net(to + (to.includes('?') ? '&' : '?') + 'tab=' + TAB + '&v=' + (document.hidden ? 0 : 1), o);
+const post = (to, body) => fetch(to, {method: 'POST', body}), HOME = ' ';
+const WORDS = 'hay đợi ăn thi thầy em được dưới nam nước nhé ấm người ừ ở lớn'.split(' '), LAST = new Set([4, 7, 12, 14]);      // (từ cuối của mỗi dòng)
+let done = [], TL = [], sent, held = false, log = [], base = 0;
+const show = v => v == null ? v : v.replace(/[\u200b\u007f\ufeff\ue000-\uf8ff]/g, c => '<' + c.charCodeAt(0).toString(16) + '>');
+const note = (k, x) => { if (q.get('ev')) log.push(JSON.stringify({t: Math.round(performance.now() * 10) / 10, type: k, data: x})) };
+if (q.get('ev')) setInterval(() => { if (log.length) { post('/ev', log.join('\n') + '\n'); log = [] } }, 60);
+const now = () => box.value.startsWith(HOME) ? box.value.slice(1) : box.value, text = () => done.map(w => w + ' ').join('') + now();
+const full = () => LAST.has(done.length) && now().length >= (WORDS[done.length] || '').length;
+function send() { const v = text(); draw(); if (v === sent) return; sent = v; TL.push([Date.now(), v]); post('/t', v) }
+function draw() { $('words').innerHTML = WORDS.map((w, i) => `<i class="${i < done.length ? done[i] == w ? 'ok' : 'bad' : i == done.length ? 'now' : ''}">${w}</i>${LAST.has(i) ? '<br>' : ''}`).join('') }
+const slow = +q.get('slow') || 0;
+box.addEventListener('keydown', e => { if (slow) { const t0 = performance.now() + slow; while (performance.now() < t0) {} } note('keydown', e.key + ' ' + e.keyCode); if (e.key == 'Enter' || e.key == 'Tab') e.preventDefault() });
+box.addEventListener('beforeinput', e => {
+  note('beforeinput', e.inputType + ' ' + show(e.data));
+  if (e.inputType.startsWith('delete')) { if (box.value == HOME) e.preventDefault(); return }
+  if (e.inputType == 'insertCompositionText') return;                  // (không chặn được)
+  if (e.data != ' ' && full()) { e.preventDefault(); note('chặn', show(e.data)) }
+});
+box.addEventListener('compositionstart', () => { base = box.selectionStart; note('compositionstart') });
+box.addEventListener('compositionend', e => {
+  note('compositionend', show(e.data));
+  if ([...e.data].length < 2 || !LAST.has(done.length)) return;
+  const at = box.selectionStart - e.data.length, tail = box.value.slice(at + e.data.length);
+  let head = box.value.slice(0, at);
+  for (const c of e.data) if ((head + tail).length - HOME.length < WORDS[done.length].length) head += c;
+  box.value = head + tail; box.setSelectionRange(head.length, head.length); send();
+});
+box.addEventListener('input', e => {
+  note('input', show(box.value));
+  if (!e.isComposing && now().endsWith(' ')) { const w = now().trim(); if (w) done.push(w); box.value = HOME; box.setSelectionRange(1, 1) }
+  else if (!box.value.startsWith(HOME)) { box.value = HOME + box.value; box.setSelectionRange(box.value.length, box.value.length) }
+  send();
+});
+box.addEventListener('selectionchange', () => note('con trỏ', box.selectionStart + '–' + box.selectionEnd));
+function rest() { done = []; box.value = HOME; if (!held) { box.focus(); box.setSelectionRange(1, 1) } }
+async function serve() {
+  for (;;) {
+    try {
+      const c = await (await fetch('/cmd')).text();
+      if (c == 'clear') { sent = undefined; rest(); send() }
+      else if (c == 'sync') { const tl = JSON.stringify(TL); TL = []; await post('/tl', tl); post('/t?sync=1', text()) }
+      else if (c == 'reload') { location.reload(); return }
+      else if (c == 'blur') { held = true; box.blur() }
+      else if (c == 'refocus') { held = false; box.focus() }
+      else if (!held && document.activeElement !== box) box.focus();
+    } catch (e) {}
+    await new Promise(r => setTimeout(r, 100));
+  }
+}
+setTimeout(() => { rest(); draw(); serve(); post('/ready', 'typetest · ' + navigator.userAgent) }, 300);
+</script>

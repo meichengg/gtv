@@ -237,6 +237,13 @@ public struct GeckoSwallowWatch {
     private var xtermStarted = false
     /// Ô đã cho thấy các chữ thường vừa gõ: ô giữ chữ — thôi xét tới khi bộ gõ được gắn lại.
     public private(set) var lettersSeen = false
+    /// Chưa thấy chữ thường nào của mình trong ô, mà đã chắc nó là một ô GIỮ chữ: con trỏ đứng đúng chỗ một ô từng chứng tỏ điều ấy (`GeckoPlainPlaces`), hay sau con trỏ có chữ — ô nhập ẩn của terminal thì con trỏ
+    /// luôn đứng ở cuối. Có bằng chứng ngược lại rồi thì thôi. true: vừa nhận ra.
+    public mutating func knownPlain() -> Bool {
+        guard !lettersSeen, !keepsSome, !latched, !clearsItself, !probing, !reading, kindUnknownSince == nil else { return false }
+        lettersSeen = true
+        return true
+    }
     /// Có lúc không khớp gì cả (phím không ra chữ, dán, trang tự sửa): mốc đọc lại có thể lấy lúc còn phím chưa được báo — phải khớp hai lần.
     private var xtermUnsure = false
     /// Ô là ô nhập ẩn của xterm.js.
@@ -358,9 +365,10 @@ public struct GeckoSwallowWatch {
         guard !lettersSeen, let caret else { return keepsSome }
         // (Con trỏ của ô nhập ẩn đang ở đầu ô, trước một chuỗi có ký tự xoá bộ gõ đã đưa: như trên.)
         if caret == 0, !keepsSome, read(0, 2) == "x\u{7f}" { looksKept = true }
-        if caret > 0, caret <= 64, let all = read(0, caret).map({ Array($0.utf16) }) {
+        // (Bộ gõ chưa từng đưa ký tự ấy vào ô: nó là của trang — vài trình soạn đặt nó ở đầu đoạn. Tới 1.21.0 ô như vậy bị coi là xterm.js, và chữ thô với ký tự xoá nằm lại trong đó.)
+        if caret > 0, caret <= 64, let all = read(0, caret).map({ sentBlank ? Array($0.utf16) : $0.utf16.filter { $0 != Self.blank } }) {
             // Trang báo đúng lúc giữa một lần sửa đúng cả hai khả năng (`replacedBothWays`): ký tự không bề rộng của nó còn đó — chưa nói lên gì.
-            if all.contains(Self.blank) {
+            if all.contains(Self.blank), sentBlank {
                 looksKept = !keepsSome && xterm.base == 0
                 return keepsSome
             }
@@ -581,6 +589,7 @@ public struct GeckoSwallowWatch {
         if !lettersSeen, !latched { typedUnseen = true }
         bothAt = lastKeyAt
         litterFrom = lastKeyAt
+        sentBlank = true                // (phần dọn đi ngay sau nó)
         // (Chữ cái của lần dò vừa chốt: ô đã đổi thêm, đọc nữa không cho biết gì — nhưng trang báo chậm thì nó còn có thể hiện ra một mình.)
         if ownEcho || reading { interrupted() }
         if ownEcho, !late.contains(own) { late.append(own) }
@@ -594,6 +603,9 @@ public struct GeckoSwallowWatch {
     public private(set) var wiped = false
     private var hadText = false
     private static let blank: UInt16 = 0x200b
+    /// Bộ gõ đã đưa một ký tự như thế vào ô từ lúc được gắn (dọn của một lần sửa đúng cả hai khả năng, lần dò lúc nghỉ tay, xoá một vùng).
+    private var sentBlank = false
+    public mutating func gaveBlank() { sentBlank = true }
     /// Ô trống, và chưa gì được gõ vào nó từ lần cuối biết chắc.
     public var untouched: Bool { looksEmpty && xterm.untouched && !latched }
     /// Chữ trong ô vừa đổi theo cách không tính được (phím không ra chữ, click, chữ đưa ngoài phím).
@@ -942,6 +954,7 @@ public struct GeckoSwallowWatch {
         restTries += 1
         probing = true
         own = Self.blankOwn
+        sentBlank = true
         ownAt = now
         sawAlone = false
         aloneAtEnd = false

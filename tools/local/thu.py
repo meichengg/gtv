@@ -14,7 +14,8 @@ IS, DRV = str(WORK / "is"), str(WORK / "drv")
 sys.path.insert(0, str(HERE.parent / "lab"))
 import run as lab                           # chỉ dùng trang thử và bảng bài: các hàm đụng tới GTV đang cài hay tắt trình duyệt của người dùng thì không
 lab.DRV, lab.KEY_LOG = DRV, WORK / "keys.log"
-os.environ.update(DRIVER_GUARD="1", DRIVER_HOLD="70", GTV_ID=ID, DRIVER_KEYLOG=str(lab.KEY_LOG), DRIVER_WINDOWS=str(WORK / "cua-so"), LAB_BIN=str(WORK))
+LIEN = os.environ.get("LIEN") == "1"        # người dùng đã giao hẳn máy: họ chạm vào cũng không dừng (chỉ gõ lại bài vừa bị lẫn phím của họ); vẫn không bao giờ gõ vào cửa sổ của họ
+os.environ.update(DRIVER_GUARD="window" if LIEN else "1", DRIVER_HOLD="70", GTV_ID=ID, DRIVER_KEYLOG=str(lab.KEY_LOG), DRIVER_WINDOWS=str(WORK / "cua-so"), LAB_BIN=str(WORK))
 QUIET = WORK / "quiet-owners.txt"            # (mỗi dòng một mã ứng dụng trên máy này mà cửa sổ không bao giờ nhận phím)
 os.environ["DRIVER_QUIET"] = ",".join(QUIET.read_text(encoding="utf-8").split()) if QUIET.exists() else ""
 sh = lab.sh
@@ -55,7 +56,35 @@ def give_back_whatever_happens(source):
 
 
 def check_user():
-    if WATCH and WATCH.poll() is not None: raise Stop("người dùng vừa chạm máy")
+    if WATCH and WATCH.poll() is not None and not LIEN: raise Stop("người dùng vừa chạm máy")
+
+
+def watch_user():
+    global WATCH
+    WATCH = subprocess.Popen([DRV, "-", "0", ""], env=dict(os.environ, DRIVER_GUARD="watch"), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    return WATCH.stdout.readline().strip() == "đang canh"
+
+
+def patient(work, bid, prof, name):
+    """Một bài; máy đã giao hẳn (`LIEN`) thì cửa sổ khác chen vào hay người dùng chạm phím chỉ làm bài ấy được gõ lại, không dừng cả lượt."""
+    for turn in range(60 if LIEN else 1):
+        if LIEN and WATCH.poll() is not None: watch_user()
+        try: r = work()
+        except Stop as e:
+            if not LIEN or "hết giờ" in str(e) or turn == 59: raise
+            print(f"   (bài {name}: {e} — chờ rồi gõ lại)", flush=True); since = time.time()
+            while time.time() - since < 900:
+                time.sleep(2)
+                if not pids(prof): raise
+                if sh([DRV, "-", "0", "{WAIT1}"]).returncode == 7:
+                    if time.time() - since < 25: continue
+                    (WORK / "cua-so").unlink(missing_ok=True)          # (cửa sổ ấy ở lại đó: đưa trang thử lên trước, chữ có vào đúng trang không thì `must_hear` xem)
+                if time.time() - since > 12 or lab.front() != bid: sh(["osascript", "-e", f'tell application "System Events" to set frontmost of (first process whose unix id is {pids(prof)[0]}) to true'])
+                time.sleep(0.6)
+                if lab.front() == bid: break
+            pick_lab(); continue
+        if not r["pass"] and LIEN and WATCH.poll() is not None and turn < 6: print(f"   (bài {name}: người dùng chạm máy giữa bài — gõ lại)", flush=True); continue
+        return r
 
 
 def pause(seconds):
@@ -105,12 +134,12 @@ def close(prof):
 def ask(web, cmd):
     web.cmd = cmd
     end = time.time() + 4
-    while web.cmd and time.time() < end: pause(0.03)
+    while (web.cmd or not web.done()) and time.time() < end: pause(0.03)
 
 
 def clear(web, out):
     web.cmd = "clear"; end = time.time() + 6
-    while (web.cmd or lab.read_text(out) != "") and time.time() < end: pause(0.03)
+    while (web.cmd or lab.read_text(out) != "" or not web.done()) and time.time() < end: pause(0.03)
     pause(0.15)
 
 
@@ -291,6 +320,16 @@ def heard(mark, bid):
     return bool(apps)
 
 
+def raw_ms(timeline):
+    """Con số của phím dấu (VNI) hay ký tự xoá nằm lộ trên trang lâu nhất bao nhiêu mili giây liền: dưới một khung hình thì mắt không thấy."""
+    longest = since = 0
+    for i, (t, text) in enumerate(timeline):
+        lies = bool(re.search(r"[^\W\d_][1-9]|\x7f", text))
+        if lies and not since: since = t
+        if since and (not lies or i == len(timeline) - 1): longest, since = max(longest, t - since), 0
+    return longest
+
+
 def must_hear(mark, bid):
     end = time.time() + 2
     while not heard(mark, bid):
@@ -335,13 +374,14 @@ def one(bid, name, kind, web, out, ready, t):
             if now != got: got, still = now, time.time()
     log = lab.log_since(mark).replace("\0", "")
     composed = sum("[soạn (marked)" in l for l in log.splitlines())
-    ok = want is None or (got == want and "\x7f" not in (got or "") and not web.notes and not composed)
-    r = {"browser": name, "kind": kind, "test": test, "final": got, "expect": want, "pass": ok, "raw_flash": lab.web_flash(mark)["raw_flash"]}
+    ok = want is None or (got in (want if isinstance(want, list) else [want]) and "\x7f" not in (got or "") and not web.notes and not composed)
+    r = {"browser": name, "kind": kind, "test": test, "final": got, "expect": want, "pass": ok, "raw_flash": lab.web_flash(mark)["raw_flash"], "raw_ms": raw_ms(web.timeline)}
     if web.notes: r["info"] = "; ".join(web.notes[:3])
     if composed: r["info"] = f"{composed} phím bị soạn từng từ (gạch chân)"
-    if not ok and os.environ.get("XEM"):
-        r["events"] = ev.read_text(encoding="utf-8").splitlines()[:60] if ev.exists() else []
+    if (not ok or r["raw_ms"] > 17) and os.environ.get("XEM"):
+        r["events"] = ev.read_text(encoding="utf-8").splitlines()[:int(os.environ.get("SOSK", 60))] if ev.exists() else []
         r["log"] = [l.split(" ", 1)[-1][:200] for l in log.splitlines() if "phím " in l or "session" in l or "ô web" in l][:70]
+        r["seen"] = [(round(t), x[-40:]) for t, x in web.timeline][-80:]                # chữ người dùng nhìn thấy, theo mili giây của trang
     return r
 
 
@@ -356,9 +396,8 @@ def main():
     source, app = sh([IS, "get"]).stdout.strip(), lab.front()
     if source.startswith(ID): source = "com.gtv.inputmethod.GTV.vi"; sh([IS, "select", source])          # (không bao giờ coi bộ gõ thử là của người dùng)
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(Stop("hết giờ")))
-    WATCH = subprocess.Popen([DRV, "-", "0", ""], env=dict(os.environ, DRIVER_GUARD="watch"), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-    if WATCH.stdout.readline().strip() != "đang canh": print("không canh được người dùng: không chạy"); return 4
-    sh(["osascript", "-e", 'display notification "Chạm phím hay chuột là dừng ngay." with title "GTV đang tự thử trong cửa sổ riêng"'])
+    if not watch_user(): print("không canh được người dùng: không chạy"); return 4
+    sh(["osascript", "-e", f'display notification "{"Cần máy thì nhắn cho Claude." if LIEN else "Chạm phím hay chuột là dừng ngay."}" with title "GTV đang tự thử trong cửa sổ riêng"'])
     prof = web = None; rows = []; at = ""; start = time.time(); lab.KEY_LOG.unlink(missing_ok=True); mark = give_back_whatever_happens(source)
     if not mark: WATCH.kill(); print("lượt khác vừa bắt đầu: chưa chạy"); return 6
     try:
@@ -393,13 +432,14 @@ def main():
             code.close(); prof = None
         for name in names if names not in (["app"], ["vscode"]) else []:
             for kind in kinds:
-                tests = [t for t in lab.web_tests(kind) if (not want or any(fnmatch.fnmatch(t[0], w) for w in want)) and not re.search(r"\{RAW|\{LATE|IMESTALL|\{FOCUS", t[2])
+                pool = json.loads(pathlib.Path(os.environ["BAI"]).read_text(encoding="utf-8")) if os.environ.get("BAI") else lab.web_tests(kind)       # (BAI=<tệp>: các phiên ngẫu nhiên, kết quả chấp nhận được là một danh sách)
+                tests = [t for t in pool if (not want or any(fnmatch.fnmatch(t[0], w) for w in want)) and not re.search(r"\{RAW|\{LATE|IMESTALL|\{FOCUS", t[2])
                          and not (t[4] < 5 and "{BS}" in t[2])]          # (⌫ dồn 3 ms một phím ở trình duyệt: có ứng dụng nào đó trên máy phát lại phím, bộ canh tưởng là người dùng)
                 tests = left(name, kind, [t for t in tests if t[3] is not None or want])                # (bài chỉ để ghi lại, không chấm: phòng thử lo)
                 if not tests: continue
                 out, ready = WORK / "thu.txt", WORK / "thu.ready"; out.write_text(""); ready.unlink(missing_ok=True)
                 web = lab._Web(out, ready); bid, prof = launch(name, f"http://127.0.0.1:{web.port}/{lab.PAGE_KINDS[kind]}")
-                end = time.time() + 45
+                end = time.time() + 110             # (Helium: bộ chặn quảng cáo của nó giữ mọi yêu cầu tới khi tải xong danh sách, hồ sơ mới thì lần nào cũng tải)
                 while not ready.exists() and time.time() < end: pause(0.1)
                 if not ready.exists(): print(f"{name}/{kind}: trang không mở được"); close(prof); prof = None; continue
                 pause(1.0)
@@ -409,8 +449,8 @@ def main():
                 mine = []
                 for n, t in enumerate(tests):
                     at = f"{name} {kind or 'ô thường'}, bài {t[0]} (thứ {n + 1}/{len(tests)})"
-                    try: mine.append(keep(rows, one(bid, name, kind, web, out, ready, t)))
-                    except Skip: print(f"   bỏ {t[0]}: bấm đúp phím bổ trợ")
+                    try: mine.append(keep(rows, patient(lambda: one(bid, name, kind, web, out, ready, t), bid, prof, t[0])))
+                    except Skip: print(f"   bỏ {t[0]}: bấm đúp phím bổ trợ"); web.sync()          # (bài ấy đã gõ được nửa chừng: những gì trang vẽ lúc đó không phải của bài sau)
                 at = ""
                 print(f"== {name} {kind or 'ô thường'}: {sum(r['pass'] for r in mine)}/{len(mine)}, bài có chữ thô hiện ra: {', '.join(r['test'] for r in mine if r['raw_flash']) or 0}", flush=True)
                 for r in mine:

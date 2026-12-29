@@ -78,6 +78,16 @@ GUARDS = [
      [("modes*", "lock-*"), ("modes*", "unlock-*"), ("modes*", "password-left-abc-*"), ("modes*", "user-abc-stays")], 28),
     ("Google Docs: \"d9a38ng\" nằm nguyên con số (2026-12-26)",
      [("*docs*", "docs-*")], 120),                # một lượt đủ: 7 trình duyệt × 19 hàng, thêm các biến thể trang chậm
+    ("Google Docs, tab vừa mở, còn đang tải hay đang khựng: \"đẳng\" thành \"d9ẳng\" (2026-12-29)",
+     [("*docsfresh*", "docs-*")], 300),               # 28 hàng mỗi trình duyệt, mỗi biến thể
+    ("Google Sheets: dừng tay giữa một từ trong ô bảng tính rồi bấm phím dấu, \"cuụ\" (tự tìm ra 2026-12-29)",
+     [("*sheet*", "sheet-*")], 120),
+    ("Trình soạn thảo trên web — CKEditor, TinyMCE, Ace, Rooster, CodeMirror 5…: từ đầu, in đậm, gõ đè, xoá rồi gõ lại (tự tìm ra 2026-12-29)",
+     [("*" + t + "*", n) for t in ("cke5", "cke4", "tiny", "ace", "rooster", "cm5", "trix", "editorjs") for n in ("ed-*", "bold-*", "over-*", "slate-*", "vni-*", "telex-*")], 200),
+    ("Zen, Firefox, LibreWolf, mọi ô: ⌘A, ⌫ rồi gõ lại thì con số của từ đầu nằm trơ hơn một giây (tự tìm ra 2026-12-30)",
+     [("*", "clear-*")], 30),
+    ("Trang luyện gõ (Monkeytype): từ sau một từ không dấu mất dấu, từ cuối dòng nằm nguyên con số (tự tìm ra 2026-12-29)",
+     [("*typetest*", "typetest-*")], 12),
     ("Ứng dụng khựng rồi phím tới dồn cục ở Safari và ô trong trang: dấu của cả đoạn mất, \"máy lag thì gõ dấu lại không được\" (2026-12-23)",
      [("safari*", "*burst*"), ("*forms*", "forms-burst*")], 20),
     ("Máy nghẽn, trang cần 40–90 ms cho mỗi phím: fx.sh và xterm.js vẫn ra dấu, \"không rõ là khi cpu cao hay máy lag thì gõ dấu lại không được\" (2026-12-23)",
@@ -129,6 +139,8 @@ KNOWN_LIMITS = [
     *[(t + "?termslow*", "wterm-cold-enter-fast", "Gecko, trang rất chậm: chưa biết ô là gì mà gõ nhanh hơn trang, từ sửa dở có chữ thừa hay còn nguyên con số — 10/12 và 7/12") for t in ("zen", "librewolf", "firefox")],
     *[(t + "xtermslow*", "wterm-cold-fast", "Gecko, trang rất chậm: chưa biết ô là gì mà gõ nhanh hơn trang, từ sửa dở có chữ thừa — 1/6 và 1/6") for t in ("zen", "librewolf", "firefox")],
     *[(t + "wtermslow*", "wterm-last-tone", "chữ của bài ngay trước (wterm-cold-enter-fast) còn nằm trên dòng — 3/6 và 2/6") for t in ("zen", "librewolf", "firefox")],
+    # Từ ĐẦU TIÊN ở một terminal xterm.js chưa từng gặp, 45–55 ms một phím: hai lần sửa liền nhau mà xterm.js chỉ đọc kịp một, thừa hay thiếu một chữ. Máy thật (macOS 27, Zen, 30/12/2026), cùng giờ: 1.21.0 trượt 2/30 lần, bản này 1/40.
+    *[(t + "xterm*", "wterm-cold-fast", "Gecko, từ đầu tiên ở một terminal xterm.js chưa từng gặp, gõ nhanh: xterm.js có lần đọc sót một lần sửa — có từ trước") for t in ("zen", "librewolf", "firefox")],
     ("librewolfxterm*", "wterm-cold-telex-w-first", "LibreWolf che mã phím của bộ gõ: xterm.js, dòng bắt đầu bằng w kiểu Telex trông như ô thường"),
     ("safariwterm", "wterm-user", "Safari: terminal trong trang được soạn từng từ, chữ tới terminal khi hết từ"),
     ("safariwterm*", "wterm-last-*", "Safari: terminal trong trang được soạn từng từ, chữ tới terminal khi hết từ"),
@@ -142,6 +154,19 @@ KNOWN_LIMITS = [
     ("tern*", "vni-cap-typo-*", "Tern, chương trình không phải shell: sau ⌫ không sửa được chữ gõ từ trước, phím dấu nằm nguyên văn"),
     ("tern*", "fish-left-*", "Tern tự xử lý ⌫, ←, →: máy ảo chậm thì có lúc đọc sót một lần bấm, phím dấu nằm nguyên văn (không sửa nhầm) — có từ 1.17.0"),
     ("swingattach*", "last-cmdbs-again", "Ô chữ của Java Swing không có ⌘⌫: chữ cũ còn nguyên, từ mới vẫn đúng dấu"),
+    # Trang tự xử lý ⌫ ở keydown rồi làm trống ô nhập ẩn của nó: chữ gõ trước ⌫ không còn với tới được. Bộ gõ nhận ra loại trang ấy ở lần ⌫ đầu tiên, và từ đó tự làm ⌫; mỗi bài thử lại bắt đầu từ chỗ chưa biết.
+    # Con số nằm nguyên thì tha, thừa hay thiếu chữ cái thì không (`LETTERS_KEPT`): tới 1.21.0 là "d9a3đả8ng", "hoàòa", "đảng ẳ".
+    *[("*cm5*", n, "CodeMirror 5: lần ⌫ đầu tiên sau khi bấm vào trang, phần còn lại của từ ấy nằm nguyên con số (không thừa, không thiếu chữ nào)") for n in ("ed-first-bs", "*-typo", "*-bs-words")],
+    # Gecko thay chữ bằng hai việc (chọn vùng, rồi chèn): trang chặn việc sau thì vùng ấy còn bôi đen và chữ kế tiếp đè mất. Chưa bản nào có cách nào ở đó; 10fastfingers thật ở Zen thì đúng 30/30 (30/12/2026).
+    *[(t + "typetest*", "typetest-*", "Gecko, trang luyện gõ chặn lần thay chữ ở từ cuối dòng — có từ trước") for t in ("zen", "librewolf", "firefox")],
+    # Trang cần 60 ms cho mỗi phím, gõ 40 ms một phím rồi ⏎: từ được chốt vào ô bảng tính trước khi trang báo nó nằm ở đâu, có lần nằm nguyên con số (IME Lab, Zen: 1/4 lượt). Gõ nhịp thường ở trang chậm ấy thì đúng.
+    *[(t + "sheetslow*", "sheet-fast", "Gecko, trang bảng tính chậm hơn tay gõ (60 ms một phím, gõ 40 ms), ⏎ ngay sau từ: có khi con số nằm nguyên") for t in ("zen", "librewolf", "firefox")],
+    # Trang chèn gợi ý (đang bôi đen) sau chữ vừa gõ, mà 15 ms sau phím dấu đã tới: lần sửa bỏ mất vùng bôi đen ấy, gợi ý thành chữ thật. Máy thật (macOS 27, Zen, 30/12/2026), cùng giờ, mỗi bản tám lượt: 1.21.0 trượt 6, bản này trượt 7. Từ 45 ms một phím trở lên thì đúng.
+    *[(t + "ac*", "ac-fast", "Gecko, ô tự điền gợi ý, 15 ms một phím: gợi ý nằm lại thành chữ thật — có từ trước") for t in ("zen", "librewolf", "firefox")],
+    # Trang tự xoá ô bằng script, trình duyệt không báo, rồi cả từ tới trong một cục 12 ms một phím: bộ đệm còn chữ cũ suốt cục ấy. 1.21.0 trên máy thật (macOS 27, 30/12/2026): trượt 6/6 lượt.
+    ("*cke5*", "ed-first-burst", "CKEditor 5: trang vừa tự xoá ô thì phím tới dồn một cục, từ ấy mất dấu — có từ trước"),
+    # Bài này xoá trắng ô bằng script (không trình duyệt nào báo), bấm →, rồi "d" kiểu Telex: "dẳngd". 1.21.0 trên cùng loại máy, cùng ngày (n0-ro, Helium và Chrome) y hệt.
+    ("*rooster*", "slate-first-telex", "Rooster ở nhân Chromium: trang tự xoá trắng ô mà không báo, bấm → rồi d: từ cũ đã mất vẫn bị sửa — có từ trước"),
 ]
 
 
@@ -150,7 +175,14 @@ KNOWN_LIMITS = [
 FLASH_ALLOWED = [
     ("*", "*burst*", "máy khựng, phím tới dồn cục: chưa chữ nào kịp vẽ ra"),
     ("*", "*-fast3", "3 ms mỗi phím, nhanh hơn tay người"),
+    ("*", "vni-optbs-fast", "5–8 ms mỗi phím, nhanh hơn tay người"),
     ("*slow*", "*", "trang thử cố ý chậm"),
+    ("*docsfreshhang*", "docs-*", "trang Docs vừa tải đứng hình một phần tư giây: chữ gõ lúc ấy được sửa ngay khi nó trả lời"),
+    ("*docsfreshjam*", "docs-*", "trang Docs vừa tải bận một phần ba giây ngay sau chữ đầu tiên: chữ gõ lúc ấy được sửa ngay khi nó trả lời"),
+    ("*docsfresh*", "docs-first-fast*", "tab Docs vừa mở, 30 ms một phím ngay từ chữ đầu: phím dấu tới trước câu trả lời của trang"),
+    *[(t + "*", "bold-first", "Gecko, ⌘B rồi gõ ngay từ đầu tiên: chưa biết con trỏ có bị dời không, và không hỏi nó được") for t in ("zen", "librewolf", "firefox")],
+    ("*cm5*", "*", "CodeMirror 5 làm trống ô nhập ẩn của nó sau ⌫ và mỗi khi con trỏ dời"),
+    *[(t, "slate-first-telex", "trang vừa tự xoá trắng ô mà không báo, bấm → rồi mới gõ: chưa biết trước con trỏ có gì") for t in ("*cke5*", "*ace*", "*rooster*", "*trix*")],
     ("*upper*", "upper-tab-*", "6 ms mỗi phím, nhanh hơn tay người"),
     ("*forms*", "forms-full-retype", "ô đã đầy (maxlength): trang bỏ bớt chữ, bộ gõ chỉ biết sau đó"),
     *[(t + "*", "caret-home-end", "Gecko không báo gì khi Home / End không dời con trỏ, và không hỏi nó được: phím dấu ra trước 20 ms rồi mới sửa") for t in ("zen", "librewolf", "firefox")],
@@ -177,6 +209,9 @@ def flashes(rows):
     def why(r):
         if r.get("may") and any(fnmatch.fnmatch(r.get("test") or "", n) for n in FLASH_ALLOWED_HERE):
             return "máy thật, 5–15 ms một phím, nhanh hơn tay người"
+        # `raw_ms`: con số nằm trên trang bao lâu, theo chính trang (chỉ các lượt trên máy thật đo được). Dưới một khung hình thì chưa ai thấy nó.
+        if r.get("raw_ms") is not None and r["raw_ms"] <= 17:
+            return "con số chưa ở lại trang trọn một khung hình (đo ở trang)"
         return next((w for t, n, w in FLASH_ALLOWED if fnmatch.fnmatch(r.get("terminal") or "", t) and fnmatch.fnmatch(r.get("test") or "", n)), None)
     hot = [r for r in seen if r["raw_flash"]]
     return len(seen), [r for r in hot if not why(r)], [r for r in hot if why(r)]
@@ -190,7 +225,36 @@ def never_opened(r):
     return (r.get("terminal") or "").split("·")[0] in NEVER_OPENS and not r.get("final") and "ABORT" in str(r.get("error"))
 
 
+# Ở các ô này giới hạn chỉ là "con số nằm nguyên": chữ cái phải đủ và đúng thứ tự.
+LETTERS_KEPT = ["*cm5*"]
+
+
+def letters(text):
+    """Chỉ còn chữ cái không dấu, và dấu cách."""
+    text = unicodedata.normalize("NFD", (text or "").replace("đ", "d").replace("Đ", "D"))
+    return "".join(c for c in text if not unicodedata.combining(c) and not c.isdigit())
+
+
+def same_letters(r):
+    """Chữ cái đủ và đúng thứ tự; kiểu Telex thì các phím dấu cũng là chữ cái, được phép còn nằm lại."""
+    got, want = letters(r.get("final")), letters(r.get("expect"))
+    if "telex" not in (r.get("test") or ""):
+        return got == want
+    i, extra = 0, ""
+    for c in got:
+        if i < len(want) and c == want[i]:
+            i += 1
+        else:
+            extra += c
+    return i == len(want) and not set(extra) - set("sfrxjwaeod")
+
+
 def known_limit(r):
+    if any(fnmatch.fnmatch(r.get("terminal") or "", t) for t in LETTERS_KEPT) and not same_letters(r):
+        return None
+    # Tab Docs vừa mở ở Gecko, máy ảo đứng hình 2–3 giây đúng lúc bộ gõ dò ô bằng một chữ soạn (bình thường nó nằm đó dưới 20 ms): chữ ấy có gạch chân tới khi trang chạy lại. Chữ ra vẫn phải đúng.
+    if re.match(r"(zen|librewolf|firefox)docsfreshjam", r.get("terminal") or "") and r.get("final") == r.get("expect") and "gạch chân" in (r.get("info") or ""):
+        return "Gecko, tab Docs vừa mở mà máy đứng hình vài giây đúng chữ đầu tiên: chữ ấy có gạch chân tới khi trang chạy lại (chữ ra đúng)"
     for t, n, why in KNOWN_LIMITS:
         if fnmatch.fnmatch(r.get("terminal") or "", t) and fnmatch.fnmatch(r.get("test") or "", n):
             return why
