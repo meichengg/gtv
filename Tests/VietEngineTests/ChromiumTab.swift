@@ -285,8 +285,11 @@ final class ChromiumTab: TextClient {
     func replaceHidingKey(location: Int, length: Int, with t: String) {
         if !inKey || t.isEmpty { XCTFail("⌫ hidden outside a key, or nothing to set") }
         hides = true
+        erasedByUs += 1
         replace(location, length, t, composing: true)
     }
+    /// How many times the input method did a ⌫ itself: only on pages that would empty their box at it (CodeMirror 5).
+    var erasedByUs = 0
     private var hides = false
     /// Insertions the page has refused.
     var refused = 0

@@ -1073,7 +1073,7 @@ public final class Session {
         (drawnCaret, drawnRest) = (nil, nil)
         drawnSerial &+= 1
         webTerminal = false
-        webBacks = .unknown
+        (webBacks, webBackOnce) = (.unknown, false)
         webTookMarks = false
         webEchoed = nil
         webLine = nil
@@ -5282,8 +5282,16 @@ public final class Session {
         if webBackEdit != nil { if dropped { webBackEdit = nil } else { webBackEditLook(client) } }
         if webBackAsk != nil, !dropped { webBackLook(client) }
         if let ask = webBackAsk, webKeyCount - ask.key >= 3 { webBackAsk = nil }           // (mấy chữ gõ sau ⌫ đã đủ cho chuỗi tự biết nó ở đâu)
-        if dropped { (webBacks, webBackAsk) = (.unknown, nil); webComposedKey = -9 }
+        defer { if case let .char(ch) = key, Self.producesText(ch) { webSinceRest = false } }
+        // (⏎ gửi tin rồi trang tự xoá ô: ô trống sau đó không nói gì về ⌫ trước nó.)
+        switch key {
+        case .other: webBackAsk = nil
+        case let .char(ch) where !Self.producesText(ch) && !Self.movesCaret(ch): webBackAsk = nil
+        default: break
+        }
+        if dropped { (webBacks, webBackAsk, webBackOnce) = (.unknown, nil, false); webComposedKey = -9 }
         (webDoubt, webBack, webTouched) = (false, false, dropped || client.webPointerMoved)
+        if webTouched || min(keyPressedAt ?? .infinity, client.currentTime()) - webLastKeyAt >= Self.webHandAway { webSinceRest = true }
         // (Điều học được ở một ô không nói gì về ô khác: khung chat của VS Code báo lại mọi lần sửa, trình soạn của nó thì im lặng khi con trỏ đứng nguyên. Nhầm là lần sửa vào rồi mà vẫn đưa thêm cả con số ra: "nhà2 ở".)
         if webTouched { webEchoed = nil }
         if dropped { webTookMarks = false }
@@ -5510,7 +5518,7 @@ public final class Session {
            case let seen = webBacks == .unknown && !webGuessFree ? client.selectedRange()?.location : nil, webMoveInside(client, left: ch == Self.leftArrow) {
             movedInside = true
             // (Chưa biết trang có tự xử lý phím ấy rồi làm trống ô không: lần sửa đầu tiên sau nó phải xem lại — `webBackEdited`. "lớn", ←, 2 ở CodePen từng ra "lớnờn".)
-            if !webGuessFree, webBacks == .unknown, client.webHoldsText { webBackAsk = webBefore.isEmpty ? nil : (webKeyCount, "", webBefore, seen) }
+            if !webGuessFree, webBacks == .unknown, client.webHoldsText { webBackAsk = webBefore.isEmpty ? nil : (webKeyCount, "", webBefore, seen, false) }
             return false
         }
         let resume = webResumeArmed
@@ -9311,7 +9319,17 @@ public final class Session {
     private var webOwnsBack = false
     /// ⌫ vừa rồi chưa được xem: phím thứ mấy, chữ của chuỗi trước và sau nó.
     /// `seen` (mũi tên): con trỏ trong bộ đệm lúc phím ấy được bấm. Ô thường thì nó phải đổi khác đi; đứng yên mà tình cờ đúng chỗ (← rồi →) thì trang chưa nói gì cả.
-    private var webBackAsk: (key: Int, before: String, after: String, seen: Int?)?
+    /// `rested`: từ lúc tay nghỉ (hay chuột được đụng tới) tới phím ấy chưa chữ nào được gõ — đủ để đã bấm nút gửi, và trang tự xoá ô thì trông y như thế.
+    private var webBackAsk: (key: Int, before: String, after: String, seen: Int?, rested: Bool)?
+    private var webSinceRest = false
+    /// Đã thấy một lần như vậy từ lúc gắn (hay từ cú bấm chuột gần nhất): lần thứ hai thì tin.
+    private var webBackOnce = false
+    /// Phím ấy có đủ để kết luận trang thuộc loại `empties` không. Mũi tên thì không bao giờ: gửi tin bằng ⏎ rồi trang tự xoá ô cũng trông y như vậy.
+    private func webBackTeaches(_ ask: (key: Int, before: String, after: String, seen: Int?, rested: Bool)) -> Bool {
+        guard ask.seen == nil else { return false }
+        if ask.rested, !webBackOnce { webBackOnce = true; return false }
+        return true
+    }
 
     /// Vừa để ⌫ đi thẳng tới trang (`webBackspace`): chưa từng thấy ô này ra sao sau phím ấy thì xem.
     private func webBackSent(_ client: TextClient, key: Int) {
@@ -9325,7 +9343,7 @@ public final class Session {
             webBackEmptied(client)
             return
         }
-        webBackAsk = (key, before, after, nil)
+        webBackAsk = (key, before, after, nil, webSinceRest)
         func look(_ delays: [Double]) {
             for delay in delays {
                 client.schedule(after: delay) { [weak self, weak client] in
@@ -9355,7 +9373,7 @@ public final class Session {
         if !webGuessFree, let ask = webBackAsk, !ask.after.isEmpty, chain.start == 0, !webTouched, model.hasPrefix(ask.after) {
             let typed = String(model.dropFirst(ask.after.count)), k = typed.utf16.count
             if k > 0, sel.location == k, client.text(location: 0, length: k) == typed, client.text(location: k, length: 1).map({ $0.isEmpty || $0 == "\n" }) ?? true, turn == mark {
-                (webBacks, webBackAsk) = (.empties, nil)
+                (webBacks, webBackAsk) = (webBackTeaches(ask) ? .empties : .unknown, nil)
                 trace?("ô web: trang tự xử lý phím vừa rồi và làm trống ô nhập ẩn: trong ô chỉ còn \(typed.debugDescription)")
             }
         }
@@ -9390,9 +9408,13 @@ public final class Session {
         return true
     }
     /// Không cú bấm chuột nào, mà sau ⌫ trước con trỏ chỉ còn các chữ gõ sau nó: trang đã làm trống ô ở chính phím ấy.
+    /// (Sau mũi tên thì không: gửi tin bằng ⏎ rồi trang tự xoá ô cũng trông y như vậy. Nhầm CKEditor 5 — Teams — là loại trang ấy thì bộ gõ tự làm ⌫ ở đó, và phần soạn của nó có lúc không thay được chữ cũ: "tieesnk" ⌫ ra
+    /// "tieesnkến" — IME Lab 52601618597.)
     private func webBackRestarted() {
-        guard webBackAsk != nil else { return }
-        (webBacks, webBackAsk) = (.empties, nil)
+        guard let ask = webBackAsk else { return }
+        webBackAsk = nil
+        guard webBackTeaches(ask) else { return }
+        webBacks = .empties
         trace?("ô web: trang tự xử lý ⌫ và làm trống ô nhập ẩn")
     }
     /// Chromium: lần sửa đầu tiên sau một ⌫ mà trang chưa báo gì. Cứ sửa — trong trình soạn tự quản chữ vẫn còn đủ —, rồi xem ô: chỉ có đúng chữ vừa đặt vào, thiếu hẳn phần đứng trước nó, thì trang đã làm trống ô từ
@@ -9432,13 +9454,13 @@ public final class Session {
             guard !webInKey else { return }
             log?("ô web: trang đã làm trống ô nhập từ lúc ⌫, nó bỏ lần sửa vừa rồi — đưa phím \(String(e.typed).debugDescription) ra")
             trace?("ô web: trang tự xử lý ⌫ và làm trống ô nhập ẩn: đưa phím vừa rồi ra")
-            webBacks = .empties
+            if webBackAsk.map(webBackTeaches) ?? true { webBacks = .empties }
             webBackEmptied(client)
             webBeginWord(client, e.typed, at: 0, sure: false)
             return
         }
         guard chain.start == 0, sel.location <= n, client.text(location: 0, length: n) == e.insert, client.text(location: n, length: 1).map({ $0.isEmpty || $0 == "\n" }) ?? true, turn == mark else { return }
-        (webBacks, webBackAsk, webBackEdit) = (.empties, nil, nil)
+        (webBacks, webBackAsk, webBackEdit) = (webBackAsk.map(webBackTeaches) ?? true ? .empties : .unknown, nil, nil)
         log?("ô web: trang đã làm trống ô nhập từ lúc ⌫, lần sửa vừa rồi rơi vào ô trống — trả phím \(String(e.typed).debugDescription) về")
         trace?("ô web: trang tự xử lý ⌫ và làm trống ô nhập ẩn: trả phím vừa rồi về")
         client.insertText(String(e.typed))

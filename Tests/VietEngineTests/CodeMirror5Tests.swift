@@ -54,10 +54,41 @@ final class CodeMirror5Tests: XCTestCase {
                 (p.fields[0].units, p.fields[0].caret, p.fields[0].document, p.fields[0].behind) = ([], 0, [], 0); p.layout(0); p.wait(1500)
                 for c in keys { p.press(c, ms: step) }
                 p.wait(1500)
-                // (Sau ← thì đã biết trang là loại nào: đúng cả từ.)
-                XCTAssertTrue(arrow == "←" ? p.texts[0] == want.last : want.contains(p.texts[0]), "\(arrow) \(keys) mỗi \(step) ms, trang bận \(cost): \(p.texts[0])")
+                XCTAssertTrue(want.contains(p.texts[0]), "\(arrow) \(keys) mỗi \(step) ms, trang bận \(cost): \(p.texts[0])")
             }
         } } }
+    }
+
+    /// Ở mọi ô khác thì ⌫ là việc của trang: không gì người ta gõ hay trang tự làm được khiến bộ gõ tưởng đó là CodeMirror 5. (Tưởng nhầm CKEditor 5 — Teams — thì "tieesnk" ⌫ ra "tieesnkến": IME Lab 52601618597.)
+    func testNoOtherPageIsTakenForOne() {
+        struct Dice { var s: UInt64; mutating func next(_ n: Int) -> Int { s ^= s << 13; s ^= s >> 7; s ^= s << 17; return Int(s % UInt64(n)) } }
+        let n = Int(ProcessInfo.processInfo.environment["GTV_NOTCM5"] ?? "") ?? 3000
+        var erased = 0, backs = 0, shown = 0
+        for seed in 1...n {
+            var d = Dice(s: UInt64(seed) &* 0x9E3779B97F4A7C15 | 1); let m: InputMethod = d.next(3) == 0 ? .telex : .vni
+            let vni = ["xin ", "cha2o ", "ba5n ", "tie61ng ", "d9i ", "u72 ", "hoa2", "la1", "a1 "], telex = ["xin ", "chaof ", "banj ", "tieengs ", "ddi ", "uwf ", "hoaf", "las", "as "]
+            var script = ""
+            for _ in 0..<(8 + d.next(10)) {
+                switch d.next(12) {
+                case 0, 1, 2: script += "⌫"; backs += 1
+                case 3: script += "⌫⏎"; backs += 1
+                case 4: script += ["←", "→", "←→", "←←"][d.next(4)]
+                case 5: script += "⏎"
+                case 6: script += "✉"
+                case 7: script += "{\([300, 700, 1500][d.next(3)])}" + (m == .vni ? "a" : "e")
+                default: script += (m == .vni ? vni : telex)[d.next(9)]
+                }
+            }
+            let caret: RestInsideAWordTests.Caret = [.shown, .hidden, .stuck][d.next(3)], chat = d.next(3) > 0
+            let f = NewMessageAfterARestTests.field(d.next(4) == 0 ? "cũ " : "", caret, chat: chat, editContext: !chat && d.next(4) == 0)
+            let p = NewMessageAfterARestTests.play(m, [f], script, known: [0, 0.2, 1e9][d.next(3)], guesses: true, step: [55.0, 90, 140][d.next(3)], end: 900, pointer: d.next(2) == 0, cost: [0.0005, 0.004, 0.012][d.next(3)])
+            if p.erasedByUs > 0 {
+                erased += 1
+                if shown < 8 { shown += 1; XCTFail("\(seed): \(m) \(script), con trỏ \(caret), chat \(chat): tự làm ⌫ \(p.erasedByUs) lần — \(p.texts[0])") }
+            }
+        }
+        print("không phải CodeMirror 5: \(n) phiên, \(backs) lần ⌫, tự làm ở \(erased) phiên")
+        XCTAssertEqual(erased, 0)
     }
 
     /// Mũi tên rồi phím dấu: không chữ nào được mọc thừa. (Con số nằm nguyên: chữ đứng trước con trỏ không còn trong ô, không cách nào sửa được.)
