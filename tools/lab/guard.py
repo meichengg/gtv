@@ -139,7 +139,7 @@ KNOWN_LIMITS = [
     *[(t + "?termslow*", "wterm-cold-enter-fast", "Gecko, trang rất chậm: chưa biết ô là gì mà gõ nhanh hơn trang, từ sửa dở có chữ thừa hay còn nguyên con số — 10/12 và 7/12") for t in ("zen", "librewolf", "firefox")],
     *[(t + "xtermslow*", "wterm-cold-fast", "Gecko, trang rất chậm: chưa biết ô là gì mà gõ nhanh hơn trang, từ sửa dở có chữ thừa — 1/6 và 1/6") for t in ("zen", "librewolf", "firefox")],
     *[(t + "wtermslow*", "wterm-last-tone", "chữ của bài ngay trước (wterm-cold-enter-fast) còn nằm trên dòng — 3/6 và 2/6") for t in ("zen", "librewolf", "firefox")],
-    # Từ ĐẦU TIÊN ở một terminal xterm.js chưa từng gặp, 45–55 ms một phím: hai lần sửa liền nhau mà xterm.js chỉ đọc kịp một, thừa hay thiếu một chữ. Máy thật (macOS 27, Zen, 30/12/2026), cùng giờ: 1.21.0 trượt 2/30 lần, bản này 1/40.
+    # Từ ĐẦU TIÊN ở một terminal xterm.js chưa từng gặp, 45–55 ms một phím: hai lần sửa liền nhau mà xterm.js chỉ đọc kịp một, thừa hay thiếu một chữ. Máy thật (macOS 27, Zen, 30/12/2026), cùng giờ, mỗi bản 40 lần: 1.21.0 trượt 3, bản này trượt 1.
     *[(t + "xterm*", "wterm-cold-fast", "Gecko, từ đầu tiên ở một terminal xterm.js chưa từng gặp, gõ nhanh: xterm.js có lần đọc sót một lần sửa — có từ trước") for t in ("zen", "librewolf", "firefox")],
     ("librewolfxterm*", "wterm-cold-telex-w-first", "LibreWolf che mã phím của bộ gõ: xterm.js, dòng bắt đầu bằng w kiểu Telex trông như ô thường"),
     ("safariwterm", "wterm-user", "Safari: terminal trong trang được soạn từng từ, chữ tới terminal khi hết từ"),

@@ -28,6 +28,7 @@ Google Sheets, trang luyện gõ (Monkeytype), trình soạn thảo trên web (C
 - Google Docs ở Chrome, Helium, Brave, Edge: lần đầu tiên gõ vào một tab mới ở một cỡ cửa sổ, con số của phím dấu đầu tiên có khi lóe lên chừng hai khung hình. GTV nhớ chỗ ấy, từ lần sau thì không.
 - CodeMirror 5 (HackMD, HedgeDoc, CodePen, W3Schools): lần ⌫ hay mũi tên ĐẦU TIÊN sau khi bấm vào trang, GTV chưa biết đó là loại trang nào, nên từ đang gõ có thể nằm nguyên con số. Từ đó về sau thì đúng. Dời con trỏ về một từ cũ rồi bấm
   phím dấu thì dấu không vào được: con số nằm nguyên, có khi không hiện ra gì. Trang không cho bộ gõ thấy chữ ở đó.
+- Monkeytype ở Chrome, Helium, Brave, Edge: gõ dồn thật nhanh hay lúc máy đang bận thì từ cuối dòng vẫn có lần mất chữ (1 trên 18 lượt gõ thử trên máy ảo). Trang chặn lần thay chữ, và GTV cần vài chục mili giây để đặt lại.
 - Monkeytype ở Zen, Firefox, LibreWolf: dấu chưa vào được ("này" ra "nayày"), như các bản trước. Trang luôn kéo con trỏ về cuối ô, còn Firefox thay chữ bằng hai bước nên bước sau rơi nhầm chỗ. Các trang luyện gõ khác như 10fastfingers thì được. Đang sửa cho bản kế tiếp.
 - Ô điền trong tệp PDF mở ngay trong Helium: trình duyệt không đưa phím nào cho bộ gõ của macOS, nên không gõ được dấu. Mở tệp ấy bằng Preview thì gõ được.
 
