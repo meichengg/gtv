@@ -34,6 +34,9 @@ final class ChromiumTab: TextClient {
         var document: [UInt16]?; var mirrored: [UInt16] = []
         /// How many units of the document stand behind its caret. An arrow key moves that caret, by script too, and the box is emptied.
         var behind = 0
+        /// What is selected in the document (⌘A, ⇧←): the box then holds a selected copy of it, and the browser is told ({0, 8}). ⌫ takes it away and empties the box, and that the browser is not told: the next key still
+        /// finds {0, 8} (Helium, 2026-12-31).
+        var chosen: Range<Int>?
         /// CKEditor 5: the page erases the character itself, by script; the text is all there, only the browser is not told (IME Lab 52466567333).
         var quietErase = false
         /// Characters nobody sees that the page puts in front of the caret of an empty box to carry its formatting (Google Sheets, TinyMCE: U+FEFF; CKEditor 5: seven U+2060), and takes out by script, untold, so long after the
@@ -134,6 +137,13 @@ final class ChromiumTab: TextClient {
     var texts: [String] { fields.map { f in String(decoding: f.document ?? f.units, as: UTF16.self).filter { !f.filler.contains($0) } } }
     private func mirror() {
         guard var doc = fields[focus].document else { return }
+        if let r = fields[focus].chosen {
+            guard fields[focus].tail == 0 else { return }           // (still selected, nothing came over it)
+            let behind = doc.count - r.upperBound
+            doc.replaceSubrange(r, with: fields[focus].units)
+            (fields[focus].document, fields[focus].behind, fields[focus].mirrored, fields[focus].chosen) = (doc, behind, fields[focus].units, nil)
+            return
+        }
         let f = fields[focus], same = zip(f.mirrored, f.units).prefix { $0 == $1 }.count
         let tail = Array(doc.suffix(f.behind)); doc.removeLast(f.behind)
         doc.removeLast(Swift.min(doc.count, f.mirrored.count - same))
@@ -491,7 +501,10 @@ final class ChromiumTab: TextClient {
         }
         switch c {
         case "⌫": key(.backspace, bytes: "\u{7f}", focusKept: true) { [unowned self] in
-            if let doc = fields[focus].document { let at = doc.count - fields[focus].behind; guard at > 0 else { return }; fields[focus].document?.remove(at: at - 1); (fields[focus].units, fields[focus].caret, fields[focus].mirrored) = ([], 0, []); seen.append((focus, texts[focus])); seenAt.append(now); return }
+            if let doc = fields[focus].document {
+                if let r = fields[focus].chosen { fields[focus].behind = doc.count - r.upperBound; fields[focus].document?.removeSubrange(r) } else { let at = doc.count - fields[focus].behind; guard at > 0 else { return }; fields[focus].document?.remove(at: at - 1) }
+                (fields[focus].units, fields[focus].caret, fields[focus].tail, fields[focus].mirrored, fields[focus].chosen) = ([], 0, 0, [], nil); seen.append((focus, texts[focus])); seenAt.append(now); return
+            }
             var f = fields[focus]; if f.tail > 0 { f.units.removeSubrange(f.caret..<(f.caret + f.tail)); f.tail = 0; fields[focus] = f; report(); return }; guard f.caret > 0 else { return }
             if f.slate, f.units == [0xFEFF] { return }; remember()
             if f.quietErase { f.units.remove(at: f.caret - 1); f.caret -= 1; fields[focus] = f; seen.append((focus, texts[focus])); seenAt.append(now); return }
@@ -506,6 +519,10 @@ final class ChromiumTab: TextClient {
             if fields[focus].chat { sent.append(String(decoding: fields[focus].units, as: UTF16.self)); fields[focus].units = fields[focus].slate ? [0xFEFF] : []; fields[focus].caret = fields[focus].units.count; fields[focus].y += fields[focus].shrink; report(text: !fields[focus].silentClear) }
             else if focus + 1 < fields.count { focus += 1; report() } }
         case "⌘": key(.other, bytes: "") {}
+        case "Ⓐ" where fields[focus].document != nil: key(.other, bytes: "") { [unowned self] in choose(0..<fields[focus].document!.count) }
+        case "⇠" where fields[focus].document != nil: key(.char(Session.leftArrow), bytes: "\u{1b}[D", arrow: true) { [unowned self] in                      // ⇧←
+            let end = fields[focus].document!.count - fields[focus].behind, r = fields[focus].chosen ?? end..<end
+            choose(Swift.max(0, r.lowerBound - 1)..<r.upperBound) }
         case "Ⓐ": key(.other, bytes: "") { [unowned self] in fields[focus].caret = 0; fields[focus].tail = fields[focus].units.count; report() }
         case "⇤": key(.other, bytes: "") { [unowned self] in                                                    // ⌥⇧←: the word before the caret is selected
             var f = fields[focus]; let end = f.caret + f.tail; var i = f.caret; while i > 0, f.units[i - 1] == 0x20 { i -= 1 }; while i > 0, f.units[i - 1] != 0x20, f.units[i - 1] != 0x0a { i -= 1 }; f.caret = i; f.tail = end - i; fields[focus] = f; report() }
@@ -516,8 +533,9 @@ final class ChromiumTab: TextClient {
         case "↑": key(.other, bytes: "") { [unowned self] in fields[focus].caret = 0; report() }
         case "↓": key(.other, bytes: "") { [unowned self] in fields[focus].caret = fields[focus].units.count; report() }
         case "←" where fields[focus].document != nil, "→" where fields[focus].document != nil: key(.char(c == "←" ? Session.leftArrow : Session.rightArrow), bytes: c == "←" ? "\u{1b}[D" : "\u{1b}[C", arrow: true) { [unowned self] in
-            fields[focus].behind = c == "←" ? Swift.min(fields[focus].document!.count, fields[focus].behind + 1) : Swift.max(0, fields[focus].behind - 1)
-            (fields[focus].units, fields[focus].caret, fields[focus].mirrored) = ([], 0, []) }
+            if let r = fields[focus].chosen { fields[focus].behind = fields[focus].document!.count - (c == "←" ? r.lowerBound : r.upperBound) }
+            else { fields[focus].behind = c == "←" ? Swift.min(fields[focus].document!.count, fields[focus].behind + 1) : Swift.max(0, fields[focus].behind - 1) }
+            (fields[focus].units, fields[focus].caret, fields[focus].tail, fields[focus].mirrored, fields[focus].chosen) = ([], 0, 0, [], nil) }
         case "←": key(.char(Session.leftArrow), bytes: "\u{1b}[D", arrow: true) { [unowned self] in if fields[focus].caret > 0 { fields[focus].caret -= 1; report() } }
         case "→": key(.char(Session.rightArrow), bytes: "\u{1b}[C", arrow: true) { [unowned self] in if fields[focus].caret < fields[focus].units.count { fields[focus].caret += 1; report() } }
         case "⚑": fill("Nguyễn Văn An")
@@ -525,6 +543,14 @@ final class ChromiumTab: TextClient {
         default: key(.char(c), bytes: String(c)) {}
         }
     }
+    /// The page's own document: `r` of it is selected, and its hidden box now holds a selected copy.
+    private func choose(_ r: Range<Int>) {
+        guard !r.isEmpty, let doc = fields[focus].document else { return }
+        (fields[focus].chosen, fields[focus].units, fields[focus].caret, fields[focus].tail, fields[focus].mirrored) = (r, Array(doc[r]), 0, r.count, [])
+        report()
+    }
+    /// The page empties its own document by script (a new note, a message sent): the browser is not told, not even where the caret stands now (Helium, 2026-12-30: the next letter was taken for more of the last word).
+    func wipe() { (fields[focus].units, fields[focus].caret, fields[focus].tail, fields[focus].document, fields[focus].behind, fields[focus].chosen, fields[focus].mirrored) = ([], 0, 0, fields[focus].document == nil ? nil : [], 0, nil, []) }
     private func erase(_ from: ([UInt16], Int) -> Int) {
         var f = fields[focus]; if f.slate, f.units == [0xFEFF] { return }
         let i = from(f.units, f.caret); guard i < f.caret else { return }

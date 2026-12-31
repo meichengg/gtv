@@ -438,7 +438,7 @@ def main():
                 tests = left(name, kind, [t for t in tests if t[3] is not None or want])                # (bài chỉ để ghi lại, không chấm: phòng thử lo)
                 if not tests: continue
                 out, ready = WORK / "thu.txt", WORK / "thu.ready"; out.write_text(""); ready.unlink(missing_ok=True)
-                web = lab._Web(out, ready); bid, prof = launch(name, f"http://127.0.0.1:{web.port}/{lab.PAGE_KINDS[kind]}")
+                web = lab._Web(out, ready); bid, prof = launch(name, f"http://127.0.0.1:{web.port}/{re.sub(r'slow=[0-9]+', 'slow=' + os.environ['CHAM'], lab.PAGE_KINDS[kind]) if os.environ.get('CHAM') else lab.PAGE_KINDS[kind]}")
                 end = time.time() + 110             # (Helium: bộ chặn quảng cáo của nó giữ mọi yêu cầu tới khi tải xong danh sách, hồ sơ mới thì lần nào cũng tải)
                 while not ready.exists() and time.time() < end: pause(0.1)
                 if not ready.exists(): print(f"{name}/{kind}: trang không mở được"); close(prof); prof = None; continue

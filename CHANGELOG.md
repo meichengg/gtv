@@ -4,7 +4,7 @@ Mỗi phiên bản là một mục `## <phiên bản> — <ngày>`. Nội dung c
 note trên trang GitHub Releases (workflow `Release`). Phiên bản phải khớp `MARKETING_VERSION` trong
 `project.yml`.
 
-## 1.22.0 — 2026-12-30
+## 1.22.0 — 2026-12-31
 
 **Tóm tắt.** Google Docs, Google Slides: tab vừa mở, gõ ngay là ra dấu, kể cả từ đầu tiên và lúc trang còn đang tải. "đẳng" không còn thành "d9ẳng". Zen, Firefox, LibreWolf: xoá cả ô bằng ⌘A, ⌫ rồi gõ lại thì con số không còn nằm trơ hơn một giây.
 Google Sheets, trang luyện gõ (Monkeytype), trình soạn thảo trên web (CodeMirror 5, Ace, CKEditor 4) không còn mất dấu hay thừa chữ.
@@ -26,7 +26,7 @@ Google Sheets, trang luyện gõ (Monkeytype), trình soạn thảo trên web (C
 
 ### Cần biết
 - Google Docs ở Chrome, Helium, Brave, Edge: lần đầu tiên gõ vào một tab mới ở một cỡ cửa sổ, con số của phím dấu đầu tiên có khi lóe lên chừng hai khung hình. GTV nhớ chỗ ấy, từ lần sau thì không.
-- CodeMirror 5 (HackMD, HedgeDoc, CodePen, W3Schools): lần ⌫ hay mũi tên ĐẦU TIÊN sau khi bấm vào trang, GTV chưa biết đó là loại trang nào, nên từ đang gõ có thể nằm nguyên con số. Từ đó về sau thì đúng. Dời con trỏ về một từ cũ rồi bấm
+- CodeMirror 5 (HackMD, HedgeDoc, CodePen, W3Schools): lần ⌫ ĐẦU TIÊN sau khi bấm vào trang, GTV chưa biết đó là loại trang nào, nên từ đang gõ dở có thể nằm nguyên con số. Một lần ⌫ gõ liền tay là đủ để nó biết, từ đó về sau thì đúng. Dời con trỏ về một từ cũ rồi bấm
   phím dấu thì dấu không vào được: con số nằm nguyên, có khi không hiện ra gì. Trang không cho bộ gõ thấy chữ ở đó.
 - Monkeytype ở Chrome, Helium, Brave, Edge: gõ dồn thật nhanh hay lúc máy đang bận thì từ cuối dòng vẫn có lần mất chữ (1 trên 18 lượt gõ thử trên máy ảo). Trang chặn lần thay chữ, và GTV cần vài chục mili giây để đặt lại.
 - Monkeytype ở Zen, Firefox, LibreWolf: dấu chưa vào được ("này" ra "nayày"), như các bản trước. Trang luôn kéo con trỏ về cuối ô, còn Firefox thay chữ bằng hai bước nên bước sau rơi nhầm chỗ. Các trang luyện gõ khác như 10fastfingers thì được. Đang sửa cho bản kế tiếp.

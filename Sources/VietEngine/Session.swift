@@ -9353,15 +9353,38 @@ public final class Session {
         look([0.006, 0.014, 0.03, 0.06])
     }
 
+    /// Trong ô có nhiều chữ hơn số phím bấm từ sau phím `key`: chắc chắn có chữ gõ từ TRƯỚC phím ấy, vậy trang đã không làm trống ô.
+    private func webBackHolds(_ model: String, since key: Int) -> Bool { model.utf16.count > webKeyCount - key }
+
+    /// Trang đã trả lời sau mọi phím, và lần báo cuối của nó đã tới nơi: thứ đang thấy là thật. Chưa hỏi sau phím này thì hỏi (ngoài phím), lát nữa xem lại. Ô không hỏi được thì đành tin thứ đang thấy.
+    /// (Gecko chỉ nói những gì trang đã báo.)
+    private func webBackSure(_ client: TextClient) -> Bool {
+        if webGuessFree || !webSettles { return true }
+        if webAnsweredFully(client), let heard = webHeard, client.currentTime() - heard.at >= Self.webSettleRead - 0.0005 { return true }
+        guard !webInKey, webBackAsked != webKeyCount, client.currentTime() >= webSettleRetryAt else { return false }
+        webBackAsked = webKeyCount
+        let key = webKeyCount, t0 = client.currentTime(), heard = client.settleFully(anew: true), t1 = client.currentTime()
+        if !heard, t1 - t0 > Self.webHang { webSettleRetryAt = t1 + Self.webHangPause }
+        guard webKeyCount == key else { return false }                 // (một phím chen vào giữa câu hỏi: câu trả lời không nói về nó)
+        webNoteHeard(client, heard)
+        client.schedule(after: Self.webSettleRead) { [weak self, weak client] in
+            guard let self, let client, self.webKeyCount == key else { return }
+            if self.webBackEdit != nil { self.webBackEditLook(client) } else if self.webBackAsk != nil { self.webBackLook(client) }
+        }
+        return false
+    }
+    private var webBackAsked = -1
+
     private func webBackLook(_ client: TextClient) {
         guard webBackAsk != nil, let chain = web, webPending == nil, let model = webHistory.last?.text, !model.isEmpty, !client.webCacheUnsettled else { return }
         let mark = turn
         guard let sel = client.selectedRange(), sel.length == 0, turn == mark else { return }
         let n = model.utf16.count
         if sel.location == chain.start + n, webText(client, chain.start, n) == model {
-            // (Mũi tên: chuỗi bắt đầu lại từ sau phím ấy — trang vừa tự xoá ô — thì thấy đúng chữ của nó cũng không nói gì về phím ấy: ô nào chẳng giữ chữ vừa gõ.)
-            if let ask = webBackAsk, let seen = ask.seen, seen == sel.location || chain.firstKey > ask.key { return }
-            guard turn == mark else { return }
+            // (Mũi tên mà con trỏ đứng yên thì trang chưa nói gì. Mọi chữ thấy được đều có thể gõ từ SAU phím ấy — nghỉ tay, trang tự xoá ô, chuỗi bắt đầu lại — cũng vậy: ô nào chẳng giữ chữ vừa gõ.)
+            guard let ask = webBackAsk, ask.seen != sel.location, webBackHolds(model, since: ask.key) else { return }
+            // (Xoá một chữ là về đúng một trạng thái đã có trước khi gõ chữ ấy: ở trang chậm, thứ đang thấy có khi là lần báo CŨ — "tiếnk"⌫ thấy "tiến" của lúc chưa gõ "k".)
+            guard turn == mark, webBackSure(client) else { return }
             (webBacks, webBackAsk) = (.keeps, nil)
             return
         }
@@ -9386,6 +9409,7 @@ public final class Session {
     private func webOwnBackspace(_ client: TextClient) -> Bool {
         guard webBacks == .empties || (webBacks == .unknown && webOwnsBack), client.hidesBackspace(), let chain = web, chain.start == 0, chain.right.isEmpty, webShadow == nil, webPending == nil, webOwedValid == nil, !untracked else { return false }
         let old = webBefore + engine.displayed, mark = turn
+        // (Trang chậm chưa báo mấy phím vừa rồi thì đành để nó tự xoá: trong một phím trình duyệt không nhận thêm lần báo nào — hỏi rồi chờ 118 ms, ô vẫn y như trước, đo ở Helium 31/12/2026.)
         guard let last = old.last, Self.webSimpleChar(last), old.count > 1, let sel = client.selectedRange(), sel.length == 0, sel.location == chain.caret, webText(client, 0, chain.caret) == old, turn == mark else { return false }
         if engine.isEmpty {
             if !typedLine.backspace() { forgetLine() }
@@ -9420,12 +9444,12 @@ public final class Session {
     /// Chromium: lần sửa đầu tiên sau một ⌫ mà trang chưa báo gì. Cứ sửa — trong trình soạn tự quản chữ vẫn còn đủ —, rồi xem ô: chỉ có đúng chữ vừa đặt vào, thiếu hẳn phần đứng trước nó, thì trang đã làm trống ô từ
     /// lúc ⌫. Con trỏ khi ấy còn đứng TRƯỚC chữ ấy, cả câu gõ sau sẽ nằm trước nó ("đảng ẳ"): trả phím ấy về, ngay tại chỗ.
     /// (Từ hai chữ đứng trước trở lên thì chỗ sửa rơi hẳn ra ngoài ô trống, trang bỏ cả lần sửa: ở một ô vẫn báo lại mọi lần sửa mà nay trang đã trả lời xong vẫn không thấy gì đổi thì là vậy, phím ấy phải được đưa ra.)
-    private var webBackEdit: (start: Int, insert: String, typed: Character, seen: (at: Int, text: String?), asked: Bool)?
+    private var webBackEdit: (since: Int, made: Double, start: Int, insert: String, typed: Character, seen: (at: Int, text: String?), asked: Bool)?
     private func webBackEdited(_ client: TextClient, old: String, new: String, typed: Character) {
         let a = Array(old.utf16), b = Array(new.utf16), common = zip(a, b).prefix { $0 == $1 }.count
-        guard webBackAsk != nil, webBacks == .unknown, !webGuessFree, a.count > common, b.count > common, anchor + common > 0 else { return }
+        guard let ask = webBackAsk, webBacks == .unknown, !webGuessFree, a.count > common, b.count > common, anchor + common > 0 else { return }
         let at = client.selectedRange()?.location ?? -1
-        webBackEdit = (anchor + common, String(decoding: b[common...], as: UTF16.self), typed, (at, at > 0 ? client.text(location: 0, length: min(at, 64)) : ""), false)
+        webBackEdit = (ask.key, client.currentTime(), anchor + common, String(decoding: b[common...], as: UTF16.self), typed, (at, at > 0 ? client.text(location: 0, length: min(at, 64)) : ""), false)
         let key = webKeyCount
         for delay in [0.006, 0.012, 0.02, 0.034, 0.06, 0.12] {
             client.schedule(after: delay) { [weak self, weak client] in
@@ -9435,11 +9459,16 @@ public final class Session {
         }
     }
     private func webBackEditLook(_ client: TextClient) {
+        // (Trang treo hơn một giây: từ đó tới giờ có khi đã là một tin khác.)
+        if let e = webBackEdit, client.currentTime() - e.made > 1 { webBackEdit = nil }
         guard let e = webBackEdit, let chain = web, webPending == nil, webShadow == nil, let model = webHistory.last?.text else { return }
         let mark = turn, n = e.insert.utf16.count
         guard let sel = client.selectedRange(), sel.length == 0, turn == mark else { return }
         if webText(client, chain.start, model.utf16.count) == model, turn == mark {
-            (webBacks, webBackAsk, webBackEdit) = (.keeps, nil, nil)
+            guard webBackSure(client) else { return }
+            // (Từ ấy bắt đầu lại từ sau phím kia — trang tự xoá ô, "a1" gõ ngay sau "đẳng" —: lần sửa đã vào, mà không nói gì về phím kia. CodeMirror 5 từng bị coi là ô thường ở đây, và từ đó mọi dấu sau ⌫ mất hẳn.)
+            if webBackHolds(model, since: e.since) { (webBacks, webBackAsk) = (.keeps, nil) }
+            webBackEdit = nil
             return
         }
         // (Trang chậm thì ô còn đang cho thấy các trạng thái CŨ của nó, có khi giống hệt: "đ" của từ trước. Trang phải trả lời xong mọi phím đã.)
@@ -9450,7 +9479,8 @@ public final class Session {
             return
         }
         guard webAnsweredFully(client), turn == mark, webHeard.map({ client.currentTime() - $0.at >= Self.webSettleRead - 0.0005 }) ?? true else { return }
-        if webEchoed == true, !webMuteSeen, sel.location == e.seen.at, sel.location == 0 || client.text(location: 0, length: min(sel.location, 64)) == e.seen.text, turn == mark {
+        // (Trang trả lời ngay mà tới khung hình sau trình duyệt mới được báo về lần sửa — 16 ms, có trang 33 ms: chưa thấy nó thì chưa nói lên gì. "đi", ← →, "a1" từng ra "đi á1": người rà độc lập, 31/12/2026.)
+        if webEchoed == true, !webMuteSeen, client.currentTime() - e.made >= 0.055, sel.location == e.seen.at, sel.location == 0 || client.text(location: 0, length: min(sel.location, 64)) == e.seen.text, turn == mark {
             guard !webInKey else { return }
             log?("ô web: trang đã làm trống ô nhập từ lúc ⌫, nó bỏ lần sửa vừa rồi — đưa phím \(String(e.typed).debugDescription) ra")
             trace?("ô web: trang tự xử lý ⌫ và làm trống ô nhập ẩn: đưa phím vừa rồi ra")

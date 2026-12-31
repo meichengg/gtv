@@ -62,9 +62,9 @@ final class CodeMirror5Tests: XCTestCase {
     /// Ở mọi ô khác thì ⌫ là việc của trang: không gì người ta gõ hay trang tự làm được khiến bộ gõ tưởng đó là CodeMirror 5. (Tưởng nhầm CKEditor 5 — Teams — thì "tieesnk" ⌫ ra "tieesnkến": IME Lab 52601618597.)
     func testNoOtherPageIsTakenForOne() {
         struct Dice { var s: UInt64; mutating func next(_ n: Int) -> Int { s ^= s << 13; s ^= s >> 7; s ^= s << 17; return Int(s % UInt64(n)) } }
-        let n = Int(ProcessInfo.processInfo.environment["GTV_NOTCM5"] ?? "") ?? 3000
+        let n = Int(ProcessInfo.processInfo.environment["GTV_NOTCM5"] ?? "") ?? 3000, from = Int(ProcessInfo.processInfo.environment["GTV_NOTCM5_FROM"] ?? "") ?? 1
         var erased = 0, backs = 0, shown = 0
-        for seed in 1...n {
+        for seed in from..<(from + n) {
             var d = Dice(s: UInt64(seed) &* 0x9E3779B97F4A7C15 | 1); let m: InputMethod = d.next(3) == 0 ? .telex : .vni
             let vni = ["xin ", "? ", ", ", "cha2o ", "ba5n ", "tie61ng ", "d9i ", "u72 ", "hoa2", "la1", "a1 "], telex = ["xin ", "? ", ", ", "chaof ", "banj ", "tieengs ", "ddi ", "uwf ", "hoaf", "las", "as "]
             var script = ""
@@ -101,6 +101,43 @@ final class CodeMirror5Tests: XCTestCase {
             XCTAssertEqual(p.erasedByUs, 0, "xin ⌫ nghỉ \(rest) \(keys) mỗi \(step) ms, trang \(cost)")
             XCTAssertEqual(p.texts[0], want, "xin ⌫ nghỉ \(rest) \(keys) mỗi \(step) ms, trang \(cost)")
         } } } }
+    }
+
+    /// ⌫, nghỉ tay, rồi gõ tiếp: chưa đủ để biết trang là loại ấy, nhưng cũng không được kết luận ngược lại — ⌫ gõ liền tay sau đó vẫn phải cho biết, và mọi thứ từ đấy đúng như ở ô thường.
+    func testAPauseAfterBackspaceTeachesNothing() {
+        for step in [70.0, 95, 130] { for cost in [0.001, 0.004] { for rest in [400.0, 1200, 2500] { for (keys, want) in [("xin⌫⌫n a1 cu5⌫u5 ", " á cụ "), ("xin⌫⌫n a1 cha2o ⌫1 ba5n ", " á cháo bạn "), ("xin⌫⌫n a1 vie6 ⌫t5 ", " á việt ")] {
+            let p = play(.vni, "hoa ⌫{\(Int(rest))}" + keys, step: step, cost: cost)
+            XCTAssertTrue(p.texts[0].hasSuffix(want), "hoa ⌫ nghỉ \(rest) \(keys) mỗi \(step) ms, trang \(cost): \(p.texts[0])")
+        } } } }
+    }
+
+    /// Đừng bao giờ nhớ nhầm nó là ô thường: từ đó mọi dấu sau ⌫ mất hẳn ("chào bạn2 vie6 " — lượt gõ thật ở Helium sáng 30/12/2026). Trang tự xoá trắng ô (gửi tin, sang tài liệu khác), ⌘A rồi gõ đè hay xoá, ⇧←,
+    /// sổ phím báo một khoảng trống, trang bận khựng lại rồi nhanh trở lại: sau tất cả những thứ ấy, một ⌫ gõ liền tay là đủ để nó biết lại.
+    func testNeverTakenForAPlainBox() {
+        let rows = ["d9a38ng ca61p ", "a1 o6ng ", "d9a38ngⒶd9a38ng", "a1Ⓐa2", "xin chao⇠⇠⇠⇠d9a38ng ", "xin chaoⒶ⌫u72 cu5 ", "Vie65t Nam, d9a5i ho5c ", "a5", "tie61ng⌫⌫⌫e65t ", "vie65tg⌫ nam hoa2n⌫ ", "cha2o ⌫1 ba5n nha⌫⌫⌫⌫⌫n2 vie6 ⌫t5 "]
+        var runs = 0
+        for seed in 1...260 {
+            var dice = UInt64(seed) &* 0x9E3779B97F4A7C15 | 1
+            func next(_ n: Int) -> Int { dice ^= dice << 13; dice ^= dice >> 7; dice ^= dice << 17; return Int(dice % UInt64(n)) }
+            let step = [45.0, 60, 95][next(3)], cost = [0.0008, 0.004, 0.012, 0.03][next(4)]
+            let p = play(.vni, next(2) == 0 ? "khoi dong " : "khoi dong hoa⌫a1 ", step: 60, cost: cost)
+            func row(_ keys: String, step: Double) {
+                p.wait(1000); if next(4) > 0 { p.press("→", ms: 0) }
+                p.wait(100); p.wipe(); p.wait([300.0, 540, 1400][next(3)])
+                var after = false
+                for c in keys { if after, next(3) == 0 { p.clickKnownAt = p.now }; after = c == "Ⓐ"; p.press(c, ms: step) }
+                p.wait(500)
+            }
+            for _ in 0..<(2 + next(4)) { row(rows[next(rows.count)], step: step) }
+            p.cost = 0.001
+            row("hoa⌫a1 ", step: 90)
+            for (keys, want) in [("tie61ng⌫⌫⌫e65t ", "tiệt "), ("cha2o ⌫1 ba5n nha⌫⌫⌫⌫⌫n2 vie6 ⌫t5 ", "cháo bàn việt ")] {
+                row(keys, step: 90)
+                runs += 1
+                XCTAssertEqual(p.texts[0], want, "phiên \(seed), \(keys) sau những bài gõ mỗi \(step) ms ở trang bận \(cost)")
+            }
+        }
+        print("CodeMirror 5, không nhớ nhầm: \(runs) lượt")
     }
 
     /// Mũi tên rồi phím dấu: không chữ nào được mọc thừa. (Con số nằm nguyên: chữ đứng trước con trỏ không còn trong ô, không cách nào sửa được.)

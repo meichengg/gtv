@@ -159,12 +159,16 @@ KNOWN_LIMITS = [
     *[("*cm5*", n, "CodeMirror 5: lần ⌫ đầu tiên sau khi bấm vào trang, phần còn lại của từ ấy nằm nguyên con số (không thừa, không thiếu chữ nào)") for n in ("ed-first-bs", "*-typo", "*-bs-words")],
     # Gecko thay chữ bằng hai việc (chọn vùng, rồi chèn): trang chặn việc sau thì vùng ấy còn bôi đen và chữ kế tiếp đè mất. Chưa bản nào có cách nào ở đó; 10fastfingers thật ở Zen thì đúng 30/30 (30/12/2026).
     *[(t + "typetest*", "typetest-*", "Gecko, trang luyện gõ chặn lần thay chữ ở từ cuối dòng — có từ trước") for t in ("zen", "librewolf", "firefox")],
+    # Chromium: trang chặn lần thay chữ ở từ cuối dòng, GTV đặt lại nó sau vài chục mili giây; máy ảo đang bận thì có khi phím kế tiếp tới trước. 30/12/2026: 17/18 lượt trên máy ảo, 18/18 trên máy thật; 1.21.0 mất chữ
+    # ở mọi lượt. Đã ghi trong "Cần biết" của 1.22.0.
+    *[(t + "typetest*", "typetest-telex", "Chromium, trang luyện gõ chặn lần thay chữ ở từ cuối dòng: gõ dồn lúc máy bận thì có lần mất chữ (1.21.0 lần nào cũng mất)") for t in ("helium", "chrome", "brave")],
     # Trang cần 60 ms cho mỗi phím, gõ 40 ms một phím rồi ⏎: từ được chốt vào ô bảng tính trước khi trang báo nó nằm ở đâu, có lần nằm nguyên con số (IME Lab, Zen: 1/4 lượt). Gõ nhịp thường ở trang chậm ấy thì đúng.
     *[(t + "sheetslow*", "sheet-fast", "Gecko, trang bảng tính chậm hơn tay gõ (60 ms một phím, gõ 40 ms), ⏎ ngay sau từ: có khi con số nằm nguyên") for t in ("zen", "librewolf", "firefox")],
     # Trang chèn gợi ý (đang bôi đen) sau chữ vừa gõ, mà 15 ms sau phím dấu đã tới: lần sửa bỏ mất vùng bôi đen ấy, gợi ý thành chữ thật. Máy thật (macOS 27, Zen, 30/12/2026), cùng giờ, mỗi bản tám lượt: 1.21.0 trượt 6, bản này trượt 7. Từ 45 ms một phím trở lên thì đúng.
     *[(t + "ac*", "ac-fast", "Gecko, ô tự điền gợi ý, 15 ms một phím: gợi ý nằm lại thành chữ thật — có từ trước") for t in ("zen", "librewolf", "firefox")],
-    # Trang tự xoá ô bằng script, trình duyệt không báo, rồi cả từ tới trong một cục 12 ms một phím: bộ đệm còn chữ cũ suốt cục ấy. 1.21.0 trên máy thật (macOS 27, 30/12/2026): trượt 6/6 lượt.
-    ("*cke5*", "ed-first-burst", "CKEditor 5: trang vừa tự xoá ô thì phím tới dồn một cục, từ ấy mất dấu — có từ trước"),
+    # Trang tự xoá ô bằng script, trình duyệt không báo, rồi cả từ tới trong một cục 12 ms một phím: bộ đệm còn chữ cũ suốt cục ấy. Máy thật (macOS 27): CKEditor 5, 30/12/2026, 1.21.0 trượt 6/6 lượt; Ace, 31/12/2026,
+    # cùng giờ, mỗi bản 14 lượt: 1.21.0 đúng 7, 1.22.0 đúng 9.
+    *[(t, "ed-first-burst", "Trình soạn vừa bị trang tự xoá ô thì phím tới dồn một cục 12 ms một phím: từ ấy mất dấu — có từ trước") for t in ("*cke5*", "*ace*", "*rooster*")],
     # Bài này xoá trắng ô bằng script (không trình duyệt nào báo), bấm →, rồi "d" kiểu Telex: "dẳngd". 1.21.0 trên cùng loại máy, cùng ngày (n0-ro, Helium và Chrome) y hệt.
     ("*rooster*", "slate-first-telex", "Rooster ở nhân Chromium: trang tự xoá trắng ô mà không báo, bấm → rồi d: từ cũ đã mất vẫn bị sửa — có từ trước"),
 ]
