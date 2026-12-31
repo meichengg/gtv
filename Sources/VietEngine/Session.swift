@@ -183,7 +183,21 @@ public protocol TextClient: AnyObject {
     var webKeyDoesNothing: Bool { get }
     /// Phím đang xử lý là ⌫ (kèm ⌥, ⌘… thì là một phím tắt): xoá thì không bao giờ rời ô.
     var webKeyErases: Bool { get }
+    /// Ô của chính WebKit (WKWebView, Safari) mà GTV đang gõ thẳng: nó có thể là ô nhập ẩn của một terminal vẽ trong trang (`Session.kitTerminal`).
+    var kitField: Bool { get }
+    /// Chỗ ô ấy đứng trên màn hình, và một dòng ở đó cao bao nhiêu. nil: ô không cho biết — ô tạm lúc vừa được gắn, báo con trỏ {0, 0} y như một ô trống.
+    var kitPlace: KitPlace? { get }
+    /// Đưa `text` vào ô bằng một lần soạn rồi chốt ngay trong phím. Soạn và chốt là hai việc riêng ở trang, có khi một khung hình được vẽ đúng ở giữa: khung soạn của xterm.js kịp hiện "à" ngay sau "cha" chừng 16 mili giây (người dùng thấy nháy, 01/01/2027;
+    /// đo được 5 trong 92 lần sửa). `hidden`: phần soạn chỉ là một ký tự không bề rộng, chữ thật tới lúc chốt — không có gì để thấy.
+    /// (Không có bản mặc định: một lần viết lại đã làm rơi nó ở bộ gõ thật, bản mặc định chèn thường thay vào mà không gì báo — phím dồn thì xterm.js bỏ hết lần sửa, gõ thật 31/12/2026.)
+    func replaceComposed(location: Int, length: Int, with text: String, hidden: Bool)
+    /// Ứng dụng này (không phải trình duyệt) đã có lần cho thấy một terminal vẽ trong trang: ô nhập ẩn của nó cao bao nhiêu (`KitPlace.height`).
+    var kitHeights: [Double] { get }
+    /// Vừa biết chắc một terminal vẽ trong trang ở ứng dụng này.
+    func kitFound(height: Double)
 }
+
+public typealias KitPlace = (x: Double, y: Double, height: Double)
 
 public extension TextClient {
     func composeOver(_ units: [(at: Int, text: String)], caretAt end: Int) { for u in units { replaceText(location: u.at, length: u.text.utf16.count, with: u.text) } }
@@ -247,6 +261,11 @@ public extension TextClient {
     func webFieldWasCleared() {}
     var webKeyDoesNothing: Bool { false }
     var webKeyErases: Bool { false }
+    var kitField: Bool { false }
+    var kitPlace: KitPlace? { nil }
+    func insertComposed(_ text: String) { replaceComposed(location: 0, length: 0, with: text, hidden: true) }
+    var kitHeights: [Double] { [] }
+    func kitFound(height: Double) {}
 }
 
 public extension TextClient {
@@ -304,9 +323,12 @@ public enum TerminalStyle: String, CaseIterable, Sendable {
     case steps
     /// Cho ô nhận chữ ẩn của Google Docs, Slides (`EditWindow`): thay từng ký tự một ngay trước con trỏ của tài liệu (`TextClient.replaceInWindow`).
     case window
+    /// Cho terminal vẽ trong trang (xterm.js, wterm) ở WebKit: n DEL + chữ mới, đưa vào bằng một lần soạn rồi chốt ngay. WebKit đưa chữ bộ gõ chèn cho trang TRƯỚC keydown của chính phím ấy, và xterm.js bỏ
+    /// mọi lần chèn thường tới lúc còn phím đang giữ hay ngay sau một dấu cách; phần soạn vừa chốt thì nó luôn đọc.
+    case composed
 
     /// Ô không cho biết con trỏ và chữ thật của nó: những gì nó trả lời không nói gì về dòng đang gõ.
-    var isBlind: Bool { self == .lastInsert || self == .window || self == .before || self == .steps }
+    var isBlind: Bool { self == .lastInsert || self == .window || self == .before || self == .steps || self == .composed }
 }
 
 /// Nối Engine với một ô nhập liệu: quyết định cho phím đi qua, thay văn bản hay dùng marked text,
@@ -1069,7 +1091,13 @@ public final class Session {
     /// `clicked`: chỉ là một cú bấm chuột, bộ gõ không được gắn lại.
     public func fieldChanged(clicked: Bool = false) {
         turn &+= 1
-        if !clicked { webOwnsBack = false }
+        kitForget()
+        (kitDrawn, kitStain) = (false, nil)
+        if !clicked {
+            if kitTrusted, let height = kitHeight, let area = kitArea { kitFormer = (height, area) }
+            (webOwnsBack, kitHeight, kitArea, kitMoves) = (false, nil, nil, 0)
+            (kitTrusted, kitWalks, kitEdits, kitGlances, kitEmpties, kitBare) = (false, false, 0, 0, false, 0)
+        }
         (drawnCaret, drawnRest) = (nil, nil)
         drawnSerial &+= 1
         webTerminal = false
@@ -1592,6 +1620,35 @@ public final class Session {
                        combinedCommit: Bool = false, clearAfterCommit: Bool = false,
                        trustMarked: Bool = false, plainViaCommit: Bool = false, keyText: String? = nil,
                        web: Bool = false, webTerminalStyle: TerminalStyle? = nil) -> Bool {
+        var kit = client.kitField && terminal == nil && !web && !forceMarked && !marked && !literalTail
+        if !kit, kitTerminal { kitForget() }
+        // (Ở trang đã có terminal thì ⌘F, ⎋… cũng có thể vừa đưa con trỏ về lại terminal.)
+        if kitPlain, gap.drops || (kitHeight != nil && (key == .other || key == .char("\u{1B}"))) { (kitPlain, kitHave) = (false, nil) }
+        if kitPlain || kitDrawn { kit = false }
+        kitCareful = false
+        if kitStain != nil { if client.kitField { kitCleanLater(client) } else { kitStain = nil } }
+        var at: Int?, place: KitPlace?
+        if kit {
+            turn &+= 1
+            if let handled = kitKey(key, client, options: options, gap: gap, legacy: legacy, caret: &at, place: &place) {
+                if !handled { kitSettle(client) }
+                return handled
+            }
+        }
+        let handled = handleKey(key, client, options: options, forceMarked: forceMarked, qtApp: qtApp, terminal: terminal, repeatDelay: repeatDelay, earlyCommit: earlyCommit, gap: gap, legacy: legacy,
+                                combinedCommit: combinedCommit, clearAfterCommit: clearAfterCommit, trustMarked: trustMarked, plainViaCommit: plainViaCommit, keyText: keyText, web: web, webTerminalStyle: webTerminalStyle)
+        if kit {
+            kitAfter(key, client, at: at, place: place, handled: handled)
+            if !handled { kitSettle(client) }
+        }
+        if kitStain != nil {
+            if handled { kitStain = (nil, "") } else if case let .char(ch) = key, Self.producesText(ch) { kitStain!.tail.append(ch) } else { kitStain = nil }
+        }
+        return handled
+    }
+
+    private func handleKey(_ key: Key, _ client: TextClient, options: EngineOptions, forceMarked: Bool, qtApp: Bool, terminal: TerminalStyle?, repeatDelay: Double?, earlyCommit: Bool, gap: KeyGap, legacy: String?,
+                           combinedCommit: Bool, clearAfterCommit: Bool, trustMarked: Bool, plainViaCommit: Bool, keyText: String?, web: Bool, webTerminalStyle: TerminalStyle?) -> Bool {
         turn &+= 1
         if !web { engine.codes = false }
         let adopting = adoptBeforeCaret         // chỉ cho đúng phím này
@@ -1976,6 +2033,8 @@ public final class Session {
                 sel = paid.map { ($0, 0) } ?? client.selectedRange()
                 if let sel, sel.location > 0 { sighted = true }
                 if let sel { reanchor(sel, client) }
+                // (Con trỏ đứng yên sau một chữ, ở một ô trống: có thể nó vừa sang ô nhập ẩn của một terminal. Ô đang có chữ thường thì chỉ là máy khựng.)
+                if kitPlain, let sel, sel.length == 0, sel.location == passedAt, kitLooks(client, sel.location) { (kitPlain, kitHave) = (false, nil) }
                 if let (reason, lag) = lostTrack(sel, now: client.currentTime()) {
                     if lag { laggyUntil = client.currentTime() + Self.lagEpisode }
                     guard Self.continuesWord(ch) else {
@@ -2292,7 +2351,8 @@ public final class Session {
             client.schedule(after: delay) { [weak self, weak client] in
                 guard let self, let client, self.holdSerial == serial, self.hold != nil else { return }
                 // (Phím chen vào trong lúc đọc ô đã xem lại nó: `turn`.)
-                if !self.holdRelease(client), i == delays.count - 1, self.holdSerial == serial { self.holdGiveUp(client) }
+                if self.holdRelease(client) || self.kitTakesHold(client) { return }
+                if i == delays.count - 1, self.holdSerial == serial { self.holdGiveUp(client) }
             }
         }
     }
@@ -2327,6 +2387,19 @@ public final class Session {
         let mark = turn
         holdSerial &+= 1
         let rest = h.keys.dropFirst()
+        if client.kitField, !kitPlain, kitRefused > 0, kitHave != nil {
+            // (Chữ trước nó không vào ô, mà chưa chắc ô là terminal: đưa các phím đã giữ ra bằng đường soạn — xem `kitEdit` —; chữ kế tiếp sẽ cho biết, rồi cả từ được sửa.)
+            (hold, kitPassed) = (nil, nil)                 // (từ đây con trỏ nhích là do chính các phím này)
+            engine.reset()
+            endDirectWord()
+            (untracked, untrackedLength, kitRaw) = (true, h.keys.count, true)
+            kitHave!.append(String(h.keys))
+            kitOwn.formUnion(String(h.keys).unicodeScalars)
+            kitUnread = true
+            client.insertComposed(String(h.keys))
+            return
+        }
+        if client.kitField, !kitPlain { kitOwn.formUnion(String(h.keys).unicodeScalars) }        // (xterm.js để lại chúng trong ô ẩn, dù có in ra hay không)
         if let first = h.keys.first {
             // (Phím chen vào giữa lúc hỏi ô thấy đúng những gì đã đưa và những gì còn giữ: chính nó lo nốt — `turn`.)
             hold = Hold(shown: h.shown + String(first), keys: Array(rest), base: h.base)
@@ -2334,6 +2407,7 @@ public final class Session {
         }
         let after = client.selectedRange()
         guard turn == mark else { return }
+        if client.kitField { kitHave = nil }
         hold = nil
         holdMisses += 1
         engine.reset()
@@ -2981,6 +3055,561 @@ public final class Session {
             literalWord = true
             return false
         }
+    }
+
+    // MARK: Terminal vẽ trong trang ở WebKit
+
+    /// Ô WebKit đang gõ là ô nhập ẩn của một terminal vẽ trong trang: xterm.js trong các ứng dụng nhúng WKWebView (trình quản lý SSH, ứng dụng Tauri), trang terminal mở bằng Safari, wterm.
+    /// Trang in chữ thường và con số ngay ở keydown rồi chặn phím lại, nên chúng không bao giờ vào ô; xterm.js chỉ để lại trong ô dấu cách, chữ hoa và những gì bộ gõ chèn, tới ⏎ thì xoá sạch; wterm không để lại gì.
+    /// Tới 1.22.0 GTV tưởng ô ấy báo con trỏ chậm: từ nằm nguyên con số, hay thừa chữ (người dùng, 31/12/2026).
+    /// Câu hỏi về ô WebKit được chính trang trả lời, sau mọi phím đã tới nó. Chữ vừa bấm không vào ô, ô không có gì khác, mà ô lại nhích đúng một cột trên màn hình (xterm.js dời ô ẩn theo con trỏ của nó): chắc chắn là terminal.
+    /// Ô không nhích (máy chủ ở xa chưa in chữ ấy lại, terminal không dời ô) thì phải hai chữ liền nhau như vậy: ô chỉ nhận chữ số cũng bỏ một chữ cái gõ nhầm vào đầu.
+    public private(set) var kitTerminal = false
+    /// Những gì phải có trong ô ấy từ đầu ô tới con trỏ.
+    private var kitKept: [UInt16] = []
+    /// Những trạng thái ngay trước đó của `kitKept`, và lúc chúng hết đúng. Phím tới dồn một cục thì có câu hỏi được trả lời trước khi trang nhận thứ vừa gửi (đo ở WKWebView 31/12/2026: 3 trong 40 cục phím; hỏi lại nửa mili giây sau
+    /// là đúng): ô còn đứng ở một trạng thái vừa qua thì nó chỉ báo chậm, không phải một ô khác.
+    private var kitEarlier: [(kept: [UInt16], until: Double)] = []
+    private static let kitLate = 0.3
+    /// Đã thấy ô của terminal này giữ thứ được đưa vào nó (xterm.js); wterm thì lúc nào cũng làm trống ô ngay.
+    private var kitHolds = false
+    /// Đã hai lần thấy ô trống trơn dù dấu cách, chữ hoa hay lần sửa vừa vào nó (`kitBare`), mà chưa lần nào thấy nó giữ gì: terminal kiểu wterm. Nó nhận chữ chèn thường, ở mọi lúc; còn soạn chữ thì nó mở ra một khung trắng.
+    /// (Một lần thì chưa đủ: trang có thể vừa tự làm trống ô của xterm.js, mà ở đó chữ chèn thường thì mất khi còn phím đang giữ.)
+    private var kitEmpties = false, kitBare = 0
+    private func kitKeeps(_ kept: [UInt16], _ client: TextClient) {
+        kitEarlier = (kitEarlier + [(kitKept, client.currentTime())]).suffix(4)
+        kitKept = kept
+    }
+    /// Phím ra chữ vừa đi thẳng tới trang: con trỏ lúc ấy, lúc nào, có phải chữ mà xterm.js không bao giờ để vào ô không (chữ hoa thì nó để), và đã được tính là không vào ô chưa.
+    private var kitPassed: (at: Int, when: Double, plain: Bool, counted: Bool)?
+    /// Số chữ liền nhau đã không vào ô.
+    private var kitRefused = 0
+    /// Ô đứng ở đâu trên màn hình trước chữ đầu tiên chưa kết luận được gì, và từ đó đã có bao nhiêu chữ đi thẳng.
+    private var kitStood: (place: KitPlace, keys: Int)?
+    /// Các phím của từ đang gõ đã đi thẳng tới trang; nil: từ này đã có lần sửa kiểu ô thường — nếu ô là terminal thì không biết nó in ra gì. `kitRaw`: có phím không đi qua đường gõ thẳng (`engine` chưa biết nó).
+    private var kitHave: String? = ""
+    private var kitRaw = false
+    /// Từ ấy mở đầu bằng một chữ bộ gõ chèn thường (Telex `w` → "ư"): wterm in nó rồi làm trống ô ngay; xterm.js để nó lại trong ô, mà có in hay không thì không biết.
+    private var kitLoose = false
+    /// Mọi phím từ đầu khoảng chưa chắc ấy, kể cả phím dấu; ở ô có thể là terminal (`kitCareful`) thì qua cả dấu cách: từ nào hết trước khi biết chắc thì lúc biết rồi vẫn được trả đủ dấu ("Ở đây" ngay sau ⌘F).
+    private var kitKeys = ""
+    private static let kitKeysLimit = 80
+    /// Phím phải nằm yên chừng này rồi mới kết luận được là trang đã không nhận nó.
+    private static let kitSettles = 0.03
+
+    /// Ô đã cho thấy nó giữ chữ thường: khỏi hỏi nó thêm câu nào, tới khi đổi ô, có cú bấm chuột, hay con trỏ lại đứng yên sau một chữ (`lostTrack`).
+    private var kitPlain = false
+    /// Trang này đã có lần cho thấy một terminal: ô ẩn của nó cao bao nhiêu. Con số ấy không đổi dù trong ô có gì (đo ở WKWebView, macOS 27: xterm.js 12 ở mọi phím, wterm 21): ô cao khác là một ô khác. Ô cao bằng thì chưa chắc:
+    /// xterm.js không đặt cỡ chữ cho ô ẩn, nên ở trang nào cho mọi ô theo cỡ chữ của trang (Bootstrap, Tailwind) thì ô thường cũng cao đúng như vậy.
+    private var kitHeight: Double?
+    /// … và vùng màn hình ô ấy đã từng đứng lúc chắc chắn là của terminal.
+    private var kitArea: (left: Double, right: Double, low: Double, high: Double)?
+    private func kitSeen(_ place: KitPlace) {
+        let a = kitArea ?? (place.x, place.x, place.y, place.y)
+        kitArea = (min(a.left, place.x), max(a.right, place.x), min(a.low, place.y), max(a.high, place.y))
+    }
+    private func kitInside(_ place: KitPlace) -> Bool { kitArea.map { Self.kitWithin($0, place) } ?? false }
+    private static func kitWithin(_ a: (left: Double, right: Double, low: Double, high: Double), _ place: KitPlace) -> Bool {
+        place.x >= a.left - 72 && place.x <= a.right + 72 && place.y >= a.low - 30 && place.y <= a.high + 30
+    }
+    /// Đúng ô ẩn đã gặp ở trang này: cao bằng nó, và đứng ở chỗ nó vẫn đứng.
+    private func kitSame(_ place: KitPlace) -> Bool { kitHeight.map { abs($0 - place.height) <= 0.6 } ?? false && kitInside(place) }
+    /// Ô cao đúng như ô ẩn của một terminal đã gặp ở trang này, hay ở ứng dụng này: có thể là nó.
+    private func kitLike(_ place: KitPlace?, _ client: TextClient) -> Bool {
+        guard let place else { return false }
+        return ([kitHeight].compactMap { $0 } + client.kitHeights).contains { abs($0 - place.height) <= 0.6 }
+    }
+    /// Ở terminal: ô đứng đâu lúc phím trước được bấm, phím ấy có phải chữ thường không, có ra chữ không, và lúc nào.
+    private var kitLast: (place: KitPlace, letter: Bool, prints: Bool, when: Double)?
+    /// wterm làm trống ô sau mọi chữ nó nhận. Một trang tự vẽ chữ, hay chuyển phím cho một máy khác (màn hình từ xa trong trình duyệt), cũng có thể làm y như vậy — mà ở đó ký tự xoá là rác, và tới 1.22.0 GTV soạn từng từ, gõ đúng. Vài lần sửa đầu
+    /// phân biệt được chúng (`kitIsTerminal`): terminal nhận một ký tự xoá và một chữ thì con trỏ đứng nguyên; trang vẽ thì nhích thêm một chữ; trang chuyển phím thì ô không bao giờ nhích. xterm.js để lại cả lần sửa trong ô: biết ngay.
+    private var kitTrusted = false
+    /// Ô đã có lần nhích theo chữ; số lần sửa đã gửi lúc còn chưa tin, lần đầu là lúc nào, và từ đó đã nhìn được chỗ của ô sau mấy phím.
+    private var kitWalks = false, kitEdits = 0, kitFirstEdit = 0.0, kitGlances = 0
+    /// Terminal đã tin gần đây nhất, nhớ qua lúc đổi ứng dụng: ô ẩn của nó cao bao nhiêu, từng đứng ở vùng nào. Quay lại đúng chỗ ấy thì khỏi xét lại từ đầu.
+    private var kitFormer: (height: Double, area: (left: Double, right: Double, low: Double, high: Double))?
+    private func kitWasHere(_ place: KitPlace) -> Bool { kitFormer.map { abs($0.height - place.height) <= 0.6 && Self.kitWithin($0.area, place) } ?? false }
+    /// Ô này đã cho thấy nó không phải terminal: gõ như ở mọi ô không cho biết con trỏ, tới khi sang ô khác hay có cú bấm chuột.
+    private var kitDrawn = false
+    private func kitIsTerminal(_ now: KitPlace, _ t: Double) -> Bool {
+        guard !kitTrusted else { return true }
+        if kitKept.contains(0x7F) { kitTrusted = true; return true }
+        guard let last = kitLast, last.prints, t - last.when >= 0.045 else { return true }
+        // (Chỉ so cột: màn hình cuộn thì dòng đổi mà cột không. Chữ hẹp nhất — "i", "l" — cũng rộng hơn một điểm.)
+        let dx = now.x - last.place.x
+        if abs(now.y - last.place.y) > 4 { kitWalks = true }
+        if abs(dx) < 1 {
+            if kitWalks, kitEdits > 0 { kitTrusted = true; return true }
+        } else {
+            kitWalks = true
+            if dx < 0 || dx > max(now.height, last.place.height) * 1.05 { return true }              // (con trỏ nhảy đi chỗ khác: phím này không nói lên điều gì)
+        }
+        if kitEdits > 0 { kitGlances += 1 }
+        // (Máy chủ ở xa in lại muộn tới một phần ba giây: đủ lâu, đủ nhiều phím thì mới kết luận — nhầm một terminal thành thứ khác là chữ ở đó lại bị gạch chân.)
+        // Và chỉ kết luận ở giữa hai từ: từ đang gõ dở thì gõ nốt theo kiểu cũ.
+        return kitEdits < 3 || kitGlances < 8 || t - kitFirstEdit < 1.5 || !engine.isEmpty || onLine != nil
+    }
+    /// Lúc các phím ra chữ gần đây được bấm, và mấy phím trong đó có thể chưa được in ra lúc nhìn ô (máy chủ ở xa: tới một phần ba giây).
+    private var kitFlying: [Double] = [], kitAhead = 0
+    /// Con trỏ có thể đã sang một ô khác của trang mà không ai báo: ⌘F, ⌘K…, cú bấm chuột, hay ô bỗng đứng ngoài vùng của terminal (`kitArea`). Ô trống thì trông y như ô ẩn của terminal. Chữ thường tự nó chứng tỏ ngay ở phím sau
+    /// (`kitStands`); chữ hoa và chữ bộ gõ chèn thì cả hai loại ô đều giữ, nên từ mở đầu bằng chúng phải được sửa cẩn thận (`kitCareful`), không gửi ký tự xoá nào.
+    private var kitDoubts = false
+    /// Số lần đã thấy ô nhích theo đúng chữ vừa gõ: chừng ấy lần rồi thì nhớ là ứng dụng này có terminal vẽ trong trang (`TextClient.kitFound`).
+    private var kitMoves = 0
+    private static let kitMovesToKnow = 6
+
+    /// Chữ có dấu mà bộ gõ vừa đặt vào một ô chưa biết là gì: có nó trong ô thì ô ấy vẫn có thể là ô nhập ẩn của terminal.
+    private var kitOwn: Set<Unicode.Scalar> = []
+    /// Ô chưa biết là gì, mà cao đúng như ô ẩn của terminal đã gặp (`kitLike`): từ mở đầu bằng chữ hoa thì xem như ô thường cho tới chữ thường đầu tiên (xterm.js để chữ hoa lại trong ô). Lần sửa trong lúc ấy đi bằng đường
+    /// soạn: ô thường nhận nó như mọi lần sửa, còn xterm.js thì chắc chắn không in gì — lần chèn thường thì nó lúc in lúc không, tuỳ phím trước đã được nhả ra chưa.
+    private var kitCareful = false
+    /// Ô đang đứng đúng chỗ của terminal đã gặp ở trang này, hay của terminal vừa gõ trước lúc đổi ứng dụng.
+    private var kitHere = false
+
+    private func kitForget() {
+        (kitTerminal, kitKept, kitPassed, kitRefused, kitStood) = (false, [], nil, 0, nil)
+        (kitHave, kitKeys, kitRaw, kitPlain, kitOwn, kitLast, kitDoubts) = ("", "", false, false, [], nil, false)
+        (kitLoose, kitUnread, kitEarlier, kitTail, kitErased) = (false, false, [], "", false)
+    }
+
+    /// Lần sửa của đường gõ thẳng ở một ô WebKit.
+    private func kitEdit(_ client: TextClient, location: Int, length: Int, with text: String) -> Bool {
+        guard client.kitField, !kitPlain else { return false }
+        kitOwn.formUnion(text.unicodeScalars)
+        // (Chỉ khi trong ô toàn những thứ xterm.js để lại. Slate trong WebKit — ô soạn tin của Discord — không chịu được lần thay bằng đường soạn lúc phím tới dồn: "đaảẳng", gõ thật 31/12/2026, 6/20 bài.)
+        guard kitCareful, kitLooks(client, location + length) else { return false }
+        kitUnread = true
+        // (Đúng chỗ của terminal thì gần như chắc là nó: đừng để khung soạn của nó hiện ra. Ở chỗ khác thì gần như chắc là ô thường: chữ thật ngay từ lúc soạn, không thì chữ cũ biến mất một khung hình.)
+        client.replaceComposed(location: location, length: length, with: text, hidden: kitHere)
+        // (xterm.js đọc từ chỗ là cuối ô lúc bắt đầu soạn: nó chỉ in phần làm ô dài thêm.)
+        let more = text.utf16.count - length
+        if more > 0 { kitHave?.append(String(decoding: Array(text.utf16.suffix(more)), as: UTF16.self)) }
+        return true
+    }
+
+    private static func kitPrints(_ ch: Character) -> Bool { ch.asciiValue.map { $0 > 0x20 && $0 < 0x7F } ?? false }
+
+    private enum KitMove { case still, along, wide, slid, fell, jump }
+    /// Ô từ chỗ `a` sang chỗ `b` sau `keys` chữ. `still`: đứng yên. `along`: nhích theo chữ. `wide`: nhích một bước rộng (terminal chữ to, hay dãy ô mã xác nhận hẹp). `slid`: nhích theo chữ mà dòng thì khác (màn hình vừa cuộn).
+    /// `fell`: chỉ khác dòng (màn hình cuộn, hay hàng ô xếp dọc). `jump`: đã ở chỗ khác hẳn — một ô khác.
+    private static func kitMove(_ a: KitPlace, _ b: KitPlace, keys: Int) -> KitMove {
+        let line = max(a.height, b.height), dx = b.x - a.x, steps = Double(max(1, keys)), level = abs(a.y - b.y) <= 4
+        if abs(dx) < line * 0.2 { return level ? .still : .fell }
+        // (Chiều cao ấy là của ô ẩn, không theo cỡ chữ của terminal: xterm.js 16 px nhích 9 điểm một chữ, ô báo cao 12. Ô mã xác nhận hẹp nhất — rộng 1em, viền mặc định — cách nhau 22 điểm, dòng cao 19.)
+        if dx > 0, dx <= min(line * 1.05, 24) * steps { return level ? .along : .slid }
+        return level && dx > 0 && dx <= max(line * 1.3, 24) * steps ? .wide : .jump
+    }
+
+    /// Sắp gõ chữ đầu của một từ ở ô chưa biết là gì.
+    private func kitOpenWord() {
+        if kitCareful, kitHave != nil, let last = kitKeys.last, !Self.continuesWord(last) { return }             // (khoảng chưa chắc còn kéo dài)
+        (kitHave, kitKeys, kitRaw, kitLoose) = ("", "", false, false)
+    }
+
+    private func kitAfter(_ key: Key, _ client: TextClient, at: Int?, place: KitPlace?, handled: Bool) {
+        if key == .backspace, !kitKeys.isEmpty {             // (không còn biết chắc trên dòng lệnh có gì)
+            (kitPassed, kitStood, kitHave) = (nil, nil, nil)
+            return
+        }
+        guard case let .char(ch) = key, Self.continuesWord(ch) else {
+            if case let .char(ch) = key, Self.producesText(ch), !handled, kitCareful, kitHave != nil, !kitKeys.isEmpty, kitKeys.count < Self.kitKeysLimit {
+                (kitPassed, kitStood) = (nil, nil)
+                kitHave!.append(ch)
+                kitKeys.append(ch)
+            } else {
+                (kitPassed, kitHave, kitKeys, kitRaw, kitStood, kitRefused) = (nil, "", "", false, nil, 0)
+            }
+            return
+        }
+        kitKeys.append(ch)
+        if handled, hold != nil { return }                 // (phím được giữ lại: chữ trước nó vẫn là chữ cuối cùng đi thẳng)
+        kitPassed = nil
+        guard !handled else {
+            if !kitCareful { kitHave = nil }
+            if at == 0, engine.displayed.count == 1, !untracked, kitHave == nil ? kitKeys.count == 1 : kitCareful && engine.displayed != String(ch) {
+                if kitHave == nil { (kitHave, kitLoose) = (engine.displayed, true) }
+                kitNote("A", at: 0, place: place, client)             // (như một chữ hoa: nằm trong ô thì chưa nói lên điều gì)
+            }
+            return
+        }
+        kitHave?.append(ch)
+        guard let at else { return }
+        kitNote(ch, at: at, place: place, client)
+    }
+
+    private func kitNote(_ ch: Character, at: Int, place: KitPlace?, _ client: TextClient) {
+        kitFlying = kitFlying.suffix(8) + [client.currentTime()]
+        kitPassed = (at, client.currentTime(), !(ch.isASCII && ch.isUppercase), false)
+        if kitStood != nil { kitStood!.keys += 1 } else if let place { kitStood = (place, 1) }
+        kitLookSoon(client)
+    }
+
+    /// Xem lại ngay sau chữ vừa đi thẳng, trước khi phím dấu tới: không con số nào kịp hiện ra. Máy chủ ở xa thì chữ được in lại muộn hơn, nên xem vài lần. (Ô thường thì chữ đầu tiên đã cho thấy nó giữ chữ, từ đó không xem nữa.)
+    private var kitSerial = 0
+    private func kitLookSoon(_ client: TextClient) {
+        kitSerial &+= 1
+        let serial = kitSerial
+        for delay in [Self.kitSettles + 0.004, 0.07, 0.12, 0.2] {
+            client.schedule(after: delay) { [weak self, weak client] in
+                guard let self, let client, self.kitSerial == serial, !self.kitTerminal, !self.kitPlain, client.kitField, case .terminal = self.kitVerdict(client), self.kitSerial == serial else { return }
+                if self.kitBecome(client) { self.kitPay(client) }
+            }
+        }
+    }
+
+    /// Dòng lệnh còn các phím nguyên văn của từ đang gõ (gõ dồn, trước khi biết ô là terminal): sửa ngay.
+    private func kitPay(_ client: TextClient) {
+        guard let have = onLine, !engine.isEmpty else { return }
+        onLine = nil
+        emit(have, engine.displayed, typed: "x", then: "", client, .composed)
+    }
+
+    /// Ô có thể là ô nhập ẩn ấy không: trống, hay chỉ có những thứ nó để lại. (Ký tự xoá thì không ô thường nào có.)
+    private func kitLooks(_ client: TextClient, _ at: Int) -> Bool {
+        guard (client.text(location: at, length: 1) ?? "").isEmpty else { return false }
+        guard at > 0 else { return true }
+        guard at <= 4096, let shown = client.text(location: 0, length: at) else { return false }
+        return shown.contains("\u{7F}") || shown.unicodeScalars.allSatisfy { $0 == " " || $0 == "\u{A0}" || $0 == "\n" || ("A"..."Z").contains($0) || kitOwn.contains($0) }
+    }
+
+    /// `none`: chưa nói được gì. `keeps`: ô giữ chữ. `elsewhere`: con trỏ đã ở một ô khác. `refused`: chữ ấy không vào ô, mà chưa đủ để kết luận. `mute`: cũng vậy, mà ô vừa sang dòng khác (màn hình cuộn, hay hàng ô xếp dọc) nên chữ ấy không được tính.
+    private enum KitVerdict { case none, mute, keeps, elsewhere, refused, terminal }
+    /// Chữ vừa đi thẳng đã ra sao. `caret`, `place`: vừa hỏi ở phím này.
+    private func kitVerdict(_ client: TextClient, caret: Int? = nil, place known: KitPlace? = nil) -> KitVerdict {
+        guard let passed = kitPassed, client.currentTime() - passed.when >= Self.kitSettles else { return .none }
+        let mark = turn
+        guard let at = caret ?? client.selectedRange().flatMap({ $0.length == 0 ? $0.location : nil }), turn == mark else { return .none }
+        if at > passed.at { return passed.plain ? .keeps : .none }
+        // (Ô không cho biết mình đứng ở đâu: ô tạm lúc vừa được gắn, báo {0, 0} y như một ô trống.)
+        guard let place = known ?? client.kitPlace, turn == mark else { return .none }
+        let move = kitStood.map { Self.kitMove($0.place, place, keys: $0.keys) } ?? .still, same = kitSame(place)
+        // (Bước rộng ở một ô trống trơn thì là ô kế tiếp của dãy ô mã xác nhận; ở ô đã giữ lại dấu cách hay chữ hoa mà không nhận chữ thường thì là terminal chữ to.)
+        if !same, move == .jump || (move == .wide && passed.at == 0) { return .elsewhere }
+        // (Đã lâu mà chưa lần nào xem được nó vào ô hay không — `kitLookSoon` —: tin một chữ đã gửi đi rồi trang tự xoá ô trông cũng y như vậy.)
+        guard passed.counted || (move == .fell && !same) || client.currentTime() - passed.when < 0.22 else { return .none }
+        // (Chữ hoa: trình soạn kiểu Slate đang rỗng thay ký tự giữ chỗ bằng nó, con trỏ cũng đứng yên. Chỉ ô trống trơn mới nói lên điều gì.)
+        guard at == passed.at, passed.plain || passed.at == 0, kitLooks(client, at), turn == mark else { return .none }
+        // (Phím ấy có khi còn xếp hàng sau một phím nữa ở phía ứng dụng: trả lời xong câu vừa rồi thì nó đã tới trang.)
+        let again = client.selectedRange()
+        guard again?.length == 0, again?.location == at, turn == mark else { return .none }
+        if !same, move == .fell { return .mute }
+        if !passed.counted { (kitRefused, kitPassed!.counted) = (kitRefused + 1, true) }
+        log?("ô WebKit: chữ vừa gõ không vào ô (\(kitRefused)), ô từ \(kitStood.map { "\($0.place)" } ?? "-") sang \(place): \(move)")
+        // (Đúng ô đã gặp thì một chữ là đủ: con trỏ của chương trình cả màn hình có khi nằm yên, có khi nhảy khắp nơi.)
+        return same || move == .along || move == .wide || kitRefused >= 2 ? .terminal : .refused
+    }
+
+    /// Ô ấy là terminal. `false`: trong lúc hỏi nốt đã có phím chen vào, và chính phím ấy đã lo.
+    private func kitBecome(_ client: TextClient) -> Bool {
+        let mark = turn, at = kitPassed?.at ?? 0
+        let kept = at > 0 ? Array((client.text(location: 0, length: at) ?? "").utf16) : [], place = client.kitPlace
+        guard turn == mark else { return false }
+        (kitKept, kitEarlier, kitHolds) = (kept, [], !kept.isEmpty)
+        if kitHolds { (kitEmpties, kitBare) = (false, 0) }
+        if let place {
+            if let h = kitHeight, abs(h - place.height) > 0.6 { (kitArea, kitTrusted, kitWalks, kitEdits, kitGlances, kitEmpties, kitBare) = (nil, false, false, 0, 0, false, 0) }
+            if client.kitHeights.contains(where: { abs($0 - place.height) <= 0.6 }) { kitTrusted = true }
+            if kitWasHere(place) { kitTrusted = true }
+            if let stood = kitStood, Self.kitMove(stood.place, place, keys: stood.keys) != .still { kitWalks = true }
+            kitHeight = place.height
+            if let stood = kitStood, Self.kitMove(stood.place, place, keys: stood.keys) != .jump { kitSeen(stood.place) }
+            kitSeen(place)
+        }
+        (kitTerminal, kitPassed, kitStood, kitRefused, kitLast) = (true, nil, nil, 0, nil)
+        (directDebt, hold) = (nil, nil)
+        holdSerial &+= 1
+        log?("ô WebKit: chữ vừa gõ không vào ô — terminal vẽ trong trang; trên dòng lệnh đang có \((kitHave ?? "?").debugDescription), trong ô \(kitKept.count) đơn vị")
+        trace?("ô WebKit: chữ vừa gõ không vào ô: terminal vẽ trong trang")
+        guard let have = kitLoose && !kitKept.isEmpty ? nil : kitHave else {
+            // Từ này đã bị sửa kiểu ô thường: không biết trang đã in gì. Phần còn lại của nó đi nguyên văn, từ sau thì đúng.
+            engine.reset()
+            literalWord = true
+            (kitKeys, kitRaw) = ("", false)
+            endDirectWord()
+            return true
+        }
+        // Các từ đã hết trong khoảng chưa chắc, rồi từ đang gõ.
+        let from = kitKeys.lastIndex { !Self.continuesWord($0) }.map { kitKeys.index(after: $0) } ?? kitKeys.startIndex
+        let before = String(kitKeys[..<from]), current = String(kitKeys[from...])
+        if untracked || engine.isEmpty || kitRaw || !before.isEmpty {
+            engine.reset()
+            if let directOptions { engine.options = Self.terminalOptions(directOptions) }
+            for ch in current { _ = engine.process(ch) }
+        }
+        endDirectWord()
+        if before.isEmpty {
+            onLine = have == engine.displayed ? nil : have
+        } else {
+            // Trong ô thì các từ ấy đã đủ dấu, trên dòng lệnh thì chưa (`kitEdit`). Ô không còn giữ chúng thì chúng nằm ở một ô khác, con trỏ vừa rời đi: không nợ gì ở đây.
+            // (Sau chúng trong ô chỉ có thể là vài chữ của từ đang gõ: "Ở Đ".)
+            let want = retyped(before), left = want.filter { $0 == " " || !$0.isASCII || $0.isUppercase }
+            let kept = String(decoding: kitKept, as: UTF16.self).replacingOccurrences(of: "\u{A0}", with: " ")
+            if (0...min(current.count, kept.count)).contains(where: { kept.dropLast($0).hasSuffix(left) && !kept.suffix($0).contains(" ") }) {
+                forgetLine()
+                typedLine.append(want)
+                let word = engine.displayed.isEmpty ? current : engine.displayed         // (từ mở đầu bằng con số: bộ máy không giữ nó)
+                if want + word != have { emit(have, want + word, typed: "x", then: "", client, .composed) }
+            } else {
+                let line = have.lastIndex { !Self.continuesWord($0) }.map { String(have[have.index(after: $0)...]) } ?? have
+                onLine = line == engine.displayed ? nil : line
+            }
+        }
+        (kitHave, kitKeys, kitRaw) = ("", "", false)
+        return true
+    }
+
+    /// Từ mở đầu bằng `ch` thì ô nào cũng giữ chữ đầu ấy: chữ hoa, hay phím ra chữ có dấu ngay (Telex `w`).
+    private func kitOpens(_ ch: Character) -> Bool {
+        Self.continuesWord(ch) && (ch.isUppercase || kitMarks(ch))
+    }
+    /// Phím `ch` đứng đầu từ thì ra một chữ có dấu (Telex `w`).
+    private func kitMarks(_ ch: Character) -> Bool {
+        let word = Engine()
+        if let directOptions { word.options = Self.terminalOptions(directOptions) }
+        return word.process(ch) != nil && word.displayed != String(ch)
+    }
+    /// `ch` chỉ nối vào từ đang gõ, không đổi chữ nào.
+    private func kitAppends(_ ch: Character) -> Bool {
+        let word = Engine()
+        if let directOptions { word.options = directOptions }
+        for c in kitKeys { _ = word.process(c) }
+        let before = word.displayed
+        return word.process(ch) != nil && word.displayed == before + String(ch)
+    }
+
+    /// Phím này gõ kiểu terminal: có xử lý thì trả về kết quả; nil: ô chưa hề cho thấy nó là terminal, gõ như mọi ô WebKit.
+    private func kitKey(_ key: Key, _ client: TextClient, options: EngineOptions, gap: KeyGap, legacy: String?, caret: inout Int?, place: inout KitPlace?) -> Bool? {
+        directOptions = options
+        if kitTerminal {
+            let asked = client.currentTime()
+            var now = client.kitPlace, state = kitStands(client, now, asked: asked)
+            if state != .here, let changed = kitEarlier.last?.until, asked - changed < Self.kitLate {
+                for wait in [0, 0.001, 0.003, 0.006] where state != .here {
+                    if wait > 0 { client.pause(wait) }
+                    now = client.kitPlace
+                    state = kitStands(client, now, asked: asked)
+                }
+            }
+            if let last = kitLast, let now, last.letter, Self.kitMove(last.place, now, keys: 1) == .along {
+                kitMoves += 1
+                if kitTrusted, kitMoves >= Self.kitMovesToKnow { client.kitFound(height: now.height) }
+            }
+            if state == .here, let now, !kitIsTerminal(now, asked) {
+                log?("ô WebKit: \(kitWalks ? "lần sửa nào ô cũng nhích thêm một chữ" : "ô không bao giờ nhích") — không phải terminal, soạn từng từ")
+                trace?("ô WebKit: nuốt phím mà không phải terminal: soạn từng từ")
+                kitForget()
+                kitDrawn = true
+                resetTerminalWord()
+                endDirectWord()
+                latchBlind(client.selectedRange())
+                return nil
+            }
+            let stands = state != .gone, inside = now.map(kitInside) ?? true
+            // (Ngoài vùng ấy mà thẳng cột với lúc phím trước được bấm — hay lệch phải đúng bằng mấy chữ lúc ấy chưa được in ra —: màn hình vừa cuộn. Vẫn là nó, kèm một điều nghi ngờ.)
+            let fell = now.flatMap { n in kitLast.map { [.fell, .slid].contains(Self.kitMove($0.place, n, keys: 1 + kitAhead)) } } ?? false
+            // Chữ thường ở phím trước đã không vào ô, và ô ở đúng chỗ của terminal hay đã nhích theo chữ ấy: chắc chắn vẫn là nó. (Ô chỉ nhận chữ số ở chỗ khác của trang cũng bỏ một chữ thường.)
+            if stands, let now, let last = kitLast, last.letter, inside || fell || Self.kitMove(last.place, now, keys: 1) == .along {
+                kitDoubts = false
+                kitSeen(now)
+            }
+            if (key == .other && legacy == nil) || gap.drops || (!inside && fell) { kitDoubts = true }
+            if !stands {
+                kitLeave(client)
+            } else if engine.isEmpty, onLine == nil, case let .char(ch) = key, Self.continuesWord(ch), !(now.map(kitInside) ?? true) && !fell || (kitDoubts && kitOpens(ch)) {
+                kitForget()
+                resetTerminalWord()
+                endDirectWord()
+            } else if let now {
+                var letter = false
+                if case let .char(ch) = key { letter = Self.kitPrints(ch) && !ch.isUppercase }
+                let t = client.currentTime()
+                if case let .char(ch) = key { kitLast = (now, letter, Self.producesText(ch), t) } else { kitLast = (now, letter, false, t) }
+                kitFlying.removeAll { t - $0 > 0.35 }
+                kitAhead = min(3, kitFlying.count)
+                if case let .char(ch) = key, Self.producesText(ch) { kitFlying.append(t) }
+            }
+        }
+        if !kitTerminal {
+            if gap.drops { (kitPassed, kitStood, kitRefused, kitHave, kitKeys, kitRaw, kitLoose) = (nil, nil, 0, "", "", false, false) }
+            if hold != nil { guard kitTakesHold(client) else { return nil } } else {
+                var letter: Character?
+                if case let .char(ch) = key, Self.kitPrints(ch) { letter = ch }
+                kitCareful = kitLike(kitStood?.place ?? (kitKeys.isEmpty || letter != nil ? nil : client.kitPlace), client)
+                guard kitPassed != nil || letter != nil, let sel = client.selectedRange(), sel.length == 0 else { return nil }
+                if kitPassed != nil || kitStood == nil { place = client.kitPlace }
+                kitCareful = kitLike(place ?? kitStood?.place, client)
+                kitHere = (place ?? kitStood?.place).map { kitSame($0) || kitWasHere($0) } ?? false
+                caret = letter == nil ? nil : sel.location
+                if let ch = letter, Self.continuesWord(ch), engine.isEmpty, !untracked { kitOpenWord() }
+                guard let passed = kitPassed else { return nil }
+                let verdict = kitVerdict(client, caret: sel.location, place: place)
+                switch verdict {
+                case .keeps:
+                    kitPlain = true
+                    if kitRaw {                         // (ô chỉ nhận chữ số: chữ cái gõ nhầm bị bỏ, con số thì vào — gõ tiếp từ thứ đang có trong ô)
+                        engine.reset()
+                        endDirectWord()
+                        (sighted, continueWordOnNextChar) = (true, true)
+                    }
+                    (kitStood, kitRefused, kitHave, kitKeys, kitRaw) = (nil, 0, "", "", false)
+                    return nil
+                case .elsewhere:
+                    let single = kitStood?.keys == 1
+                    // (Từ đang gõ nằm ở ô trước; phím này mở đầu một từ ở ô mới. Coi nó là chữ kế tiếp của từ cũ thì đường gõ thẳng giữ nó lại chờ, rồi chèn vào — xem `holdGiveUp`.)
+                    (kitPassed, kitStood, kitRefused, kitHave, kitKeys, kitRaw) = (nil, nil, 0, "", "", false)
+                    engine.reset()
+                    endDirectWord()
+                    // (Dãy ô mã xác nhận, kiểu Telex: `w` ở ô kế tiếp là chữ `w` của mã, không phải "ư" mở đầu một từ. Là terminal thật thì lúc biết chắc nó vẫn thành "ư".)
+                    // (Đã gõ hơn một chữ mà ô mới nhảy: không phải dãy ô mã, là trang đưa con trỏ sang một ô thường — ở đó "wf" là "ừ".)
+                    guard single, let ch = letter, sel.location == 0, kitMarks(ch) else { return nil }
+                    (untracked, untrackedLength, kitHave, kitKeys, kitRaw) = (true, 1, String(ch), String(ch), true)
+                    kitNote(ch, at: 0, place: place, client)
+                    return false
+                case .none, .mute, .refused:
+                    // Chữ trước chưa thấy trong ô, mà chưa đủ để kết luận. Để phím này đi thẳng như một phím thường: terminal in nó ra, vài chục mili giây nữa nó cũng không vào ô thì cả từ được sửa; ô chỉ nhận chữ số thì nhận nó;
+                    // ô thường đang chậm thì nhận cả hai, đúng thứ tự. (Đường gõ thẳng thì giữ nó lại rồi chèn vào, mà chữ chèn lúc còn phím đang giữ thì xterm.js bỏ.)
+                    // (Phím dấu ở nơi chưa biết có terminal thì gõ như mọi ô WebKit báo con trỏ chậm: giữ nó lại một nhịp.)
+                    // (Chưa đủ lâu để biết thì cũng vậy: gõ dồn ở một ô thường thì đường gõ thẳng giữ phím tới lúc chữ trước hiện ra, rồi sửa cả từ.)
+                    if verdict == .mute { kitStood = nil }
+                    guard verdict != .none, passed.plain || passed.at == 0,
+                          let ch = letter, Self.continuesWord(ch), kitHave != nil, sel.location == passed.at,
+                          kitCareful || kitAppends(ch) || (verdict == .mute && passed.at == 0 && kitMarks(ch)), kitLooks(client, sel.location) else { return nil }
+                    kitHave!.append(ch)
+                    kitKeys.append(ch)
+                    kitRaw = true
+                    kitNote(ch, at: sel.location, place: place, client)
+                    return false
+                case .terminal: guard kitBecome(client) else { return nil }
+                }
+            }
+        }
+        inTerminal = true
+        let handled = handleTerminal(key, client, options: options, style: .composed, repeatDelay: nil, gap: gap, legacy: legacy)
+        if handled { kitTail = "" } else if case let .char(ch) = key, Self.producesText(ch) { kitTail = String((kitTail + String(ch)).suffix(32)) }
+        kitErased = key == .backspace && !handled
+        if !handled, case let .char(ch) = key {
+            if ch == "\r" || ch == "\n" { kitKeeps([], client) } else if ch == " " || (ch.isASCII && ch.isUppercase) { kitKeeps(kitKept + Array(ch.utf16), client) }
+        }
+        return handled
+    }
+
+    /// Đang giữ phím (`Hold`) mà nay rõ là các chữ trước nó không vào ô: đưa cả từ ra dòng lệnh.
+    private func kitTakesHold(_ client: TextClient) -> Bool {
+        guard hold != nil, client.kitField, case .terminal = kitVerdict(client), kitBecome(client) else { return false }
+        kitPay(client)
+        return true
+    }
+
+    /// `here`: ô còn đúng những gì terminal để lại, chữ thường vừa gõ không vào nó. `late`: đúng như ở một trạng thái vừa qua (`kitEarlier`). `gone`: ô khác.
+    private enum KitStand { case here, late, gone }
+    private func kitStands(_ client: TextClient, _ place: KitPlace?, asked: Double) -> KitStand {
+        if let place, let h = kitHeight, abs(h - place.height) > 0.6 { return .gone }
+        guard let sel = client.selectedRange(), sel.length == 0 else { return .gone }
+        func holds(_ kept: [UInt16]) -> Bool {
+            guard sel.location == kept.count else { return false }
+            guard !kept.isEmpty else { return (client.text(location: 0, length: 1) ?? "").isEmpty }
+            let n = min(kept.count, 16)
+            return client.text(location: kept.count - n, length: n).map { Array($0.utf16).elementsEqual(kept.suffix(n)) { $0 == $1 || ($0 == 0xA0 && $1 == 0x20) } } ?? false
+        }
+        if holds(kitKept) {
+            if !kitKept.isEmpty { (kitHolds, kitEmpties, kitBare) = (true, false, 0) }
+            kitEarlier = []
+            return .here
+        }
+        // (wterm: ô trống là chuyện thường. Coi đó là ô báo chậm thì phím nào sau dấu cách, sau lần sửa cũng hỏi đi hỏi lại — 8 mili giây mỗi phím, người rà đo 31/12/2026.)
+        if !kitHolds, let changed = kitEarlier.last?.until, asked - changed >= 0.03, holds([]) {
+            if !kitKept.isEmpty { kitBare += 1 }
+            if kitBare >= 2 { kitEmpties = true }
+            (kitKept, kitEarlier) = ([], [])
+            return .here
+        }
+        if kitEarlier.contains(where: { asked - $0.until < Self.kitLate && holds($0.kept) }) { return .late }
+        guard sel.location == 0, holds([]) else { return .gone }
+        (kitKept, kitEarlier) = ([], [])                 // (⏎, ⌃C, rời ô rồi quay lại: trang tự xoá ô; wterm thì lúc nào cũng vậy)
+        return .here
+    }
+
+    /// Các phím ra chữ đã đi thẳng từ lần sửa trước, và có phải phím vừa rồi là ⌫ không.
+    private var kitTail = "", kitErased = false
+    /// Ô chỉ nhận chữ số lọc ở phím bấm mà vẫn nhận chữ của bộ gõ: hai chữ cái gõ nhầm bị bỏ, trông như terminal, rồi lần sửa kiểu terminal nằm lại trong đó cùng ký tự xoá ("so61 0912", Safari thật, 01/01/2027). Nay nó vừa giữ một chữ thường hay con số gõ
+    /// thẳng, hay vừa ngắn đi vì ⌫ — ô ẩn của xterm.js không bao giờ như vậy —: dọn ngay, như thể ký tự xoá đã làm việc của nó.
+    private func kitClean(_ client: TextClient) {
+        guard kitKept.contains(0x7F) || kitEarlier.contains(where: { $0.kept.contains(0x7F) }), let (shown, page) = kitBefore(client), shown.contains("\u{7F}") else { return }
+        let kept = ([kitKept] + kitEarlier.map(\.kept)).contains { state in
+            if kitErased, page.count < state.count, state.starts(with: page) { return true }
+            guard page.count > state.count, page.starts(with: state) else { return false }
+            var rest = kitTail[...]
+            return String(decoding: page[state.count...], as: UTF16.self).allSatisfy { ch in
+                guard ch.isASCII, ch.isLowercase || ch.isNumber, let i = rest.firstIndex(of: ch) else { return false }
+                rest = rest[rest.index(after: i)...]
+                return true
+            }
+        }
+        if kept { kitWipe(client, shown, page) } else { kitStain = (page, "") }
+    }
+    private func kitBefore(_ client: TextClient) -> (String, [UInt16])? {
+        guard let sel = client.selectedRange(), sel.length == 0, (1...512).contains(sel.location), let shown = client.text(location: 0, length: sel.location) else { return nil }
+        return (shown, Array(shown.utf16))
+    }
+    /// Rời kiểu terminal mà chưa có gì chắc là ô thường ("so61 ", nghỉ tay, rồi mới "0912"): nhớ thứ đang nằm trong ô (nil: bộ gõ vừa sửa, đọc lại ở phím sau), và các phím đi thẳng từ đó. Phím nào nằm lại ngay sau nó thì chắc.
+    private var kitStain: (page: [UInt16]?, tail: String)?
+    private func kitCleanLater(_ client: TextClient) {
+        guard let stain = kitStain, stain.page == nil || !stain.tail.isEmpty else { return }
+        guard let (shown, page) = kitBefore(client), page.contains(0x7F) else { kitStain = nil; return }
+        guard let base = stain.page else { kitStain = (page, ""); return }
+        kitStain = nil
+        guard page == base + Array(stain.tail.utf16), stain.tail.allSatisfy({ $0.isASCII && ($0.isLowercase || $0.isNumber) }) else { return }
+        kitWipe(client, shown, page)
+        engine.reset()
+        endDirectWord()
+        (sighted, continueWordOnNextChar) = (true, true)
+    }
+    private func kitWipe(_ client: TextClient, _ shown: String, _ page: [UInt16]) {
+        var clean = ""
+        for ch in shown { if ch == "\u{7F}" { clean = String(clean.dropLast()) } else { clean.append(ch) } }
+        let (same, insert) = Self.difference(shown, clean)
+        client.replaceText(location: same, length: page.count - same, with: insert)
+        log?("ô WebKit: dọn ký tự xoá đã lọt vào một ô thường")
+        trace?("ô WebKit: dọn ký tự xoá đã lọt vào một ô thường")
+    }
+
+    /// Con trỏ đã sang một ô giữ chữ: gõ tiếp như ở mọi ô WebKit, từ chữ đang nằm trước con trỏ.
+    private func kitLeave(_ client: TextClient) {
+        log?("ô WebKit: ô này giữ chữ — thôi gõ kiểu terminal")
+        trace?("ô WebKit: ô này giữ chữ — thôi gõ kiểu terminal")
+        kitClean(client)
+        kitForget()
+        resetTerminalWord()
+        endDirectWord()
+        sighted = true
+        continueWordOnNextChar = true
+    }
+
+    /// Vừa gửi một lần sửa bằng đường soạn. xterm.js chỉ đọc nó ở một `setTimeout(0)` sau lần soạn (WebKit: sớm nhất một mili giây), mà một phím thường tới trang trước lúc ấy thì nó đọc ngay, bằng chỗ kết thúc của lần soạn TRƯỚC: lần sửa mất
+    /// (`CompositionHelper.keydown`; đọc từ mã xterm.js 5 và dựng lại được trong mô hình, chưa thấy ở trang thật). Phím mà bộ gõ xử lý thì không sao: trang thấy nó là phím của bộ gõ và cứ đợi.
+    private var kitUnread = false
+    private static let kitReads = 0.0025
+    /// Phím này sắp đi thẳng: đợi trang đọc xong lần sửa trước nó. Câu trả lời thứ nhất: lần sửa đã tới trang; vài mili giây sau thì việc hẹn giờ của nó đến hạn; trả lời thêm hai câu nữa thì trang đã qua trọn một vòng việc, trong đó có việc ấy.
+    private func kitSettle(_ client: TextClient) {
+        guard kitUnread else { return }
+        kitUnread = false
+        _ = client.kitPlace
+        client.pause(Self.kitReads)
+        _ = client.kitPlace
+        _ = client.kitPlace
+    }
+
+    private func kitSend(_ text: String, _ client: TextClient) {
+        guard !text.isEmpty else { return }
+        if !kitTrusted {
+            if kitEdits == 0 { kitFirstEdit = client.currentTime() }
+            kitEdits += 1
+        }
+        if kitEmpties { client.insertText(text) } else {
+            kitUnread = true
+            client.insertComposed(text)
+        }
+        kitKeeps(kitKept + Array(text.utf16).map { $0 == 0x0D ? 0x0A : $0 }, client)
     }
 
     // MARK: Ô tự vẽ sửa chữ thẳng được (GTK, SDL 3, Tk)
@@ -3768,6 +4397,8 @@ public final class Session {
             return false
         case .inlineBare:
             client.insertText(dels + word + legacy)
+        case .composed:
+            kitSend(dels + word + legacy, client)
         case .inline, .inlineKeyed, .deferred:
             // (Không xoá gì thì `word` có ít nhất một ký tự: chuỗi vẫn dài hơn một ký tự — đủ cho `.inlineKeyed`.)
             client.insertText(deletes == 0 ? word + legacy : String(word.first ?? "x") + "\u{7f}" + dels + word + legacy)
@@ -3925,6 +4556,8 @@ public final class Session {
         case .inlineBare:
             let out = dels + insert
             if !out.isEmpty { client.insertText(out) }
+        case .composed:
+            kitSend(dels + insert, client)
         case .deferred:
             pending = dels + insert
             pendingClient = client
@@ -9601,7 +10234,7 @@ public final class Session {
         if deleteLen == 0 {
             // Chỉ chèn thêm (Telex "w" đầu từ → "ư", "nhw" → "như"): chèn tại con trỏ thật của ứng dụng (thay cả vùng đang bôi
             // đen), không theo vị trí đọc được — ô có bộ đệm chậm (Chromium) sẽ chèn trước phím còn chờ ("nưh").
-            client.insertText(insert)
+            if !kitEdit(client, location: start, length: length, with: insert) { client.insertText(insert) }
         } else if qtApp, let typed, insert == String(typed), length > 0 {
             // Chuỗi thay vào trùng ký tự phím vừa bấm (vd. "ơ" + "[" -> "[", "ư" + "w" -> "w"): ứng dụng Qt
             // (Telegram...) coi đó là nhấn phím thường, bỏ qua vùng cần thay (và bỏ qua cả lệnh thay bằng
@@ -9609,7 +10242,7 @@ public final class Session {
             // Chỉ dùng cho Qt: ô nhập liệu trong trang web (Chrome, Electron) lại bỏ qua vùng cần thay
             // của marked text, còn cách thay trực tiếp thì đúng.
             client.replaceViaMarkedText(location: start, length: length, with: insert)
-        } else {
+        } else if !kitEdit(client, location: start, length: length, with: insert) {
             client.replaceText(location: start, length: length, with: insert)
         }
         lastEdit = (from: old, to: new)

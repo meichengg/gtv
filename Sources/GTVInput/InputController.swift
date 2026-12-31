@@ -1105,6 +1105,29 @@ private final class ClientAdapter: TextClient {
         client?.insertText(text, replacementRange: notFound)
     }
 
+    var kitField = false
+    var kitPlace: KitPlace? {
+        var line = NSRect.zero
+        _ = client?.attributes(forCharacterIndex: 0, lineHeightRectangle: &line)
+        return line.height > 0 ? (Double(line.minX), Double(line.minY), Double(line.height)) : nil
+    }
+    func replaceComposed(location: Int, length: Int, with text: String, hidden: Bool) {
+        remembered = nil
+        let shown = hidden ? "\u{200B}" : text
+        client?.setMarkedText(NSAttributedString(string: shown), selectionRange: NSRange(location: shown.utf16.count, length: 0), replacementRange: length > 0 ? NSRange(location: location, length: length) : notFound)
+        client?.insertText(text, replacementRange: notFound)
+    }
+    /// Các ứng dụng (không phải trình duyệt) đã cho thấy terminal vẽ trong trang ở WebKit, và ô nhập ẩn của nó cao bao nhiêu (vài con số gần nhất: phóng to trang thì nó đổi). `kitApp`: ứng dụng đang gõ, nil: trình duyệt.
+    private static let kitAppsKey = "kitTerminalApps"
+    private static var kitApps = UserDefaults.standard.dictionary(forKey: kitAppsKey) as? [String: [Double]] ?? [:]
+    var kitApp: String?
+    var kitHeights: [Double] { kitApp.flatMap { Self.kitApps[$0] } ?? [] }
+    func kitFound(height: Double) {
+        guard let kitApp, !kitHeights.contains(where: { abs($0 - height) <= 0.6 }) else { return }
+        Self.kitApps[kitApp] = (kitHeights + [height]).suffix(4)
+        UserDefaults.standard.set(Self.kitApps, forKey: Self.kitAppsKey)
+    }
+
     func hidesBackspace() -> Bool { (swallowWatching || geckoWatching) && inSwallowKey }
     /// Chromium: còn phần soạn lúc hết phím thì nó gửi cho trang keydown 229 thay cho ⌫, và trang không xử lý phím ấy nữa. Chốt ngay sau phím, trước khi có khung hình nào.
     /// Gecko: việc soạn là thứ đầu tiên bộ gõ làm trong phím thì keydown phát ra đã là "Process"; chốt luôn trong phím.
@@ -2365,10 +2388,10 @@ final class GTVInputController: IMKInputController {
         // Ô tự vẽ sửa chữ thẳng được cũng vậy, vì GTV không đọc được chữ trong ô: Tk tự xử lý ⌫ và mũi tên, không báo cho bộ gõ.
         let direct = directStyle(client)
         var gap = KeyWatch.shared.observe(event, terminal: Settings.knownTerminals.contains(bundleID) || keyRoute || direct != nil,
-                                          throughIME: webRoute || winitRoute || keyRoute,
+                                          throughIME: webRoute || winitRoute || keyRoute || session.kitTerminal,
                                           // Terminal trong trang: mũi tên, ⌫, ⏎ cũng đi qua bộ gõ — phím đã đếm mà chưa thấy là phím còn trên
                                           // đường (trình duyệt khựng rồi giao dồn cục), không phải phím đi vòng.
-                                          everyKeyArrives: keyRoute || (webRoute && session.webTerminal),
+                                          everyKeyArrives: keyRoute || (webRoute && session.webTerminal) || session.kitTerminal,
                                           // (Nhiều ứng dụng chạy bằng một chương trình — python — thì chung mã gói, mà mỗi cái một bộ công cụ.)
                                           app: direct == nil ? bundleID : bundleID + "#" + String(serial))
         #if DEBUG
@@ -2511,6 +2534,8 @@ final class GTVInputController: IMKInputController {
             if !wasWindow { turnIntoWindow() }
         }
         session.webGuessFree = web && toolkit.gecko
+        adapter.kitField = webKitField && !web && terminal == nil && !forceMarked
+        adapter.kitApp = toolkit.browser ? nil : bundleID
         adapter.sendWindowEdits(client)
         adapter.canSettle = web && !toolkit.gecko
         // Orca: terminal của nó là một ô web không giữ chữ — ô nào có bằng chứng như vậy thì gõ kiểu terminal (`Session` hỏi

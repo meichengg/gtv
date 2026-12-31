@@ -794,6 +794,7 @@ BROWSERS = {
 CHROMIUMS = ("chrome", "helium", "brave")
 # "slate": ô soạn thảo Slate thật (thư viện của ô soạn tin Discord — Dorion, Serein web…), nạp từ unpkg.
 # "wterm": terminal trong trang kiểu wterm (trang fx.sh), xem `WTERM_TESTS`.
+# "xterm": terminal xterm.js thật; "xtermfar": máy chủ ở xa, chữ in lại chậm; "xtermtui", "xtermstream": chương trình chiếm cả màn hình.
 # "fx": trang fx.sh thật (chỉ trình duyệt Chromium — đọc kết quả qua Chrome DevTools Protocol), xem `_FxSite`.
 # "rich": như "ce" nhưng trình duyệt giữ dấu cách cuối dòng là U+00A0 (ô soạn thư của Gmail và mọi ô không đặt white-space: pre-wrap).
 # "ev" / "wtermev": ô thường / trang kiểu wterm có ghi lại mọi sự kiện trang nhận (lượt đo, xem `PROBE_TESTS`).
@@ -807,7 +808,8 @@ PAGE_KINDS = {"": "", "slow": "?slow=100", "ec": "?ec=1", "ce": "?ce=1", "rich":
               "advslow": "?adv=1&slow=60", "upper": "?upper=1", "upperslow": "?upper=1&slow=60",
               "monaco": "?monaco=1", "pass": "?pass=1", "docs": "gdocs.html", "docsev": "gdocs.html?ev=1", "docsslow": "gdocs.html?slow=60", "docsdefer": "gdocs.html?defer=1", "docsfresh": "gdocs.html?fresh=1&ev=1", "docsfreshhang": "gdocs.html?fresh=1&ev=1&hang=260", "docsfreshjam": "gdocs.html?fresh=1&ev=1&jam=330", "docsfreshslow": "gdocs.html?fresh=1&ev=1&slow=60", "docsfreshdefer": "gdocs.html?fresh=1&ev=1&defer=1", "docsfreshlate": "gdocs.html?fresh=1&ev=1&late=1",
               "docsreal": None, "sheet": "sheet.html?ev=1", "sheetafter": "sheet.html?after=1&ev=1", "sheetslow": "sheet.html?slow=60&ev=1", "typetest": "typetest.html?ev=1",
-              "xterm": "?xterm=1", "xtermev": "?xterm=1&ev=1", "wtermslow": "?wterm=1&slow=60", "xtermslow": "?xterm=1&slow=60", "forms": "?forms=1", "formsslow": "?forms=1&slow=220"}
+              "xterm": "?xterm=1", "xtermev": "?xterm=1&ev=1", "wtermslow": "?wterm=1&slow=60", "xtermslow": "?xterm=1&slow=60",
+              "xtermfar": "?xterm=1&echo=90", "xtermtui": "?xterm=1&tui=1&echo=30", "xtermstream": "?xterm=1&tui=2&echo=30", "forms": "?forms=1", "formsslow": "?forms=1&slow=220"}
 # Trình soạn thật khác Slate (`?ed=`), lúc thường và lúc trang bận 60 ms ở mỗi phím (từ đầu tiên được sửa trước khi trang kịp báo chữ nào về).
 # "cke5" (CKEditor 5: Teams, nhiều trang quản trị), "cke4" (CKEditor 4: diễn đàn, trang quản trị cũ), "tiny" (TinyMCE: WordPress, Joomla), "ace" (Ace: bảng điều khiển AWS, trang chấm bài), "cm5" (CodeMirror 5:
 # W3Schools, Jupyter, HedgeDoc), "trix" (Basecamp, HEY), "editorjs" (trình soạn theo khối), "rooster" (Outlook trên web): nạp từ jsDelivr.
@@ -858,7 +860,7 @@ def web_tests(kind):
         return WTERM_SLOW_TESTS + WTERM_TESTS
     return {"": CHROME_TESTS, "slow": CHROME_SLOW_TESTS, "ac": WEB_AC_TESTS, "fx": FX_TESTS, "slate": SLATE_TESTS + WEB_EDIT_TESTS, "wterm": WTERM_TESTS, "wtermev": WTERM_TESTS,
             "ev": CHROME_TESTS, "adv": ADV_TESTS, "advslow": ADV_TESTS, "upper": UPPER_TESTS, "upperslow": UPPER_TESTS, "monaco": MONACO_TESTS, "pass": PASSWORD_TESTS,
-            "forms": FORMS_TESTS, "frameforms": FORMS_TESTS, "formsslow": FORMS_SLOW_TESTS, "xterm": WTERM_TESTS, "xtermev": WTERM_TESTS}.get(kind, WEB_EDIT_TESTS)
+            "forms": FORMS_TESTS, "frameforms": FORMS_TESTS, "formsslow": FORMS_SLOW_TESTS, **{k: WTERM_TESTS for k in ("xterm", "xtermev", "xtermfar", "xtermtui", "xtermstream")}}.get(kind, WEB_EDIT_TESTS)
 
 
 def browser_of(app):
@@ -2698,12 +2700,18 @@ if (q.get('ec')) {
   const host = document.createElement('div');
   host.style.cssText = 'width:700px;height:220px';
   t.replaceWith(host);
-  let line = '', right = 0, term = null;
+  let line = '', right = 0, term = null, shown = 0;
+  // ?echo=90: máy chủ ở xa, chữ gõ được in lại sau chừng ấy mili giây. ?tui=1: chương trình chiếm cả màn hình (khung chat trong terminal) vẽ lại dòng nhập sau mỗi phím, con trỏ của terminal nằm yên ở đầu dòng dưới nó;
+  // ?tui=2: nó còn in thêm một dòng ở phía trên cứ mỗi 150 ms, đẩy dòng nhập xuống dần.
+  const echo = +(q.get('echo') || 0), tui = +(q.get('tui') || 0);
+  const draw = more => { const rows = line.split('\u23ce'), old = rows.slice(shown, -1); shown = rows.length - 1; term.write('\\x1b[2K\\x1b[1A\\x1b[2K\\x1b[G' + [...old.map(r => '> ' + r), ...more, '> ' + rows[rows.length - 1]].join('\\r\\n') + '\\r\\n'); };
+  const later = f => echo ? setTimeout(f, echo) : f();
+  const print = s => later(() => tui ? draw([]) : term.write(s));
   const onData = d => {
     const all = Array.from(line), row = all.length - 1 - all.lastIndexOf('\u23ce');
     if (d === '\\x1b[D' || d === '\\x1b[C') {
       const to = d === '\\x1b[D' ? Math.min(right + 1, row) : Math.max(right - 1, 0);
-      if (to !== right) term.write(d);
+      if (to !== right) print(d);
       right = to; send(); return;
     }
     if (d.charCodeAt(0) === 0x1b) return;
@@ -2711,17 +2719,18 @@ if (q.get('ec')) {
       const c = ch.codePointAt(0), now = Array.from(line), rest = right ? now.slice(-right).join('') : '';
       const left = right ? now.slice(0, -right) : now, back = n => n ? '\\x1b[' + n + 'D' : '';
       if (c === 0x7f || c === 0x08) {
-        if (left.length && left[left.length - 1] !== '\u23ce') { line = left.slice(0, -1).join('') + rest; term.write('\\b' + rest + ' ' + back(right + 1)); }
-      } else if (c === 0x15) { line = ''; right = 0; term.write('\\r\\x1b[K'); }
-      else if (c === 0x0d || c === 0x0a) { line += '\u23ce'; right = 0; term.write('\\r\\n'); }     // (⌃J cũng chạy dòng lệnh ở mọi shell)
-      else if (c >= 0x20) { line = left.join('') + ch + rest; term.write(ch + rest + back(right)); }
+        if (left.length && left[left.length - 1] !== '\u23ce') { line = left.slice(0, -1).join('') + rest; print('\\b' + rest + ' ' + back(right + 1)); }
+      } else if (c === 0x15) { line = ''; right = 0; print('\\r\\x1b[K'); }
+      else if (c === 0x0d || c === 0x0a) { line += '\u23ce'; right = 0; print('\\r\\n'); }     // (⌃J cũng chạy dòng lệnh ở mọi shell)
+      else if (c >= 0x20) { line = left.join('') + ch + rest; print(ch + rest + back(right)); }
     }
     send();
   };
   value = () => line;
   // (Dấu nhắc như terminal thật: không in gì sau khi xoá thì xterm.js không dời ô nhập ẩn, nó nằm lại chỗ con trỏ của dòng trước — IME Lab
   // 51071469544, mọi hàng "lạnh" ở Gecko trượt vì vậy.)
-  clear = () => { line = ''; right = 0; if (term) { term.reset(); term.textarea.value = ''; term.write('$ '); } };
+  const prompt = () => { shown = 0; term.write(tui ? '> \\r\\n' : '$ '); };
+  clear = () => { line = ''; right = 0; if (term) { term.reset(); term.textarea.value = ''; prompt(); } };
   focus = () => { if (term && document.activeElement !== term.textarea) term.focus(); };
   const css = document.createElement('link');
   css.rel = 'stylesheet'; css.href = 'https://unpkg.com/@xterm/xterm@5.5.0/css/xterm.css';
@@ -2729,10 +2738,11 @@ if (q.get('ec')) {
   const js = document.createElement('script');
   js.src = 'https://unpkg.com/@xterm/xterm@5.5.0/lib/xterm.js';
   js.onload = () => {
-    term = new Terminal({fontSize: 16, cols: 70, rows: 10});
+    term = window.__term = new Terminal({fontSize: 16, cols: 70, rows: 10});
     term.open(host);
     term.onData(d => { if (window.__sent) window.__sent(d); onData(d); });
-    term.write('$ ');
+    prompt();
+    if (tui === 2) { let n = 0; setInterval(() => draw(['* ' + ++n]), 150); }
     term.focus();
     setTimeout(() => fetch('/ready', {method: 'POST', body: '1'}), 600);
   };
@@ -2790,6 +2800,17 @@ if (q.get('ev')) {
   window.__sent = d => queue.push(JSON.stringify({n: ++seq, t: Math.round(performance.now() * 10) / 10, type: 'gửi', data: esc(d)}));
   for (const type of ['keydown', 'keypress', 'beforeinput', 'input', 'compositionstart', 'compositionupdate', 'compositionend'])
     document.addEventListener(type, log, {capture: true});
+  // Terminal xterm.js: từng khung hình được vẽ ra có gì — khung soạn chữ của nó (nền đen, đè lên dòng lệnh) và dòng đang có con trỏ. Một khung soạn chỉ hiện một khung hình thì mắt cũng thấy (người dùng, 01/01/2027).
+  let drawn = '';
+  const frame = () => {
+    const v = document.querySelector('.composition-view'), b = window.__term && window.__term.buffer.active;
+    const box = !b && q.get('wterm') && document.querySelector('textarea');          // (wterm mở khung soạn trắng của nó ở chính ô nhập)
+    const now = (v && v.classList.contains('active') ? 'SOẠN "' + esc(v.textContent) + '" ' : box && box.style.opacity === '1' ? 'SOẠN "khung trắng ' + esc(box.value) + '" ' : '')
+      + (b ? b.getLine(b.baseY + b.cursorY).translateToString(true) : box ? value() : '');
+    if ((b || box) && now !== drawn) queue.push(JSON.stringify({n: ++seq, t: Math.round(performance.now() * 10) / 10, type: 'khung hình', data: drawn = now}));
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
   setInterval(() => {
     if (!queue.length) return;
     const body = queue.join('\\n') + '\\n';
@@ -3396,7 +3417,7 @@ def run_app_suite(app, only=None, tag=None):
                     keys = keys[len("{NOPLACE}"):]
                 configure(method, "auto", proof="none" if cold or noplace else None)
                 ensure_mode(bid, "vi")
-                if browser and (browser[1] in ("slate", "wterm", "fx", "wtermev", "xterm", "xtermev", "wtermslow", "xtermslow", "docs", "docsev", "docsslow", "docsdefer") or browser[1].startswith("docsfresh")
+                if browser and (browser[1] in ("slate", "wterm", "fx", "wtermev", "xterm", "xtermev", "xtermfar", "xtermtui", "xtermstream", "wtermslow", "xtermslow", "docs", "docsev", "docsslow", "docsdefer") or browser[1].startswith("docsfresh")
                                 or browser[1].removesuffix("slow") in EDITORS + ("slate",)):
                     # Bài trước có thể kết thúc giữa một từ (không có dấu cách): một phím mũi tên cho bộ gõ biết từ đó đã hết —
                     # như ⏎ gửi tin hay ⌘⌫ ở ứng dụng thật — trước khi trang tự xoá ô. Không thì bài sau bắt đầu bằng "bộ gõ
@@ -3541,7 +3562,7 @@ def run_app_suite(app, only=None, tag=None):
                     # của 1.15.7 soạn cả phiên ở fx.sh trên Zen, LibreWolf mà các bài vẫn đỗ (lab 51115419117). Riêng terminal trong
                     # trang ở Safari thì soạn từng từ là cách duy nhất.
                     r["composed_keys"] = sum("[soạn (marked)" in l for l in log_since(mark).splitlines())
-                    if r["composed_keys"] and not (browser[0] == "safari" and browser[1] in ("wterm", "fx")):
+                    if r["composed_keys"]:
                         r["pass"] = False
                         r["info"] = f"{r['composed_keys']} phím bị soạn từng từ (gạch chân)"
                     if isinstance(web, _Web) and web.notes:

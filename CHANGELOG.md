@@ -4,6 +4,22 @@ Mỗi phiên bản là một mục `## <phiên bản> — <ngày>`. Nội dung c
 note trên trang GitHub Releases (workflow `Release`). Phiên bản phải khớp `MARKETING_VERSION` trong
 `project.yml`.
 
+## 1.23.0 — 2027-01-01
+
+**Tóm tắt.** Gõ được trong terminal của các ứng dụng nhúng xterm.js bằng WebKit (trình quản lý SSH, ứng dụng Tauri…) và terminal mở trong Safari: ra dấu ngay, không gạch chân. Trước đây mọi từ ở đó nằm nguyên con số hoặc thừa chữ.
+
+### Sửa lỗi
+- **Terminal xterm.js trong ứng dụng dùng WebKit và trong Safari: "xin cha2o" nằm nguyên, hoặc "dđ", "tieesng".** Xterm.js in chữ ngay khi phím được bấm và không để nó vào ô nhập, nên GTV tưởng ô ấy báo con trỏ chậm và bỏ cuộc. Nay GTV nhận ra terminal
+  từ chính nó: chữ vừa gõ không vào ô, mà ô lại nhích theo đúng một cột. Từ đó nó sửa dấu như ở mọi terminal khác. Trong 71 bài gõ thật, 1.22.0 chỉ đúng 2 bài; nay một ứng dụng WebKit trên macOS 27 đúng cả 71.
+- **Terminal kiểu wterm (fx.sh) trong Safari: chữ bị gạch chân và chỉ tới terminal khi hết từ, ⌫ rồi gõ dấu thì ra con số.** Nay gõ thẳng như ở trình duyệt khác: 1.22.0 đúng 49 trên 71 bài, nay đủ 71.
+- Máy chủ ở xa in chữ lại muộn, chương trình chiếm cả màn hình (khung chat trong terminal), phím tới dồn một cục sau khi máy khựng: cũng ra dấu.
+
+### Cần biết
+- Ngay sau khi bấm vào terminal, từ đầu tiên mở đầu bằng chữ hoa ("Đây") thì dấu hiện muộn một chữ; lần đầu tiên ở một ứng dụng chưa từng gõ terminal, từ ấy có thể thiếu dấu. Viết hoa cả từ ("VIỆT") ngay lúc đó thì từ ấy nằm nguyên không dấu. Các từ sau thì đúng.
+- fx.sh và các terminal kiểu wterm trong Safari, khi chương trình đang chạy giấu con trỏ và để nó nằm yên một chỗ: sau vài từ GTV có khi chuyển sang soạn từng từ (gạch chân) như bản trước. Bấm chuột vào terminal thì nó gõ thẳng lại.
+- Trang trong Safari hay ứng dụng WebKit mà nuốt phím nhưng không phải terminal (trình soạn tự vẽ chữ, màn hình từ xa mở trong trình duyệt): vài dấu đầu tiên có thể thừa chữ và kèm một ký tự xoá vô hình, rồi GTV nhận ra và soạn từng từ như bản trước.
+- Ô thường không bị ảnh hưởng: chỉ cần một chữ thường vào được ô là GTV gõ như trước.
+
 ## 1.22.0 — 2026-12-31
 
 **Tóm tắt.** Google Docs, Google Slides: tab vừa mở, gõ ngay là ra dấu, kể cả từ đầu tiên và lúc trang còn đang tải. "đẳng" không còn thành "d9ẳng". Zen, Firefox, LibreWolf: xoá cả ô bằng ⌘A, ⌫ rồi gõ lại thì con số không còn nằm trơ hơn một giây.

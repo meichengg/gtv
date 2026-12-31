@@ -109,9 +109,11 @@ def pick_lab():
 
 
 def launch(name, url):
-    path, bid = lab.BROWSERS[name]
+    # (webkitapp: một WKWebView trong ứng dụng thử của riêng bộ thử — như các ứng dụng nhúng xterm.js trong WebKit.)
+    path, bid = (str(WORK.parent / "webkitapp/GTVThuWebKit.app"), "com.gtv.thu.webkit") if name == "webkitapp" else lab.BROWSERS[name]
     prof = pathlib.Path(tempfile.mkdtemp(prefix=f"hs-{name}.", dir=WORK))
-    if name in lab.CHROMIUMS:
+    if name == "webkitapp": args = [url, str(prof)]
+    elif name in lab.CHROMIUMS:
         args = [f"--user-data-dir={prof}", "--no-first-run", "--no-default-browser-check", "--disable-sync", "--new-window", url]
     else:
         prefs = lab.FIREFOX_PREFS | ({"privacy.resistFingerprinting": False} if name == "librewolf" else {})
@@ -344,7 +346,7 @@ def one(bid, name, kind, web, out, ready, t):
     sh(["defaults", "write", ID, "method", "-int", "1" if method == "vni" else "0"])
     sh(["defaults", "write", ID, "labGeckoProof", "-string", "none"] if cold or t[2].startswith("{NOPLACE}") else ["defaults", "delete", ID, "labGeckoProof"])
     sh(["notifyutil", "-p", "com.gtv.lab.reload"]); pick_lab(); pause(0.1)
-    if kind in ("slate", "wterm", "xterm", "wtermslow", "xtermslow") or kind.startswith("docs") or kind.removesuffix("slow") in lab.EDITORS: drv(bid, "{RIGHT}", 30); pause(0.1)
+    if kind == "slate" or kind.startswith(("wterm", "xterm", "docs")) or kind.removesuffix("slow") in lab.EDITORS: drv(bid, "{RIGHT}", 30); pause(0.1)
     if kind.startswith("docsfresh"):
         ready.unlink(missing_ok=True); web.cmd = "reload"; end = time.time() + 20
         while not ready.exists() and time.time() < end: pause(0.05)
@@ -378,7 +380,7 @@ def one(bid, name, kind, web, out, ready, t):
     r = {"browser": name, "kind": kind, "test": test, "final": got, "expect": want, "pass": ok, "raw_flash": lab.web_flash(mark)["raw_flash"], "raw_ms": raw_ms(web.timeline)}
     if web.notes: r["info"] = "; ".join(web.notes[:3])
     if composed: r["info"] = f"{composed} phím bị soạn từng từ (gạch chân)"
-    if (not ok or r["raw_ms"] > 17) and os.environ.get("XEM"):
+    if (not ok or r["raw_ms"] > 17 or os.environ.get("GHI")) and os.environ.get("XEM"):          # (GHI=1: ghi sự kiện của mọi bài)
         r["events"] = ev.read_text(encoding="utf-8").splitlines()[:int(os.environ.get("SOSK", 60))] if ev.exists() else []
         r["log"] = [l.split(" ", 1)[-1][:200] for l in log.splitlines() if "phím " in l or "session" in l or "ô web" in l][:70]
         r["seen"] = [(round(t), x[-40:]) for t, x in web.timeline][-80:]                # chữ người dùng nhìn thấy, theo mili giây của trang

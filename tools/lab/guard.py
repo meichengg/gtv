@@ -90,6 +90,8 @@ GUARDS = [
      [("*typetest*", "typetest-*")], 12),
     ("Ứng dụng khựng rồi phím tới dồn cục ở Safari và ô trong trang: dấu của cả đoạn mất, \"máy lag thì gõ dấu lại không được\" (2026-12-23)",
      [("safari*", "*burst*"), ("*forms*", "forms-burst*")], 20),
+    ("Terminal xterm.js và wterm trong WebKit (ứng dụng nhúng WKWebView, Safari): mọi từ nằm nguyên con số, hay bị gạch chân (người dùng gặp ở một ứng dụng SSH, 2026-12-31)",
+     [("safarixterm*", "wterm-*"), ("safariwterm*", "wterm-*"), ("webkitappxterm*", "wterm-*"), ("webkitappwterm*", "wterm-*")], 142),
     ("Máy nghẽn, trang cần 40–90 ms cho mỗi phím: fx.sh và xterm.js vẫn ra dấu, \"không rõ là khi cpu cao hay máy lag thì gõ dấu lại không được\" (2026-12-23)",
      [("*wtermslow*", "slowterm-*"), ("*xtermslow*", "slowterm-*")], 28),
     ("Ứng dụng bận đúng lúc chế độ hay nguồn gõ đổi: biểu tượng V mà gõ ra số (tự tìm ra 2026-12-27)",
@@ -123,7 +125,6 @@ KNOWN_LIMITS = [
     ("zenxterm*", "wterm-back-*", "xterm.js ở Gecko: quay lại terminal thì từ đầu được sửa lại một lần (chữ cuối cùng đúng)"),
     ("librewolfxterm*", "wterm-back-*", "xterm.js ở Gecko: quay lại terminal thì từ đầu được sửa lại một lần (chữ cuối cùng đúng)"),
     ("safariforms*", "forms-full-retype", "Safari: ô đã đầy (maxlength), gõ tràn rồi ⌫: từ gõ lại còn chữ thô — có từ trước 1.15.6 (Gecko: 1.17.0 sửa)"),
-    # Hàng này gõ "cha2o" không kèm dấu cách: Safari soạn từng từ ở terminal trong trang, từ chưa kết thúc thì chưa tới terminal.
     ("terminal", "*-typo", "Terminal của Apple tự xử lý ⌫, không đưa phím đó cho bộ gõ — có từ trước"),
     ("terminal·coarse", "*-typo", "Terminal của Apple tự xử lý ⌫, không đưa phím đó cho bộ gõ — có từ trước"),
     # Bộ gõ đếm các lần nhấn ấy bằng trạng thái phím, và đối chiếu với màn hình. Máy ảo chậm: đếm sót một lần mà màn hình chưa in lại xong thì không
@@ -142,8 +143,6 @@ KNOWN_LIMITS = [
     # Từ ĐẦU TIÊN ở một terminal xterm.js chưa từng gặp, 45–55 ms một phím: hai lần sửa liền nhau mà xterm.js chỉ đọc kịp một, thừa hay thiếu một chữ. Máy thật (macOS 27, Zen, 30/12/2026), cùng giờ, mỗi bản 40 lần: 1.21.0 trượt 3, bản này trượt 1.
     *[(t + "xterm*", "wterm-cold-fast", "Gecko, từ đầu tiên ở một terminal xterm.js chưa từng gặp, gõ nhanh: xterm.js có lần đọc sót một lần sửa — có từ trước") for t in ("zen", "librewolf", "firefox")],
     ("librewolfxterm*", "wterm-cold-telex-w-first", "LibreWolf che mã phím của bộ gõ: xterm.js, dòng bắt đầu bằng w kiểu Telex trông như ô thường"),
-    ("safariwterm", "wterm-user", "Safari: terminal trong trang được soạn từng từ, chữ tới terminal khi hết từ"),
-    ("safariwterm*", "wterm-last-*", "Safari: terminal trong trang được soạn từng từ, chữ tới terminal khi hết từ"),
     # macOS 27 đổi sang bàn phím U.S. khi ô mật khẩu của Safari được focus. GTV tự chọn lại mình được sau đó, nhưng Safari không gắn bộ gõ vào ô đang gõ cho tới khi ô ấy mất focus rồi có lại
     # (IME Lab 51956276074: không có activateServer nào). Chỉ bộ gõ nằm trong /Library/Input Methods mới được ở lại suốt (đo 2026-12-22: 1.15.4 cũng vậy).
     ("safari*pass*", "pass-*then-text", "Safari: sau ô mật khẩu, macOS giữ bàn phím U.S. tới khi rời trang — với mọi bộ gõ cài trong thư mục người dùng"),
