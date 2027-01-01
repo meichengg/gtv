@@ -8,7 +8,11 @@ import XCTest
 final class KitPage: TextClient {
     /// `drawn`: trang tự vẽ chữ, `sink`: trang chuyển phím cho một máy khác (Guacamole) — cả hai chặn phím và làm trống ô như wterm, mà ký tự xoá thì chúng coi là chữ. Ô của `drawn` đi theo con trỏ (chữ rộng hẹp khác nhau), của `sink` thì nằm yên.
     /// `filter`: ô chỉ nhận chữ số mà chỉ lọc ở phím bấm (`onkeypress`), chữ của bộ gõ thì vẫn vào.
-    enum Kind: String, CaseIterable { case xterm, wterm, plain, digits, filter, short, slate, drawn, sink }
+    /// `mirror`: CodeMirror 5 — ô khuất giữ chữ gõ từ lần trước nó bị làm trống; trang nhìn những gì đổi trong đó rồi sửa tài liệu (`doc`) theo; ⌫ và mũi tên thì nó làm ngay ở keydown rồi làm trống ô. `code`: Monaco — ô khuất chép lại dòng đang gõ, ⌫ cũng vậy;
+    /// soạn đè lên một vùng thì chữ cũ của vùng ấy vẫn còn trong tài liệu.
+    /// `keyed`: trình soạn giữ đủ chữ trong ô mà tự làm ⌫ ở keydown, kể cả khi bộ gõ đã nhận phím ấy (CodeMirror 6): bộ gõ bỏ chữ cuối nữa thì mất hai chữ.
+    /// `trainer`: trang luyện gõ (Monkeytype) — huỷ mọi lần chèn đè lên một vùng, chỉ phần soạn là nó không huỷ được; hết từ (dấu cách) thì nó đặt lại ô về đúng một dấu cách.
+    enum Kind: String, CaseIterable { case xterm, wterm, plain, digits, filter, short, slate, drawn, sink, mirror, code, trainer, keyed }
     let session = Session(); private(set) var kind: Kind
     /// Con trỏ sang một ô khác cùng trang mà bộ gõ không được báo gì.
     /// `height`: chiều cao một dòng của ô ấy; nil: ô thường 19, ô ẩn của terminal 12 (đo ở WKWebView).
@@ -16,6 +20,7 @@ final class KitPage: TextClient {
         done.append(self.text); kind = to
         origin.x += dx; origin.y += dy; (cursor, stand) = (0, 0); origin.height = height ?? (level ? 18 : terminal ? 12 : 19)
         (line, right, box, caret) = ([], 0, Array(text.utf16), text.utf16.count); (seen, pressed, composing, sending) = (false, false, false, false)
+        (doc, docAt, polled) = (Array(text), text.count, box)
         if to == .slate, text.isEmpty { (box, caret) = ([0xFEFF], 1) }
     }
     var done: [String] = []
@@ -35,7 +40,7 @@ final class KitPage: TextClient {
     /// wterm thật (fx.sh, đo ở lab): phím thường không dời ô, chỉ lúc nhận chữ của bộ gõ ô mới sang chỗ con trỏ đang đứng.
     private var stand = 0
     private var scrolled: Double { if terminal, case let .streams(every) = screen { return 20 * ((clock / every).rounded(.down).truncatingRemainder(dividingBy: 3)) }; return 0 }
-    var kitPlace: KitPlace? { ask { [unowned self] in now < blackout ? nil : (origin.x + (kind == .drawn ? drawnWidth : terminal && kind != .sink ? cell * Double(follows ? cursor : stand) : 0), origin.y + scrolled, origin.height) } }
+    var kitPlace: KitPlace? { ask { [unowned self] in now < blackout ? nil : (origin.x + (covered ? 9 * Double(docAt) + boxScroll : kind == .drawn ? drawnWidth : terminal && kind != .sink ? cell * Double(follows ? cursor : stand) : 0), origin.y + scrolled, origin.height) } }
     private var drawnWidth: Double { line.dropLast(right).reduce(0) { $0 + ("iljtfrI .,".contains($1) ? 4.0 : "mwMW".contains($1) ? 13 : $1 == "\u{7F}" ? 0 : $1.isUppercase ? 11 : 8.9) } }
     var options = EngineOptions(), now = 100.0
     /// Mỗi việc trang làm hết chừng này; phím được giữ xuống chừng này.
@@ -52,11 +57,39 @@ final class KitPage: TextClient {
     private var seen = false, pressed = false, composing = false, sending = false, start = 0, end = 0, mark: Range<Int>?
     var stall: (at: Double, for: Double)?
 
-    init(_ kind: Kind, _ m: InputMethod = .vni) { self.kind = kind; options.method = m; if kind == .slate { (box, caret) = ([0xFEFF], 1) }; origin.height = terminal ? 12 : 19 }
+    init(_ kind: Kind, _ m: InputMethod = .vni) { self.kind = kind; options.method = m; if kind == .slate { (box, caret) = ([0xFEFF], 1) }; if kind == .trainer { (box, caret) = ([0x20], 1) }; origin.height = terminal ? 12 : 19 }
+    /// Trình soạn mã: chữ trang tự vẽ, chỗ con trỏ của nó, và thứ trang thấy trong ô khuất lần gần nhất.
+    private var doc: [Character] = [], docAt = 0, polled: [UInt16] = []
+    var covered: Bool { kind == .mirror || kind == .code }
+    /// CodeMirror 5 thật (W3Schools trong ứng dụng WebKit, đo qua bộ gõ 02/01/2027, mỗi chữ 9 điểm): ô khuất hẹp 3 điểm nên trình duyệt cuộn nó theo chữ — con trỏ đứng đúng chỗ của trang từ lần đổi thứ hai trong ô; lần đầu tiên sau khi ô bị làm trống thì nó vọt
+    /// thêm một bề rộng ("tuye": 240 240 249 258 ở chỗ phải là 231 240 249 258); ô đang trống thì còn lùi lại đúng đoạn đã cuộn. `settled`: không thấy được điều ấy (trang cuộn kịp ngay từ chữ đầu).
+    private var boxScroll: Double { kind != .mirror || settled ? 0 : box.isEmpty ? min(0, 1 - 9 * Double(lastRun)) : changes == 1 ? 9 : 0 }
+    private var changes = 0, lastRun = 0
+    var settled = false
+    private func poll() {
+        guard covered else { return }
+        let same = zip(box, polled).prefix { $0 == $1 }.count, gone = String(decoding: polled[same...], as: UTF16.self).count, new = Array(String(decoding: box[same...], as: UTF16.self))
+        doc.removeSubrange(max(0, docAt - gone)..<docAt); docAt = max(0, docAt - gone)
+        doc.insert(contentsOf: new, at: docAt); docAt += new.count
+        if polled != box { changes += 1 }
+        polled = box
+    }
+    private func act(_ c: Character) {
+        switch c {
+        case "⌫": if docAt > 0 { docAt -= 1; doc.remove(at: docAt) }
+        case Session.leftArrow: docAt = max(0, docAt - 1)
+        case Session.rightArrow: docAt = min(doc.count, docAt + 1)
+        default: sent.append(String(doc)); (doc, docAt) = ([], 0)
+        }
+        (lastRun, changes) = (box.count, 0)
+        box = kind == .mirror ? [] : Array(String(doc[..<docAt]).utf16)
+        (caret, polled) = (box.count, box)
+    }
+    func kitHit(before at: Int) -> Int? { ask { [unowned self] in kind == .mirror ? 0 : kind == .code ? at + 1 : at - 1 } }
     var terminal: Bool { kind == .xterm || empties }
     /// Nhận phím ngay ở keydown và làm trống ô sau mọi chữ của bộ gõ.
     var empties: Bool { kind == .wterm || kind == .drawn || kind == .sink }
-    var text: String { terminal ? String(line) : String(decoding: box, as: UTF16.self).replacingOccurrences(of: "\u{FEFF}", with: "") }
+    var text: String { covered ? String(doc) : terminal ? String(line) : String(decoding: box, as: UTF16.self).replacingOccurrences(of: "\u{FEFF}", with: "") }
 
     // MARK: dòng thời gian
     private func next() -> Int { order += 1; return order }
@@ -126,6 +159,7 @@ final class KitPage: TextClient {
     func replaceText(location: Int, length: Int, with t: String) {
         post { [unowned self] in
             guard location + length <= box.count else { return }
+            if kind == .trainer, length > 0 { caret = box.count; note(); return }
             let old = box
             box.removeSubrange(location..<location + length); caret = location
             if !put(t) { box = old; caret = min(location + length, box.count) }
@@ -150,6 +184,10 @@ final class KitPage: TextClient {
             switch kind {
             case .xterm: composing = true; if put(shown) { mark = (caret - shown.utf16.count)..<caret }; later(Self.soon) { [unowned self] in end = box.count }
             case .wterm, .drawn, .sink: composing = true; _ = put(shown); mark = 0..<box.count
+            case .code where length > 0:
+                // (Trang bỏ qua vùng thay: chữ cũ vẫn đứng đó, chữ soạn nằm sau nó.)
+                box = Array(String(doc[..<docAt]).utf16); caret = box.count; polled = box
+                if put(shown) { mark = (caret - shown.utf16.count)..<caret }
             default: if put(shown) { mark = (caret - shown.utf16.count)..<caret }
             }
         }
@@ -160,6 +198,7 @@ final class KitPage: TextClient {
             switch kind {
             case .xterm: composing = false; sending = true; let s = start; later(Self.soon) { [unowned self] in if sending { sending = false; data(String(decoding: box[min(s, box.count)...], as: UTF16.self)) } }
             case .wterm, .drawn, .sink: composing = false; (box, caret) = ([], 0); data(t); stand = cursor
+            case .mirror, .code: poll(); note()
             default: break
             }
         }
@@ -177,6 +216,7 @@ final class KitPage: TextClient {
     private func input(_ t: String) {
         if kind == .xterm, !seen, !pressed { data(t) }
         if empties { let v = String(decoding: box, as: UTF16.self); (box, caret) = ([], 0); data(v); stand = cursor }
+        poll()
         note()
     }
     /// Chuỗi tới chương trình đang chạy trong terminal: một dòng lệnh.
@@ -216,13 +256,18 @@ final class KitPage: TextClient {
         case .wterm, .drawn, .sink:
             if taken { return }
             switch c { case "⌫": data("\u{7F}", back: true); case Session.leftArrow: right = min(line.count, right + 1); case Session.rightArrow: right = max(0, right - 1); default: data(String(c)) }
-        default:
+        case .mirror, .code:
             if taken { return }
+            if "⌫\r".contains(c) || c == Session.leftArrow || c == Session.rightArrow { act(c) } else { put(String(c)); poll() }
+            note()
+        default:
+            if taken, kind != .keyed || c != "⌫" { return }
             switch c {
             case "⌫": if caret > 0 { box.remove(at: caret - 1); caret -= 1 }; if kind == .slate, box.isEmpty { (box, caret) = ([0xFEFF], 1) }
             case Session.leftArrow: caret = max(0, caret - 1)
             case Session.rightArrow: caret = min(box.count, caret + 1)
             case "\r": sent.append(text); (box, caret) = kind == .slate ? ([0xFEFF], 1) : ([], 0)
+            case " " where kind == .trainer: sent.append(String(text.dropFirst())); (box, caret) = ([0x20], 1)
             case _ where kind == .filter && !c.isNumber: break
             default: put(String(c))
             }
@@ -346,6 +391,43 @@ final class WebKitTerminalTests: XCTestCase {
         } } } }
     }
 
+    /// Rời terminal (sang ứng dụng khác, hay bấm chuột ngay trong nó) rồi quay lại: ô ẩn của nó còn đứng đúng chỗ tay đã nghỉ, nên từ đầu tiên — viết hoa chữ đầu, viết hoa cả từ — có dấu ngay ở phím dấu, như mọi từ khác, và không con số nào lộ ra.
+    func testBackAtTheSamePlace() {
+        for kind in [KitPage.Kind.xterm, .wterm] { for known in [true, false] { for clicked in [true, false] { for step in [160.0, 95, 60] { for (cost, held) in [(0.0004, 0.03), (0.004, 0.08), (0.004, 0.13)] {
+            for (m, keys, want) in [(InputMethod.vni, "D9a6y la2 cha2o ", "Đây là chào "), (.vni, "U7u tie6n ", "Ưu tiên "), (.vni, "O73 d9a6y ", "Ở đây "), (.vni, "VIE65T NAM O73 D9A6Y ", "VIỆT NAM Ở ĐÂY "), (.telex, "DDAAY LAF ", "ĐÂY LÀ "), (.telex, "Waf ddi ", "Ừa đi "), (.vni, "d9a38ng ca61p ", "đẳng cấp "), (.vni, "A⌫D9i", "Đi")] {
+                let p = KitPage(kind, m); p.cost = cost; p.held = held; p.kitKnownApp = known
+                let first = m == .vni ? "cd ca61p d9o65 " : "cd caaps ddooj "
+                p.type(first, ms: step)
+                XCTAssertEqual(p.text, "cd cấp độ ")
+                for turn in 1...2 {
+                    if clicked { p.session.fieldChanged(clicked: true) } else { p.blur(); p.session.fieldChanged() }
+                    p.wait(300)
+                    let before = p.rawFor, line = p.text
+                    p.type(keys, ms: step)
+                    XCTAssertEqual(p.text, line + want, "\(kind) \(m) \(keys) lần \(turn), mỗi \(step) ms, trang \(cost), giữ phím \(held), đã biết \(known), bấm chuột \(clicked)")
+                    XCTAssertTrue(p.rawFor - before < 3, "con số lộ ra \(Int(p.rawFor - before)) ms: \(kind) \(keys) lần \(turn), mỗi \(step) ms, bấm chuột \(clicked)")
+                    // (Từng phím một: dòng lệnh không lúc nào có chữ hoa còn thiếu dấu mà phím dấu của nó đã bấm.)
+                    if m == .vni, keys.hasPrefix("VIE65T") { XCTAssertFalse(p.raw.contains("VIET"), "\(kind) lần \(turn): \(p.raw.suffix(200))") }
+                }
+            }
+        } } } } }
+    }
+
+    /// Cũng lúc ấy mà con trỏ thật ra đã sang một ô thường — cùng cột, cùng hàng, cao bằng ô ẩn của terminal, mà không đúng chỗ ấy —: không ký tự xoá nào được vào đó, và từ viết hoa vẫn có dấu như mọi khi.
+    func testAPlainFieldNearTheRestingPlace() {
+        for clicked in [true, false] { for level in [true, false] { for (dx, dy) in [(0.0, -160.0), (0, -17), (0, 20), (-9, 0), (14, 0), (200, 0), (3, 2)] { for to in [KitPage.Kind.plain, .slate] { for step in [140.0, 60] {
+            for (keys, want) in [("D9a6y la2 cha2o ", "Đây là chào "), ("VIE65T NAM ", "VIỆT NAM "), ("O73 d9a6y", "Ở đây")] {
+                let p = KitPage(.xterm, .vni); p.level = level; p.kitKnownApp = true
+                p.type("cd ca61p ", ms: step); p.type("{1500}d9o65 ", ms: step)
+                p.go(to, dx: 9 * 7 + dx, dy: dy, height: level ? 18 : 12)               // (ô ẩn đang đứng ở cột 7)
+                p.session.fieldChanged(clicked: clicked); p.wait(300)
+                p.type(keys, ms: step)
+                XCTAssertEqual(p.text, want, "\(to) \(keys) mỗi \(step) ms, lệch \(dx), \(dy), bấm chuột \(clicked), cao bằng nhau \(level)")
+                XCTAssertFalse(p.box.contains(0x7F), "\(to) \(keys) lệch \(dx), \(dy)")
+            }
+        } } } } }
+    }
+
     /// Nghỉ giữa từ, trang khựng, ⏎ ngay sau từ tiếng Anh, dòng thứ hai, sửa giữa dòng.
     func testPausesStallsAndLines() {
         var runs = 0
@@ -449,14 +531,15 @@ final class WebKitTerminalTests: XCTestCase {
 
     /// Trong khoảng chưa chắc ấy có một phím bộ gõ không thấy: không còn biết trên dòng lệnh có gì, nên không trả nợ gì nữa — và không xoá nhầm chữ nào.
     func testAMissedKeyEndsTheOwedStretch() {
-        for step in [140.0, 95, 70] { for gap in [KeyGap.interrupted, .bypassed] {
+        for step in [140.0, 95, 70] { for gap in [KeyGap.interrupted, .bypassed] { for moved in [true, false] {
             let p = KitPage(.xterm, .vni); p.kitKnownApp = true
             p.type("ls ", ms: step)
             _ = p.session.handle(.other, p, options: p.options, forceMarked: false)
+            if moved { p.origin.y += 24 }                // (ô không còn đứng chỗ tay đã nghỉ: chưa chắc là nó. Còn đứng đó thì "A1" có dấu ngay, không có gì phải nợ.)
             p.type("A1", ms: step)
             p.unseen("x"); p.wait(step); p.press(" ", gap: gap); p.type("d9i ", ms: step)
-            XCTAssertEqual(p.text, "ls Ax đi ", "mỗi \(step) ms, \(gap)")
-        } }
+            XCTAssertEqual(p.text, moved ? "ls Ax đi " : "ls Áx đi ", "mỗi \(step) ms, \(gap), ô dời chỗ \(moved)")
+        } } }
     }
 
     /// Màn hình cuộn hơn một dòng trong lúc nghỉ tay (chương trình in thêm): vẫn là terminal ấy, con số không lộ ra ở từ kế tiếp, dù máy chủ ở xa.
@@ -608,6 +691,61 @@ final class WebKitTerminalTests: XCTestCase {
             }
         } } } }
         print("terminal ở xa: \(runs) lượt, từ đầu tiên chưa có dấu ở \(first)")
+    }
+
+    /// Trình soạn mã tự vẽ chữ, ô nhận chữ thì khuất (CodeMirror 5 ở HackMD, W3Schools; Monaco): ⌫ giữa từ rồi sửa dấu, từ mở đầu bằng chữ hoa ở ứng dụng cũng có terminal cao đúng như ô ấy.
+    func testCoveredEditors() {
+        for kind in [KitPage.Kind.mirror, .code] { for known in [false, true] { for step in [140.0, 95, 60] { for (cost, held) in [(0.0004, 0.03), (0.004, 0.08), (0.008, 0.13)] {
+            for (m, keys, want) in [(InputMethod.vni, "tuye65t⌫⌫3 d9o61i⌫n ", "tủy đốn "), (.vni, "xin cha2o⌫⌫a1i ", "xin chái "), (.vni, "d9a38ng ⌫⌫⌫m ca61p", "đẳm cấp"), (.vni, "ca61p ⌫5 ", "cập "), (.vni, "U72 nhi3 D9a6y ", "Ừ nhỉ Đây "), (.vni, "tu TUYE65T⌫⌫3 ", "tu TỦY "),
+                                    (.telex, "tuyeetj⌫⌫r ddoosi⌫n ", "tủy đốn "), (.telex, "nhuw⌫⌫⌫tooi ", "tôi "), (.vni, "a1⌫o6 ", "ô "), (.vni, "foo(⌫ ba5n ", "foo bạn "),
+                                    (.vni, "Tuye65t⌫⌫3 ", "Tủy "), (.telex, "Tuyeetj⌫⌫r ", "Tủy "), (.vni, "D9a6u⌫y ", "Đây "), (.vni, "TUYE65T⌫⌫3 ", "TỦY ")] {
+                let p = KitPage(kind, m); p.cost = cost; p.held = held; p.kitKnownApp = known; p.origin.height = known ? 12 : 17
+                p.type(keys, ms: step)
+                XCTAssertEqual(p.text, want, "\(kind) \(m) \(keys) mỗi \(step) ms, trang \(cost), giữ phím \(held), đã biết \(known)")
+                // Dòng thứ hai, sau một lần ⏎ hay ← làm trống ô: vẫn nhận ra.
+                for (lead, left) in [("ra ma(\r", ""), ("xin ca \(Session.leftArrow)", "xin ca")] where kind == .mirror && !known {
+                    let q = KitPage(kind, m); q.cost = cost; q.held = held; q.origin.height = 17
+                    q.type("ta muoi⌫5 ".filter { m == .vni || $0 != "5" } + lead, ms: step); q.type(keys, ms: step)
+                    XCTAssertTrue(q.text.contains(want.dropLast(want.hasSuffix(" ") ? 1 : 0)), "\(m) \(lead.debugDescription) \(keys) mỗi \(step) ms, trang \(cost), giữ phím \(held): \(q.text) \(left)")
+                }
+                // Chưa có phím ⌫ nào để biết trang là gì, mà ô đã bị làm trống mấy lần: ⌫ đầu tiên vẫn đúng. (W3Schools thật, 02/01/2027: "tuy3".)
+                for lead in ["ta moi\r", "xin ca \(Session.leftArrow)", "mot dong\rhai ba\rbo", "foo \(Session.leftArrow)\(Session.leftArrow)"] where kind == .mirror {
+                    let q = KitPage(kind, m); q.cost = cost; q.held = held; q.kitKnownApp = known; q.origin.height = known ? 12 : 17
+                    q.type(lead, ms: step); if lead.hasSuffix("bo") { q.type(Session.leftArrow.description, ms: step) }
+                    q.type(keys, ms: step)
+                    XCTAssertTrue(q.text.contains(want.dropLast(want.hasSuffix(" ") ? 1 : 0)), "\(m) \(lead.debugDescription) \(keys) mỗi \(step) ms, trang \(cost), giữ phím \(held), đã biết \(known): \(q.text)")
+                }
+                XCTAssertFalse(p.raw.contains("\u{7F}"), "\(kind) \(keys)")
+            }
+        } } } }
+    }
+
+    /// Trình soạn tự làm ⌫ ở keydown: bộ gõ không bao giờ được tự bỏ chữ cuối ở đó, dù ô vừa trống trơn sau một phím ⌫ (ô kế tiếp của sổ tay mã, trang tự xoá ô), hay chữ đầu tiên vừa đẩy con trỏ đi xa (ô bảng tính chạy tới).
+    func testEditorsThatDeleteByThemselves() {
+        for step in [180.0, 95, 60] { for (cost, held) in [(0.0004, 0.03), (0.002, 0.08), (0.006, 0.05)] { for (gap, rest) in [(60.0, 100.0), (400, 700), (900, 300)] { for jump in [0.0, 17, 24] {
+            for (m, first, keys, want) in [(InputMethod.vni, "ban5h⌫", "Nay cu3ak⌫", "Nay của"), (.vni, "d9ir⌫", "d9i ban5r⌫ nhe1", "đi bạn nhé"), (.telex, "chaof bans⌫", "ddi choiw⌫", "đi chơ"), (.vni, "tuye65t⌫", "tuye65t⌫⌫3 a", "tủy a")] {
+                let p = KitPage(.keyed, m); p.cost = cost; p.held = held; p.origin.height = 17
+                p.type(first, ms: step); p.wait(gap); p.go(.keyed, dx: jump, dy: 0, height: 17); p.wait(rest)
+                p.type(keys, ms: step)
+                XCTAssertEqual(p.text, want, "\(m) \(first) rồi \(keys) mỗi \(step) ms, trang \(cost), giữ phím \(held), nghỉ \(gap) + \(rest), nhảy \(jump)")
+            }
+        } } } }
+    }
+
+    /// Trang luyện gõ chặn mọi lần thay: dấu vẫn phải vào, và sau lần đầu thì vào ngay ở phím dấu.
+    func testAPageThatRefusesReplacements() {
+        for known in [false, true] { for step in [160.0, 95, 60, 40] { for (cost, held) in [(0.0004, 0.03), (0.004, 0.08), (0.008, 0.13)] {
+            for (m, keys, want) in [(InputMethod.vni, "d9a38ng ca61p tuye65t d9o61i ", "đẳng cấp tuyệt đối"), (.vni, "d9i ho5c ve62 nha2 a1 o6 ", "đi học về nhà á ô"), (.telex, "ddawngr caaps tuyeetj ddoois ", "đẳng cấp tuyệt đối"), (.vni, "D9a6y la2 Vie65t Nam ", "Đây là Việt Nam"),
+                                    (.telex, "uwowc tieengs user class ", "ươc tiếng user class"), (.vni, "tuye65t⌫⌫3 ngu7o7i2 ", "tủy người")] {
+                let p = KitPage(.trainer, m); p.cost = cost; p.held = held; p.kitKnownApp = known
+                p.type(keys, ms: step)
+                XCTAssertEqual(p.sent.joined(separator: " "), want, "\(m) \(keys) mỗi \(step) ms, trang \(cost), giữ phím \(held), đã biết \(known)")
+            }
+            // Gõ xong phím dấu rồi dừng tay: dấu tự vào, không đợi phím kế tiếp.
+            let p = KitPage(.trainer, .vni); p.cost = cost; p.held = held
+            p.type("cha2", ms: step)
+            XCTAssertEqual(p.text, " chà", "mỗi \(step) ms")
+        } } }
     }
 
     /// Ô thường của WebKit: không bao giờ bị coi là terminal, không ký tự xoá nào vào ô.
