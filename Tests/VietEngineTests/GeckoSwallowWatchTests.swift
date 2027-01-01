@@ -1036,6 +1036,8 @@ final class GeckoPage: TextClient {
         if watch.probing { editsWhileComposing += 1 }
         commitProbeBeforeEdit()
         if inKey, !composedInKey {
+            // (Gecko thật bỏ cả chuỗi, trang nhận phím vừa bấm: mọi dấu thành con số — Firefox ở IME Lab 53109990411.)
+            if let first = t.unicodeScalars.first, first.value < 0x20 || first.value == 0x7F, plainInKey.isEmpty { XCTFail("Gecko: chuỗi đưa trong phím mở đầu bằng ký tự điều khiển: \(t.debugDescription)") }
             plainInKey += t
             let atKeydown = keydownCarries(t)
             sendsInKey += 1
