@@ -322,6 +322,7 @@ public final class KeyField: TextClient {
     public func text(location: Int, length: Int) -> String? { nil }
     public func replaceText(location: Int, length: Int, with text: String) {}
     public func setMarkedText(_ text: String) {}
+    public func kitHit(before caret: Int) -> Int? { nil }
     public func replaceComposed(location: Int, length: Int, with text: String, hidden: Bool) { replaceText(location: location, length: length, with: text) }        // (đường phím không bao giờ ở một ô WebKit)
     public func replaceViaMarkedText(location: Int, length: Int, with text: String) {}
 
