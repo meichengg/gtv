@@ -6,4 +6,5 @@ extension TextClient {
     func replaceComposed(location: Int, length: Int, with text: String, hidden: Bool) {
         if length == 0 { insertText(text) } else { replaceText(location: location, length: length, with: text) }
     }
+    func kitHit(before caret: Int) -> Int? { caret - 1 }
 }
