@@ -403,6 +403,7 @@ private final class ClientAdapter: TextClient {
     /// Còn lại là "ô thường". Phím ĐẦU của từ đã phải sửa (`typedBefore` false): chưa ký tự nào của từ vào ô — con trỏ đứng yên không
     /// nói gì.
     private func swallowAnswer(atWordStart: Bool, typedBefore: Bool) -> Bool? {
+        if enteredTerminal, !swallow.keepsText { return true }
         if atWordStart { return webCrowdedTerminal || swallow.window ? true : swallow.plausible || swallowCaretHidden ? nil : false }     // (`plausible`: kể cả `hasOwnMarks`)
         var answer = swallow.verdict(typedBefore: typedBefore, caretUnmoved: swallowUnmoved || swallowCaretHidden || heldReleasedAt == keySerial)
         if answer != true, typedBefore, given.isEmpty, swallow.landable(caretUnmoved: swallowStill && !swallowCaretHidden), let landed = landingSwallowed() { answer = landed }
@@ -616,7 +617,13 @@ private final class ClientAdapter: TextClient {
     private var currentPressedAt = -Double.infinity
     /// Các phím đang tới dồn một cục, phím sau đang đứng ngay sau phím này: nó tới trễ và sát ngay sau phím trước, hay ứng dụng vừa đứng hình — nó trễ hơn hẳn phím trước, lâu tới mức ở nhịp
     /// đang gõ thì phím sau đã được bấm rồi. Máy chỉ chậm đều (phím nào cũng trễ như nhau, cách nhau như lúc bấm) thì không phải.
+    /// (macOS 27 cho bộ gõ giờ của phím là lúc phím TỚI bộ gõ, không phải lúc bấm — đo 01/01/2027: trang thấy phím trễ 115 ms, bộ gõ thấy 0,7 —: ở đó phím nào cũng "không trễ".)
     private(set) var keysCrowd = false
+    /// Phím này tới sát ngay sau phím trước — hay ngay sau khi bộ gõ chờ xong ở phím trước (`waitedUntil`), lúc nó đã đứng đợi sẵn —: dồn cục thật, hay chỉ là gõ rất nhanh.
+    private var keysClose = false, waitedUntil = -Double.infinity
+    /// ⏎ vừa đi tới một terminal xterm.js đã biết chắc, và từ đó phím nào cũng tới sát ngay sau phím trước: cả cục ấy vẫn là của nó, dù nó vừa làm trống ô ẩn nên không còn gì để nhận ra — chương trình nào đưa được focus đi chỗ khác cũng phải đợi ⏎ ấy tới nơi đã.
+    /// (Tới 1.23.0 từ đầu dòng mới trong cục phím dồn hay nằm nguyên con số: "⏎sang1" — bộ mô phỏng 01/01/2027.)
+    var enteredTerminal = false
     private var arrivedAt = -Double.infinity, arrivedLate = 0.0
     private var pressGaps: [Double] = []
     private static let crowdGap = 0.035, crowdLate = 0.02, crowdJump = 0.03, quickestTyping = 0.045
@@ -624,6 +631,8 @@ private final class ClientAdapter: TextClient {
         let now = ProcessInfo.processInfo.systemUptime, late = now - event.timestamp
         let pace = max(Self.quickestTyping, (pressGaps.min() ?? 0.1) * 0.8)
         keysCrowd = (0..<30).contains(late) && ((late > Self.crowdLate && now - arrivedAt < Self.crowdGap) || (late > pace && late - arrivedLate > Self.crowdJump))
+        keysClose = now - arrivedAt < Self.crowdGap || now - waitedUntil < Self.crowdLate
+        if !keysClose { enteredTerminal = false }
         (arrivedAt, arrivedLate) = (now, late)
         if currentPressedAt.isFinite, !event.isARepeat { pressGaps = Array((pressGaps + [event.timestamp - currentPressedAt]).suffix(5)) }
         let pointer = NSEvent.mouseLocation
@@ -1111,6 +1120,15 @@ private final class ClientAdapter: TextClient {
         _ = client?.attributes(forCharacterIndex: 0, lineHeightRectangle: &line)
         return line.height > 0 ? (Double(line.minX), Double(line.minY), Double(line.height)) : nil
     }
+    func kitHit(before caret: Int) -> Int? {
+        guard let client else { return nil }
+        var line = NSRect.zero
+        _ = client.attributes(forCharacterIndex: caret, lineHeightRectangle: &line)
+        guard line.height > 0 else { return nil }
+        var inMarked: ObjCBool = false
+        let hit = client.characterIndex(for: NSPoint(x: line.minX - 3, y: line.midY), tracking: kIMKNearestBoundaryMode, inMarkedRange: &inMarked)
+        return hit == NSNotFound ? 0 : hit
+    }
     func replaceComposed(location: Int, length: Int, with text: String, hidden: Bool) {
         remembered = nil
         let shown = hidden ? "\u{200B}" : text
@@ -1381,46 +1399,55 @@ private final class ClientAdapter: TextClient {
     private var slowLandings = 0
     /// Hai khung hình ở 60 Hz.
     private static let frameHold = 0.034
+    /// Sau một phím Chromium hoãn mọi hẹn giờ của trang tới khung hình kế tiếp, nhưng không quá 50 ms kể từ lúc trang xử lý xong phím cuối (main_thread_scheduler: `kDiscreteInputResponseDeadline`). Qua lúc ấy, trang còn trả lời thêm một câu thì mọi hẹn giờ
+    /// tới hạn trước câu ấy đã chạy: các việc cùng hàng được làm theo thứ tự.
+    private static let timerHold = 0.052
 
     /// Phím tới sau một lần bộ gõ đưa chữ vào terminal vẽ trong trang: chờ chữ ấy tới nơi đã. xterm.js đọc nó một nhịp (setTimeout 0) SAU phím, mà phím thường
     /// thì nó gửi đi ngay: chữ của phím sau đi trước chuỗi sửa, hoặc hai lần sửa bị gộp và mất hẳn một ("dẳng", "tuờng" — IME Lab 51430871350).
     ///
     /// Trang tự khựng lúc nào cũng được, nên thời gian không thôi thì không nói lên gì: VS Code sau 1,2 giây đứng hình mất hơn 50 ms mới đọc tới chuỗi ấy (IME Lab 51461612997); ở Helium một lần
     /// khựng 130 ms giữa hai phím gõ nhịp thường cũng đủ cho "o" vượt lên trước ("chaà" — 51473868428). Trước hết phải có câu trả lời của trang đứng sau mọi phím đã gửi (`PageQueue`) — trang rảnh
-    /// thì câu hỏi trong khoảng nghỉ đã được trả lời xong từ lâu (`chunkSent`) — rồi qua thêm một khung hình (`frameHold`), lúc các hẹn giờ của trang được chạy. Phím dồn cục thì không gửi chuỗi
-    /// nào giữa cục cả (`keysCrowd`).
-    func letChunkLand() {
-        let now = ProcessInfo.processInfo.systemUptime
-        guard let chunk, now - chunk.at < 2, now >= chunkRestUntil, canSettle, swallowWatching, !swallow.keepsText, let client, let line = lastLine else { return }
+    /// thì câu hỏi trong khoảng nghỉ đã được trả lời xong từ lâu (`chunkSent`) — rồi qua thêm một khung hình (`frameHold`), lúc các hẹn giờ của trang được chạy. Phím tới dồn cục thì chờ đủ hạn của trình duyệt (`timerHold`).
+    /// true: không còn chuỗi nào trên đường. false: trang đang đứng hình, không chờ được — đang dồn cục thì các phím đi nguyên văn, hết cục mới sửa (`SwallowedKeysWatch.crowded`).
+    /// (Tới 1.23.0 cục phím nào cũng đi nguyên văn như vậy, nên con số hiện ra tới lúc hết cục: trung bình 49 ms mỗi lần máy khựng ở bộ mô phỏng, có khi hơn 300.)
+    func letChunkLand() -> Bool {
+        let now = ProcessInfo.processInfo.systemUptime, close = keysCrowd || keysClose
+        guard let chunk, now - chunk.at < 2, canSettle, swallowWatching, !swallow.keepsText, let client, let line = lastLine else { return true }
+        guard now >= chunkRestUntil else { return false }
         self.chunk = nil
-        if readsInOrder { return }
+        if readsInOrder { return true }
         // Trang trả lời hết rồi cũng mới là đã NHẬN chuỗi ấy: hẹn giờ đọc nó còn bị trình duyệt hoãn tới khung hình kế tiếp, mà câu hỏi của bộ gõ thì không (đo trên trang thật: năm câu trả
         // lời trong 10 ms, hẹn giờ chạy 20–60 ms sau phím — IME Lab 51531591198). Gõ nhịp thường thì khoảng ấy đã qua từ lâu.
         func frame(after read: Double) {
-            let left = read + Self.frameHold - ProcessInfo.processInfo.systemUptime
+            let left = read + (close ? Self.timerHold : Self.frameHold) - ProcessInfo.processInfo.systemUptime
             if left > 0 { pause(left) }
+            if close { _ = answers() }
+            if left > 0 || asks > 0 { waitedUntil = ProcessInfo.processInfo.systemUptime }
         }
-        if webSettledAll, settledKey == chunk.key {
-            frame(after: settledAllAt)
-            return
-        }
-        var asks = 0
+        var asks = 0, landed = false
         func answers() -> Bool {
             asks += 1
             var inMarked: ObjCBool = false
             return client.characterIndex(for: NSPoint(x: line.midX, y: line.midY), tracking: kIMKNearestBoundaryMode, inMarkedRange: &inMarked) != NSNotFound
+        }
+        if webSettledAll, settledKey == chunk.key {
+            frame(after: settledAllAt)
+            return true
         }
         while true {
             let asked = ProcessInfo.processInfo.systemUptime
             guard asked - now < Self.behindAnswer, answers() else { break }
             guard pageQueue.answered(asked: asked, at: ProcessInfo.processInfo.systemUptime, strict: true) else { continue }
             frame(after: ProcessInfo.processInfo.systemUptime)
+            landed = true
             break
         }
         let done = ProcessInfo.processInfo.systemUptime
         DebugLog.write("ô web: chờ trang đọc chuỗi vừa đưa (\(Int((now - chunk.at) * 1000)) ms trước): \(asks) câu, \(Int((done - now) * 10000)) × 0,1 ms")
         slowLandings = done - now > Self.behindAnswer ? slowLandings + 1 : 0
         if slowLandings > 1 { (chunkRestUntil, slowLandings) = (done + 1, 0) }
+        return landed
     }
     /// Trang đứng hình lâu hơn thế thì thôi chờ nó.
     private static let behindAnswer = 0.25
@@ -2625,8 +2652,8 @@ final class GTVInputController: IMKInputController {
             }
         }
         if swallowWatching {
-            adapter.swallow.crowded = adapter.keysCrowd && !adapter.readsInOrder && !adapter.webIsWindow
-            adapter.letChunkLand()
+            let landed = adapter.letChunkLand()
+            adapter.swallow.crowded = adapter.keysCrowd && !landed && !adapter.readsInOrder && !adapter.webIsWindow
             swallowRecheck &+= 1            // lần xem lại đang hẹn (nếu có) là của phím trước
             adapter.inSwallowKey = true
             beginSwallowKey(event, unseen: gap == .interrupted || gap == .bypassed)
@@ -2657,7 +2684,8 @@ final class GTVInputController: IMKInputController {
             if adapter.swallow.plausible || adapter.swallowCaretHidden, !session.webTerminal { session.recheckWebTerminal() }
             // Đang gõ kiểu terminal mà trang vừa báo chữ thường về: người dùng đã sang một ô giữ chữ của cùng trang, hay ô chưa bao giờ
             // là terminal (ô đầy). Rời kiểu terminal NGAY ở phím này, không đợi hết từ — ký tự xoá gửi vào ô đó nằm lại thành chữ rác.
-            let leaves = session.webTerminal && adapter.swallow.showsPlainText
+            // (Trong cục phím dồn ngay sau ⏎ thì lần báo ấy là lúc terminal vừa làm trống ô ẩn của nó.)
+            let leaves = session.webTerminal && adapter.swallow.showsPlainText && !(adapter.enteredTerminal && !adapter.swallow.keepsText)
             if leaves { DebugLog.event("ô web: trang báo chữ thường về — ô này giữ chữ, thôi gõ kiểu terminal") }
             if adapter.swallow.plausible || adapter.swallowCaretHidden || (session.webTerminal && !leaves) || session.webTerminalIsUndecided {
                 // (Đã biết ô là Google Docs mà nó không còn giấu chữ: một ô thường — ký tự xoá thì không bao giờ gửi vào đó.)
@@ -4303,6 +4331,7 @@ final class GTVInputController: IMKInputController {
         adapter.stepEnded(typedOne: adapter.swallowTypedOne, held: handled && typed != nil && given.isEmpty && !adapter.replacedInKey && session.webHoldsMark)
         // (Bộ gõ chèn đúng ký tự của phím — phím đi nguyên văn — thì với trình duyệt cũng y như phím đi thẳng.)
         let own = typed != nil && given == typed && adapter.plainParts.count == 1 && !adapter.replacedInKey
+        if enter { adapter.enteredTerminal = plain && !unseen && session.webTerminal && !adapter.readsInOrder && (adapter.swallow.known || adapter.enteredTerminal) } else if inserted == nil, !keepsFocus, !ours { adapter.enteredTerminal = false }
         adapter.swallow.keyEnded(inserted: inserted, parts: adapter.plainParts + (handled ? [] : [typed ?? ""]), keepsFocus: keepsFocus, transparent: ours, enter: enter,
                                  unseen: unseen, passed: !handled || own, arrow: moved, leftwards: event.keyCode == 123, byCapital: handled && typed.map(SwallowedKeysWatch.leftToKeypress) ?? false)
         if flags.contains(.command) {
