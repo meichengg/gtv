@@ -679,6 +679,7 @@ public struct SwallowedKeysWatch {
 
     /// Phím đang xử lý tới dồn cục (GTVInput: `ClientAdapter.keysCrowd`): các phím sau đang đứng ngay sau nó. xterm.js đọc chuỗi bộ gõ đưa bằng một hẹn giờ mà trình duyệt hoãn tới khung
     /// hình kế tiếp, còn chữ gõ thẳng thì nó gửi đi ngay: sửa bây giờ là chữ sau vượt lên trước ("dẳng", "tuờng" — đo trên trang thật, IME Lab 51531591198).
+    /// (Từ 1.24.0 chỉ còn khi trang đứng hình tới mức không chờ được: `ClientAdapter.letChunkLand`.)
     public var crowded = false
     /// Trang vừa trả lời câu hỏi gần nhất quá chậm (GTVInput đặt trước mỗi lần xem): lần báo tới lúc này có thể là của trước chuỗi vừa đưa.
     public var pageLate = false
@@ -1191,7 +1192,7 @@ public struct SwallowedKeysWatch {
 }
 
 /// Các chuỗi dài hơn một đơn vị bộ gõ đưa gần đây, và dòng lệnh nếu ô là terminal: đủ để dọn một ô hoá ra GIỮ chữ mà đã nhận chuỗi kiểu
-/// terminal (ký tự mồi + ký tự xoá + chữ mới) như chữ thường.
+/// terminal (ký tự xoá + chữ mới, có khi trước đó là ký tự mồi) như chữ thường.
 struct GivenChunks {
     /// `deletes`: những ký tự mà các ký tự xoá của chuỗi nhắm tới (theo thứ tự xoá, không tính ký tự mồi).
     typealias Chunk = (text: [UInt16], deletes: [UInt16])
@@ -1204,14 +1205,15 @@ struct GivenChunks {
         for (i, unit) in inserted.enumerated() {
             if unit != 0x7f {
                 line.append(unit)
-            } else if let gone = line.popLast(), i > 1 {        // (ký tự xoá đầu tiên là của ký tự mồi)
+            } else if let gone = line.popLast(), i > 1 || inserted[0] == 0x7f {        // (có ký tự mồi thì ký tự xoá đầu tiên là của nó)
                 deletes.append(gone)
             }
         }
         if line.count > 128 { line.removeFirst(line.count - 128) }
         guard inserted.count > 1 else { return }
         chunks.append((inserted, deletes))
-        if chunks.count > 4 { chunks.removeFirst() }
+        // (Đủ cho đoạn cuối ô mà `SwallowedKeysWatch.allOurs` đối chiếu: chuỗi ngắn nhất chỉ hai đơn vị.)
+        if chunks.count > 12 { chunks.removeFirst() }
     }
     mutating func backspaced() { _ = line.popLast() }
     mutating func lineEnded() { line = [] }
