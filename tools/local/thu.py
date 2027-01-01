@@ -115,6 +115,7 @@ def launch(name, url):
     if name == "webkitapp": args = [url, str(prof)]
     elif name in lab.CHROMIUMS:
         args = [f"--user-data-dir={prof}", "--no-first-run", "--no-default-browser-check", "--disable-sync", "--new-window", url]
+        if os.environ.get("CUASO"): args[1:1] = [f"--window-size={os.environ['CUASO'].split('@')[0]}", f"--window-position={(os.environ['CUASO'] + '@60,60').split('@')[1]}"]        # (CUASO=1100,800@40,60: cỡ và chỗ của cửa sổ thử)
     else:
         prefs = lab.FIREFOX_PREFS | ({"privacy.resistFingerprinting": False} if name == "librewolf" else {})
         (prof / "user.js").write_text("".join(f"user_pref({json.dumps(k)}, {json.dumps(v)});\n" for k, v in prefs.items()))
