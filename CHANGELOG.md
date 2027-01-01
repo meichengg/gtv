@@ -4,6 +4,34 @@ Mỗi phiên bản là một mục `## <phiên bản> — <ngày>`. Nội dung c
 note trên trang GitHub Releases (workflow `Release`). Phiên bản phải khớp `MARKETING_VERSION` trong
 `project.yml`.
 
+## 1.24.0 — 2027-01-02
+
+**Tóm tắt.** Terminal trong Chrome, Helium, Brave, Edge và VS Code: con số của phím dấu không còn lóe lên trước khi thành dấu, và máy khựng giữa lúc gõ thì vẫn ra dấu ngay. Google Docs: gõ vào tài liệu đã có sẵn chữ lúc trang còn đang tải thì không lần sửa nào đụng tới chữ cũ nữa.
+Terminal kiểu fx.sh: sang ứng dụng khác rồi quay về vẫn gõ được như trước. HackMD, W3Schools, Monkeytype trong Safari và ứng dụng WebKit: hết mất dấu, thừa chữ.
+
+### Sửa lỗi
+- **Terminal trong trang web, trong VS Code và các ứng dụng cùng họ: "cha2" hiện ra một khung hình rồi mới thành "chà".** Chuỗi sửa của GTV mở đầu bằng chính phím vừa gõ rồi mới xoá nó, và terminal có lúc vẽ đúng vào giữa hai việc ấy. Nay trong chuỗi chỉ còn ký tự xoá và chữ mới.
+- **Cũng ở đó, máy hay trang khựng một lúc giữa khi đang gõ: cả cục phím nằm nguyên con số tới lúc gõ xong, có khi nằm luôn.** Nay dấu hiện ngay từng phím khi trang tỉnh lại. Trên 1.200 câu gõ dồn mô phỏng, 1.23.0 đúng chừng 1.165, nay 1.196 tới 1.200; con số từng lộ ra trung bình 49 mili giây mỗi lần khựng, nay không.
+  Dòng kế tiếp gõ luôn sau ⏎, và ⏎ bấm ngay khi máy vừa tỉnh, cũng đúng. Gõ bình thường thì không chậm đi.
+- **Google Docs đã có sẵn chữ, mở ra gõ ngay lúc trang còn đang tải: dấu đầu tiên có thể đè lên đầu đoạn văn** ("Nam |nay", gõ "d9" ra "đ9nay"). Lỗi này có ở mọi bản trước. Nay GTV đợi thấy chữ vừa gõ nằm ở đâu trong đoạn rồi mới sửa. Trên 13.771 phiên mô phỏng có chữ sẵn, 1.23.0 làm hỏng chữ cũ ở 46 phiên, nay không
+  phiên nào.
+- **Google Docs lúc trang chậm hay đứng hình: còn sót ký tự xoá vô hình, từ nằm nguyên con số, hay mất chữ.** Cả khi trang tự viết hoa chữ đầu câu, khi gõ xen một từ tiếng Anh, khi cửa sổ vừa đổi cỡ.
+- **Terminal kiểu wterm (fx.sh): đang gõ mà một ứng dụng khác ra trước rồi quay về, gõ nhanh thì các từ nằm nguyên con số.** GTV nhận nhầm terminal ấy thành loại khác. Trên 800 phiên như vậy, 1.23.0 nhận nhầm 509, nay 8.
+- **Đang gõ trong terminal, ⏎ hay một cú bấm chuột đưa con trỏ sang một ô thường của cùng trang: ký tự xoá vô hình lọt vào ô ấy** ("Gi2␡␡ìk…"). Nay GTV nhận ra ô đã đổi, và nếu lỡ thì tự dọn.
+- **Gõ vài chữ ở chế độ tiếng Anh rồi về tiếng Việt, ở terminal trong trang và ở Google Docs vừa mở: từ đầu tiên thừa chữ hay kèm ký tự xoá.**
+- **Ứng dụng dùng WebKit và Safari:**
+  - Rời terminal rồi quay lại, từ đầu tiên viết hoa ("Đây", "VIỆT") ra dấu ngay. Ở 1.23.0 dấu hiện muộn một chữ, viết hoa cả từ thì nằm nguyên không dấu.
+  - CodeMirror 5 (HackMD, HedgeDoc, W3Schools, phpMyAdmin): ⌫ giữa từ rồi bấm phím dấu vẫn ra dấu ("tuye65t", ⌫ ⌫, 3 từng ra "tuy3").
+  - Monaco: từ mở đầu bằng chữ hoa không còn thừa chữ.
+  - Trang luyện gõ Monkeytype: dấu vào được, kể cả khi trang chặn lần thay chữ.
+
+### Cần biết
+- Xterm.js tự nó có lúc bỏ sót một chuỗi được đưa vào sát ngay trước một phím, chừng 1 trên 3.000 lần bỏ dấu khi gõ nhanh. GTV không thấy được chữ trên màn hình của nó nên không biết để gửi lại.
+- Terminal trong trang, máy đứng hình trên nửa giây đúng lúc gõ những từ đầu tiên sau khi bấm vào nó: các từ ấy có khi nằm nguyên con số, các từ sau thì đúng.
+- Trang đứng hình mà ngay lúc ấy ⏎ vừa đưa con trỏ sang một ô khác, và cả dòng sau kể cả ⏎ đã được gõ xong trước khi nó tỉnh: dấu ⏎ thứ hai có thể thành một dấu xuống dòng trong ô ấy.
+- Google Docs tự viết hoa đầu câu, mà trang đang chậm: thỉnh thoảng chữ hoa ấy mất đi khi dấu vào sau ("đi" thay vì "Đi").
+- Monkeytype ở Zen, Firefox, LibreWolf: dấu vẫn chưa vào được, dù ghi chú 1.22.0 đã hẹn. Firefox thay chữ bằng hai bước, trang chen vào giữa, và chưa có cách nào không gạch chân mà trang ấy chịu nhận.
+
 ## 1.23.0 — 2027-01-01
 
 **Tóm tắt.** Gõ được trong terminal của các ứng dụng nhúng xterm.js bằng WebKit (trình quản lý SSH, ứng dụng Tauri…) và terminal mở trong Safari: ra dấu ngay, không gạch chân. Trước đây mọi từ ở đó nằm nguyên con số hoặc thừa chữ.
