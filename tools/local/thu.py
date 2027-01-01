@@ -115,6 +115,7 @@ def launch(name, url):
     if name == "webkitapp": args = [url, str(prof)]
     elif name in lab.CHROMIUMS:
         args = [f"--user-data-dir={prof}", "--no-first-run", "--no-default-browser-check", "--disable-sync", "--new-window", url]
+        if os.environ.get("CUASO"): args[1:1] = [f"--window-size={os.environ['CUASO'].split('@')[0]}", f"--window-position={(os.environ['CUASO'] + '@60,60').split('@')[1]}"]        # (CUASO=1100,800@40,60: cỡ và chỗ của cửa sổ thử)
     else:
         prefs = lab.FIREFOX_PREFS | ({"privacy.resistFingerprinting": False} if name == "librewolf" else {})
         (prof / "user.js").write_text("".join(f"user_pref({json.dumps(k)}, {json.dumps(v)});\n" for k, v in prefs.items()))
@@ -339,9 +340,21 @@ def must_hear(mark, bid):
         pause(0.03)
 
 
+def viet_hoa(w):
+    """Chữ trong tài liệu khi trang tự viết hoa đầu câu (`gdocs.html?hoa=1`): chỉ từ nào đã hết."""
+    ps = w.split("\u23ce"); big = lambda m: m.group(1) + m.group(2)[0].upper() + m.group(2)[1:]
+    for i, p in enumerate(ps):
+        p = re.sub(r"(^|\. )([^ .,]+)(?=[ .,])", big, p)
+        ps[i] = p if i == len(ps) - 1 else re.sub(r"(^|\. )([^ .,]+)$", big, p)
+    return "\u23ce".join(ps)
+
+
 def one(bid, name, kind, web, out, ready, t):
     """Một bài, theo đúng trình tự của `run_apps`."""
     test, method, keys, want, ms = t[:5]
+    if "hoa" in kind and want is not None: want = [viet_hoa(w) for w in (want if isinstance(want, list) else [want])]
+    if kind.startswith("docsfreshsan") and want is not None and "{CMDA}" not in keys:        # (tài liệu có sẵn chữ, con trỏ đứng giữa: `gdocs.html?san=…`)
+        want = ["Nam " + w + "nay trời đẹp" for w in (want if isinstance(want, list) else [want])]
     cold = keys.startswith("{COLD}"); keys = keys.removeprefix("{COLD}").removeprefix("{NOPLACE}")
     sh(["defaults", "write", ID, "method", "-int", "1" if method == "vni" else "0"])
     sh(["defaults", "write", ID, "labGeckoProof", "-string", "none"] if cold or t[2].startswith("{NOPLACE}") else ["defaults", "delete", ID, "labGeckoProof"])
