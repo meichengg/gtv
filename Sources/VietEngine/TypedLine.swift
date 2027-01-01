@@ -31,6 +31,7 @@ struct TypedLine {
     private var after: [Unicode.Scalar] = []
 
     var isEmpty: Bool { line.isEmpty }
+    var count: Int { line.count }
     /// Ký tự cuối của dòng.
     var last: Unicode.Scalar? { line.last }
     /// (Cho bài thử.)
