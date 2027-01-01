@@ -17,11 +17,14 @@
 // Lệnh "reload": tải lại trang (?fresh=1: máy chủ thử làm vậy trước mỗi bài — Chromium phơi đoạn văn ra rồi thì chỉ tải lại mới giấu nó đi).
 const q = new URLSearchParams(location.search), mac = /Macintosh/.test(navigator.userAgent);
 const chromium = +((navigator.userAgentData?.brands || []).find(b => b.brand == 'Chromium')?.version || 0);
+if (q.get('giua')) document.getElementById('doc').style.cssText = 'width:816px;box-sizing:border-box;margin:0 auto';          // trang giấy nằm giữa cửa sổ, như trang thật
 const useEC = 'EditContext' in window && (!mac || !chromium || chromium >= 118) && !q.get('noec');
 const TAB = Math.random().toString(36).slice(2), net = window.fetch.bind(window);          // (thẻ nấp phía sau không được nhặt lệnh: `run.py`)
 window.fetch = (to, o) => net(to + (to.includes('?') ? '&' : '?') + 'tab=' + TAB + '&v=' + (document.hidden ? 0 : 1), o);
 const post = (to, body) => fetch(to, {method: 'POST', body});
-let D = '\u0003\n', caret = 1, sel = null, composing = null, H, target, log = [], TL = [], held = false;
+// ?san=<chữ>&tai=N: tài liệu đã có sẵn chữ lúc tải, con trỏ của nó đứng sau N ký tự (mặc định: cuối) — như vừa bấm vào giữa đoạn, trước phím đầu tiên.
+const SAN = q.get('san') || '';
+let D = '\u0003' + SAN + '\n', caret = 1 + Math.min(+(q.get('tai') ?? SAN.length), SAN.length), sel = null, composing = null, H, target, log = [], TL = [], held = false;
 const text = () => D.slice(1, -1).replace(/\n/g, '\u23ce');
 const strip = s => s.replace(/[\x00-\x08\x0c-\x1f\ue000-\uf8ff]/g, '');
 const seg = new Intl.Segmenter(undefined, {granularity: 'grapheme'});
@@ -46,7 +49,14 @@ let mark = null;                                               // đầu kia c�
 const chosen = () => mark == null || mark == caret ? null : {start: Math.min(mark, caret), end: Math.max(mark, caret) - 1};
 function setCaret(c, keep) { moved = true; if (!keep) mark = null; caret = Math.max(1, Math.min(c, D.length - 1)); sel = null; draw(); q.get('defer') ? setTimeout(() => onSelection(), 0) : onSelection() }
 // Chữ `t` vào chỗ `at`, thay phần đang bôi đen, không thì vùng [r.start, r.end] (tính cả hai đầu) nếu có; trả về chỗ con trỏ mới.
-function put(t, at, r) { const c = chosen(); if (c) { r = c; mark = null } note('vào tài liệu', [t, at, r]); D = r ? D.slice(0, r.start) + t + D.slice(r.end + 1) : D.slice(0, at) + t + D.slice(at); return (r ? r.start : at) + t.length }
+function put(t, at, r) { const c = chosen(); if (c) { r = c; mark = null } note('vào tài liệu', [t, at, r]); D = r ? D.slice(0, r.start) + t + D.slice(r.end + 1) : D.slice(0, at) + t + D.slice(at); const end = (r ? r.start : at) + t.length; if (/[ .,]$/.test(t)) capital(end); return end }
+// ?hoa=1: "Tự động viết hoa" của trang (mặc định bật): từ đầu câu vừa hết thì chữ đầu của nó thành chữ hoa; con trỏ không dời.
+function capital(end) {
+  if (!q.get('hoa')) return;
+  let i = end - 1; while (i > 1 && !/[ \n.,]/.test(D[i - 1])) i--;
+  if (i >= end - 1 || !(i == 1 || /(\n|\. )$/.test(D.slice(0, i)))) return;
+  const big = D[i].toUpperCase(); if (big.length == 1) D = D.slice(0, i) + big + D.slice(i + 1);
+}
 const frame = document.createElement('iframe');
 frame.style.cssText = 'position:absolute;top:-1px;left:0;width:625px;height:1px;opacity:0;border:0;z-index:-2;overflow:hidden;pointer-events:none';
 document.body.appendChild(frame);
@@ -81,7 +91,7 @@ function keydown(e) {
   if (e.shiftKey && (k == 'ArrowLeft' || k == 'ArrowRight')) { mark ??= caret; setCaret(k == 'ArrowLeft' ? prevCluster(caret) : caret + 1, true) }
   else if (k == 'Backspace' && c) { D = D.slice(0, c.start) + D.slice(c.end + 1); setCaret(c.start) }
   else if (k == 'Backspace') { if (caret > 1) { const p = prevCluster(caret); D = D.slice(0, p) + D.slice(caret); setCaret(p) } }
-  else if (k == 'Enter') { D = D.slice(0, caret) + '\n' + D.slice(caret); setCaret(caret + 1) }
+  else if (k == 'Enter') { D = D.slice(0, caret) + '\n' + D.slice(caret); capital(caret + 1); setCaret(caret + 1) }
   else if (k == 'ArrowLeft') setCaret(prevCluster(caret));
   else if (k == 'ArrowRight') { const s = [...seg.segment(D.slice(caret, -1))][0]; setCaret(caret + (s ? s.segment.length : 0)) }
   else if (k == 'Home') setCaret(D.lastIndexOf('\n', caret - 1) + 1 || 1);
