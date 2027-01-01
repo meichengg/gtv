@@ -224,6 +224,257 @@ public struct SwallowedKeysWatch {
         }
         return caret == (rest.isEmpty ? 1 : 2) && rest.count <= guesses.count && rest.elementsEqual(guesses.suffix(rest.count).reversed())
     }
+    /// Ô trống trơn lúc bộ gõ được gắn vào: mọi phím đã gõ từ đó, và trong tài liệu có gì nếu ô ấy là Google Docs.
+    public private(set) var story = KeyStory()
+    public private(set) var paper = DocsPaper()
+    /// Ô ấy chắc chắn là một ô GIỮ chữ, và chữ trước con trỏ là đúng những gì đã đưa vào đó (`paper`):
+    /// - `hidden`: Google Docs còn giấu chữ — ô cho thấy dấu "_" không ai gõ, ngoài dấu ấy chỉ có những thứ đã được đưa vào. (Một ô có khuôn — "__/__/____" — thì còn có thứ khác.)
+    /// - `shown`: cả đoạn văn phơi ra, chữ ấy bắt đầu ở `paper.base`.
+    /// Khác với `window`: có đủ sổ để biết phải sửa gì, dù trước đó đã gửi nhầm những gì.
+    public enum Docs { case hidden, shown }
+    public private(set) var docs: Docs?
+    private var landedText = false
+    /// Phím đang xử lý được coi như sau một cú click chỉ vì bộ gõ vừa làm trang phơi chữ ra: hai sổ trên vẫn đúng.
+    public var booksHold = false
+    /// Dòng này bắt đầu bằng ⏎ ở một terminal, và các phím sau đó dồn cục tới trước khi ô kịp cho biết nó còn là terminal ấy hay trang đã đưa con trỏ sang một ô thường: chúng đã đi nguyên văn.
+    public var owesLine = false
+    /// Trên dòng ấy đang có gì, nếu ô là terminal: các phím đã đi thẳng và các chuỗi bộ gõ đưa. nil: không biết chắc (đã có lần thay có vùng — loại terminal nào in nó, loại nào không thì chưa rõ).
+    public var line: String? { owesLine && story.known && !lineRanged ? given.lineText : nil }
+    private var lineRanged = false
+    /// Dòng ấy vừa được sửa cho đúng: phiên gõ theo nó từ đây.
+    public mutating func lineSettled() { owesLine = false }
+    /// Ô vừa cho thấy nó giữ chữ gõ thẳng (`landed`), mà trước đó đã nhận chuỗi kiểu terminal: các ký tự xoá ấy còn nằm trong nó.
+    public private(set) var mustClean = false
+    /// Phím đang xử lý tới giữa lúc bộ gõ đang đưa một chuỗi vào ô GIỮA hai phím: trình duyệt gom chuỗi ấy vào chính phím này.
+    public var gathered = false
+    /// Trang đã xử lý hết mọi phím, trước con trỏ là đúng mọi thứ đã đưa vào, đúng thứ tự, và trong đó có chữ thường gõ bằng phím (chưa tính thứ đưa vào cuối cùng): ô GIỮ chữ.
+    /// Ô nhập ẩn của xterm.js không giữ chữ thường nào, của wterm thì không giữ gì. Còn trình duyệt thì chèn mọi thứ nó đoán vào đúng chỗ con trỏ trang báo lần cuối: từ thứ thứ hai trở đi chúng
+    /// chồng ngược và nằm SAU con trỏ — "cac", "non" đọc ngược cũng vậy, chỉ là con trỏ không đứng sau chúng. Nên nhiều nhất thứ cuối cùng là đoán, mọi thứ trước nó là trang báo.
+    /// (Dấu "_" của Docs có khi chưa kịp thấy: trang báo nó rồi báo luôn cả đoạn văn.)
+    private mutating func noticeText(_ caret: Int, _ read: (Int, Int) -> String?) {
+        almostText = false
+        guard !landedText, paper.mirrored, paper.letteredBefore else { return }
+        let units = paper.units, n = units.count
+        guard caret >= n, let shown = read(caret - n, n), Self.alike(Array(shown.utf16)[...], units[...]) else { return }
+        // (Sau con trỏ có gì thì phải có thứ chưa từng được gửi — hay ít ra không bắt đầu bằng thứ đưa vào ngay trước thứ cuối cùng: chữ đoán thì luôn chồng như vậy.)
+        guard (read(caret, 1) ?? "").isEmpty || paper.inserts.dropLast().last.map({ read(caret, $0.utf16.count) != $0 }) ?? false || !(0..<12).allSatisfy({ k in read(caret + k, 1).map { Self.among(Array($0.utf16)[...], units[...]) } ?? true }) else { return }
+        (landedText, almostText) = (confirmed, !confirmed)
+    }
+    /// … chỉ chưa chắc trang đã xử lý hết.
+    private var almostText = false
+    private mutating func lookForDocs(caret: Int?, read: (Int, Int) -> String?) {
+        docs = nil
+        guard story.known, paper.known, !story.isEmpty, !placeTyped, let caret, caret > 0 else { return }
+        noticePlace(caret, read)
+        noticeText(caret, read)
+        if paper.mirrored {
+            guard let base = paperBase(caret: caret, read: read) else { return }
+            paper.base = base
+            docs = .shown
+        } else if showsOnlyPlace(caret: caret, read: read) {
+            docs = .hidden
+        }
+    }
+    /// Chữ trước con trỏ là đúng những gì đã đưa vào (`paper`), và chúng bắt đầu ở đâu trong ô. nil: chưa phải, hay chưa chắc ô giữ chữ.
+    private func paperBase(caret: Int, read: (Int, Int) -> String?) -> Int? {
+        // (Chỉ ở ô đã chắc là giữ chữ: Google Docs, hay một ô đã cho thấy điều đó theo cách khác. Chữ nằm đúng thứ tự trong bộ đệm thì chưa nói lên gì: trình duyệt chồng ngược các chữ nó đoán, mà
+        // "cac", "toot", "non" đọc ngược vẫn thế.)
+        let units = paper.units, n = units.count, from = max(0, caret - n)
+        guard n > 0, docsEvident, let before = read(from, caret - from).map({ Array($0.utf16) }), before.count == caret - from else { return nil }
+        // (Đã biết chỗ rồi thì chỉ nhận đúng chỗ ấy: ngay sau lần sửa, bộ đệm còn chữ cũ, mà cuối chữ cũ có khi trùng cả chữ mới — "Ư ␡␡Ư tu" và "Ư tu".)
+        let known = paper.base
+        func holds(_ at: Int, _ part: ArraySlice<UInt16>) -> Bool {
+            at >= from && at + part.count <= caret && (known == nil || known == at) && Self.alike(before[(at - from)..<(at - from + part.count)], part)
+        }
+        let whole = holds(caret - n, units[...])
+        let first = units.firstIndex(of: 0x7f)
+        guard first != nil || isDocs && !paper.ofLine else {
+            if whole { return caret - n }
+            // (Ô vừa được đưa con trỏ tới còn trống trơn, và trang mới báo tới giữa dòng.)
+            return owesLine && caret < n && (read(caret, 1) ?? "").isEmpty && holds(0, units[..<caret]) ? 0 : nil
+        }
+        // Trang đã xử lý hết mà trình duyệt vẫn chỉ biết chính chuỗi vừa đưa ("_␡đ"): con trỏ của đoạn văn tình cờ đúng là con số vừa được báo, nên trang phơi chữ ra mà trình duyệt không báo
+        // gì thêm. (Phải chắc là nó không còn gì để báo: đoạn văn có sẵn chữ phía trước thì con số đã khác, chỉ là tin ấy chưa tới — sửa từ đầu ô lúc này là đè lên chữ có sẵn của người dùng:
+        // "Nam |nay", "d9" từng ra "đ9nay" — người rà 01/01/2027, 1.23.0 cũng vậy.)
+        if !paper.ofLine, saidAll, caret == n, (known ?? 0) == 0, before.first == Self.place { return 0 }
+        // Trang có khi còn tụt lại: nó mới báo tới giữa sổ, phần còn lại đã gửi và đang tới sau. Lần sửa đi sau chúng nên tính cả sổ. Trong những gì nó báo chắc chắn đã có: đoạn đầu tới hết
+        // chuỗi có ký tự xoá (thứ không lẫn với gì khác được), hay tới hết chuỗi đã làm Docs phơi đoạn văn ra. Sau đoạn đầu ấy chỉ được là các chữ đã gửi: trình duyệt đoán chữ vừa gõ vào ngay sau
+        // những gì trang đã báo, dù giữa hai thứ còn phím trang chưa kịp báo ("toi␡␡ơi ng" mà bộ đệm là "toi␡␡ơi g"). (Sau con trỏ có gì cũng vậy: chữ có sẵn của tài liệu, hay chữ đoán.)
+        let sure = first.map { i in (units[i...].firstIndex { $0 != 0x7f } ?? n - 1) + 1 } ?? max(min(paper.opened, n), 1)
+        var found: Int?, at = caret - sure
+        while at >= from {
+            if holds(at, units[..<sure]), Self.among(before[(at - from + sure)...], units[sure...]) {
+                // (Chữ có sẵn trước đó giống hệt chữ vừa gõ: chưa biết là chỗ nào. Trang làm xong hết rồi thì biết.)
+                if found != nil { return whole && confirmed ? caret - n : nil }
+                found = at
+            }
+            at -= 1
+        }
+        return found
+    }
+    /// Trang tự đổi vài ký tự vừa gõ mà không dời gì: Google Docs viết hoa chữ đầu câu khi từ ấy vừa hết ("của " thành "Của "), uốn cong dấu nháy, kéo dài dấu gạch. (Mặc định đều bật.)
+    private static func plain(_ unit: UInt16) -> UInt16 {
+        switch unit {
+        case 0x41...0x5a: return unit + 0x20
+        case 0x00...0x7f: return unit
+        case 0xa0: return 0x20
+        case 0x2018, 0x2019: return 0x27
+        case 0x201c, 0x201d: return 0x22
+        case 0x2013, 0x2014: return 0x2d
+        default:
+            guard let scalar = UnicodeScalar(unit) else { return unit }
+            let small = String(Character(scalar)).lowercased().utf16
+            return small.count == 1 ? small.first! : unit
+        }
+    }
+    /// Cùng một đoạn chữ, không kể những chỗ trang có thể đã tự đổi.
+    private static func alike(_ a: ArraySlice<UInt16>, _ b: ArraySlice<UInt16>) -> Bool { a.count == b.count && zip(a, b).allSatisfy { $0 == $1 || plain($0) == plain($1) } }
+    /// `part` chỉ gồm những thứ có trong `all`, mỗi thứ không quá số lần nó có ở đó.
+    private static func among(_ part: ArraySlice<UInt16>, _ all: ArraySlice<UInt16>) -> Bool {
+        var left = Array(all)
+        for unit in part {
+            guard let i = left.firstIndex(where: { $0 == unit || plain($0) == plain(unit) }) else { return false }
+            left.remove(at: i)
+        }
+        return true
+    }
+    /// Trong ô chỉ có dấu "_" không ai gõ, và những thứ trình duyệt đoán từ đó: chữ đã gõ, chữ của các lần sửa.
+    private func showsOnlyPlace(caret: Int, read: (Int, Int) -> String?) -> Bool {
+        guard !keepsText, caret <= Self.window, read(0, 1) == String(decoding: [Self.place], as: UTF16.self) else { return false }
+        var sent: [UInt16] = paper.units, rest: [UInt16] = []
+        for more in [given.sent, guesses, windowText, [0], Self.erased] as [[UInt16]] { sent += more }       // (cộng năm mảng một lượt thì trình biên dịch của Xcode tính kiểu quá lâu rồi bỏ cuộc)
+        while rest.count <= Self.window, let next = read(1 + rest.count, 1), !next.isEmpty { rest += Array(next.utf16) }
+        for unit in rest {
+            guard let i = sent.firstIndex(of: unit) else { return false }
+            sent.remove(at: i)
+        }
+        return true
+    }
+    /// Trang đã xử lý hết mọi phím và cho thấy chữ khác với sổ (nó tự sửa chữ vừa gõ…): sổ không còn nói lên gì.
+    public var docsAstray: Bool { paper.known && paper.mirrored && docs == nil && confirmed && barrier?.sure == true }
+    /// Còn đủ sổ, và còn đáng xem: đã có lần sửa nào đó đi vào ô mà chưa chắc trang nhận nó ra sao.
+    /// (Ô thường đã cho thấy nó giữ chữ, và chưa bao giờ nhận một chuỗi nhiều ký tự nào trong phím: không còn gì phải xem.)
+    public var docsOpen: Bool { paper.known && (paper.edited || owesLine) && story.known && !placeTyped && (paper.mirrored || !keepsText) }
+    /// … và đã chắc ô giữ chữ: chỉ còn phải xem trong nó có gì.
+    /// (Dấu "_" chỉ nói lên điều ấy cho những gì gõ từ lúc gắn: sổ mở ở ⏎ của một terminal là chuyện khác — đoạn dán "_layout.tsx" cũng mở đầu như vậy.)
+    public var docsEvident: Bool { story.known && paper.known && paper.mirrored && !placeTyped && (isDocs && !paper.ofLine || landedText || keepsText) }
+    /// Ô trống lúc gắn vào, chưa cho biết nó là gì, và đã nhận một chuỗi nhiều ký tự trong phím: nếu là Google Docs thì từ đó vùng thay tính từ đầu ĐOẠN VĂN, mà đoạn văn có gì trước chữ vừa gõ
+    /// thì chưa ai biết. Lần sửa theo vị trí lúc này có thể đè lên chữ có sẵn của người dùng ("Mở đầu. |", "toiw nghix" từng ra "Mơi nghĩ…").
+    /// (Người dùng đã gõ dấu "_" thì hai sổ không tìm gì nữa — `placeTyped` —, đợi cũng không thấy: "my_class" từng mất một chữ. Người rà, 02/01/2027.)
+    /// (Chưa chắc là Google Docs mà ô đã cho thấy từ đầu nó chỉ có chữ vừa gõ: một ô thường vừa qua một lúc đứng hình, biết chỗ rồi.)
+    public var placeUnknown: Bool { hidesPlace && (isDocs || !paper.opensField) }
+    private var hidesPlace: Bool { story.known && paper.known && paper.mirrored && !paper.ofLine && paper.base == nil && !keepsText && !placeTyped }
+    /// Ô chắc chắn là của Google Docs: đã thấy dấu "_" của nó, hay lúc gắn vào thì nó trống trơn mà nay trước chữ vừa gõ lại có chữ khác — ô thường không thể như vậy.
+    private var docsLike: Bool { !paper.ofLine && (isDocs || (paper.base ?? 0) > 0) }
+    /// … và nó đúng là Google Docs: không lần sửa nào gửi lúc này đúng chỗ được — kiểu sửa lúc còn giấu chữ, vùng (0, 1), từ đó là ký tự ĐẦU của đoạn văn ("đẳng cấp |", "toiw nghix wowcs" từng ra
+    /// "ớc  nghĩ ươc…"). Phím đi thẳng cả, thấy đoạn văn rồi thì sửa một lần.
+    public var docsPending: Bool { isDocs && placeUnknown && !docsAstray }
+    /// Trang đã trả lời xong mọi phím mà vẫn không cho thấy đoạn văn có những gì sổ ghi.
+    public var docsNowhere: Bool { isDocs && docsAstray && saidAll }
+    /// Đã có phím dấu đi nguyên văn chỉ vì thế: thấy đoạn văn rồi thì sửa theo sổ, dù nó không phải Google Docs.
+    public var awaitsPlace = false
+    /// Chỉ xem có phải nó không; không ghi nhận gì khác. `now`: lúc này.
+    public mutating func glance(caret: Int?, now: Double, read: (Int, Int) -> String?) {
+        confirmed = barrier.map { $0.key == keys && now - $0.at >= Self.barrierMargin } ?? false
+        lookForDocs(caret: caret, read: read)
+    }
+    /// Vừa biết ô giữ chữ theo cách khác (`kept`), và trong nó từ `at` là đúng `shown`. true: hai sổ trên cũng ghi đúng như vậy.
+    public mutating func place(_ shown: String, at: Int) -> Bool {
+        guard story.known, paper.known, paper.text == shown, paper.mirrored ? paper.base.map({ $0 == at }) ?? true : true else { return false }
+        if paper.mirrored { paper.base = at }
+        return true
+    }
+    /// Chữ trong ô đúng rồi, và nó là một ô thường: không cần sổ nữa.
+    public mutating func docsForgotten() {
+        story.lost()
+        paper.lost()
+        (docs, awaitsPlace) = (nil, false)
+    }
+    /// Trang đã xử lý xong mọi phím trước phím này (ở lần xem gần nhất).
+    public var calm: Bool { confirmed }
+    /// Một phím gõ ở chế độ tiếng Anh: bộ gõ không xem ô, không hỏi câu nào, chỉ ghi là chữ ấy đã vào. Không ghi thì lúc quay lại tiếng Việt, chữ trình duyệt đoán chồng ngược không khớp gì với sổ: Google Docs
+    /// còn giấu chữ trông như một terminal, và "Xin ok Này" nhận cả ký tự xoá (người rà, 01/01/2027). `text` nil: phím không ra chữ.
+    public mutating func typedInEnglish(_ text: String?, enter: Bool = false, backspace: Bool = false) {
+        guard !keepsText else { return }
+        guard text != nil || enter || backspace else {
+            // (⎋, mũi tên, Tab, ⌥⌫, phím tắt: nó không nói gì về ô, chỉ là các cặp chữ gõ trước nó thôi tính. Coi như con trỏ có thể đã sang ô khác thì mất luôn bằng chứng ô là terminal, mà ở chế độ này
+            // không câu hỏi nào được đặt ra để thấy lại nó: "nam", ⎋, rồi "Ddawngr" ở xterm.js từng ra "DĐdawngr" — người rà, 01/01/2027.)
+            (last, older, recent, prior, owesLine) = (nil, nil, [], [], false)
+            forgetEverything()
+            return docsForgotten()
+        }
+        let waiting = pending
+        keyEnded(inserted: text, keepsFocus: enter || backspace, enter: enter)
+        if text != nil { pending = waiting + pending }
+        docsForgotten()
+    }
+    /// Trang đã làm xong mọi phím, và trong ô là đúng những gì sổ ghi, chỉ khác là nó tự viết hoa chữ đầu vài từ (Google Docs viết hoa đầu câu khi từ vừa hết). Phiên gõ so đúng từng chữ nên không nhận ra từ ấy nữa: phím dấu
+    /// đã đi nguyên văn trong nó thì nằm lại mãi ("gif" thành "Gif" — bộ mô phỏng, 01/01/2027).
+    private func recased(_ seen: String?) -> Bool { confirmed && barrier?.sure == true && asWritten(seen).map { !$0 } ?? false }
+    /// Trong ô là đúng những gì sổ ghi, tới từng chữ (true), hay chỉ khác vài chữ đầu từ đã thành hoa (false). nil: còn khác nữa (ô viết hoa cả mã giảm giá, ô tự cắt hay tự chèn gì đó).
+    private func asWritten(_ seen: String?) -> Bool? {
+        guard let seen, let base = paper.base else { return nil }
+        let have = Array(seen.utf16.dropFirst(base)), units = paper.units
+        guard have.count == units.count else { return nil }
+        if have == units { return true }
+        return units.indices.allSatisfy { i in
+            have[i] == units[i] || (0x61...0x7a).contains(units[i]) && have[i] == units[i] - 0x20 && (i == 0 || [0x20, 0xa0, 0x0a].contains(units[i - 1]))
+        } ? false : nil
+    }
+    /// `seen`: chữ từ đầu ô tới con trỏ (`caret`) như bộ đệm đang cho thấy, nếu biết.
+    /// (Ở một ô thường thì chỉ sửa khi trong đó có ký tự xoá bộ gõ đã lỡ đưa vào, hay phím dấu đã đi nguyên văn — cả dòng, hay lúc chờ biết chỗ: ngoài các trường hợp ấy chữ trong ô là do chính
+    /// phiên gõ làm ra.)
+    /// `idle`: tay đã nghỉ một lúc. Trang đã làm xong mọi phím mà trong ô vẫn còn phím thô thì không gì khác sửa nữa (trang chậm hơn nhịp gõ hai ba lần suốt cả câu: phiên gõ đã thôi theo các từ ấy).
+    public func docsPlan(_ docs: Docs, caret: Int, seen: String?, idle: Bool = false, options: EngineOptions) -> DocsPlan? {
+        guard paper.known, isDocs && !paper.ofLine || owesLine || awaitsPlace || paper.units.contains(0x7f) 
+            || docsLike && (recased(seen) || idle && !story.erases && barrier?.key == keys && barrier?.sure == true && asWritten(seen) != nil), let meant = story.outcome(options: options) else { return nil }
+        let have = Array(paper.text), base = paper.base ?? 0
+        var want = Array(meant.text)
+        // (Chữ hoa có trong sổ mà người dùng không gõ là do trang viết, một lần sửa trước đã theo nó: giữ. Không thì "Á cụ" bị viết lại thành "á cụ" — gõ thật ở Helium, 02/01/2027.)
+        for i in 0..<min(have.count, want.count) where have[i] != want[i] {
+            guard String(have[i]) == want[i].uppercased() else { break }
+            want[i] = have[i]
+        }
+        var same = zip(have, want).prefix { $0 == $1 }.count, edit: (deleting: Int, at: Int, units: Int, new: String)?
+        if have != want {
+            // (Lúc còn giấu chữ mà chỉ phải thêm chữ thì vẫn thay ký tự cuối: chèn suông một ký tự cùng lúc với chữ của phím là trang thấy phím 229.)
+            if docs == .hidden, same == have.count, same > 0 { same -= 1 }
+            let at = String(have[..<same]).utf16.count
+            edit = (have.count - same, base + at, paper.units.count - at, String(want[same...]))
+        }
+        // (Trang còn tụt lại thì trước khi tới lần sửa này nó còn báo về từng khúc của chữ cũ. `seen` tính từ đầu ô; phiên gõ thì theo chữ từ `base`. Cuối nó có khi chỉ là chữ trình duyệt đoán: trang mới
+        // báo "n", bộ đệm "nh", rồi gõ tiếp "e" là bộ đệm "ne|h" — khúc nào của sổ cũng còn có thể thấy lại. "nhe1" gõ dồn ở ô vừa được đưa con trỏ tới từng ra "née": người rà, 01/01/2027.)
+        // (Chữ nào trang đã tự đổi — chữ đầu câu viết hoa — thì phiên gõ theo đúng chữ đang có trong ô.)
+        let old = Array((seen ?? "").utf16.dropFirst(base)), told = zip(old, paper.units).prefix { $0 == $1 || Self.plain($0) == Self.plain($1) }.count
+        let units = old.prefix(told) + paper.units.dropFirst(told), still = min(told, String(have[..<same]).utf16.count)
+        var rest = String(decoding: Array(String(want).utf16).dropFirst(still), as: UTF16.self)
+        if let found = edit, still < told, still == found.at - base, old[still] != paper.units[still], String(decoding: [old[still]], as: UTF16.self).first?.isUppercase == true {
+            // (Chính chữ trang vừa viết hoa nằm trong đoạn phải sửa: "a1 " trang đã đổi thành "A1 " thì phải ra "Á ".)
+            rest = rest.prefix(1).uppercased() + rest.dropFirst()
+            edit?.new = found.new.prefix(1).uppercased() + found.new.dropFirst()
+        }
+        let text = String(decoding: old.prefix(still), as: UTF16.self) + rest
+        let passing = confirmed ? [String(decoding: units, as: UTF16.self)] : (1...max(units.count, 1)).suffix(40).map { String(decoding: units.prefix($0), as: UTF16.self) }
+        return DocsPlan(shown: docs == .shown, whole: caret - base == paper.units.count, text: text, word: meant.word, base: base, edit: edit, stained: [String(decoding: old, as: UTF16.self)] + passing, inserts: confirmed ? [] : paper.inserts)
+    }
+    /// Từ lúc gắn đã có lần cho thấy chắc nó là Google Docs.
+    public var isDocs: Bool { sawPlace || wasWindow }
+    /// Chữ trong tài liệu đúng là chữ phải có, và phiên gõ đang theo nó. `shown`: từ đây nó là một ô thường. `done`: trang đã xử lý hết, không cần sổ nữa.
+    public mutating func docsSettled(shown: Bool, now: Double, done: Bool) {
+        let (story, paper) = (self.story, self.paper)
+        (mustClean, stained, awaitsPlace) = (false, nil, false)         // (vừa sửa rồi: dọn thêm lần nữa theo lần xem ở đầu phím này là ăn vào chữ đứng sau con trỏ)
+        if shown {
+            if !keepsText { keepsTextNow(now) }
+        } else if !window {
+            (window, pile) = (true, guesses)
+            (showsPlace, plausible, swallowed, intact, sure) = (true, true, true, true, true)
+            (hasOwnMarks, keepsSome, xtermHere, nearXterm, rangesPrint, clearsItself, keepsNothing, drawsItself) = (false, false, false, false, false, false, false, false)
+            xterm = XtermField()
+            (previous, pending, last, older, prior, stained) = (Snapshot(known: [], caret: 0, settled: confirmed), [], nil, nil, [], nil)
+        }
+        if done { self.story.lost(); self.paper.lost() } else { (self.story, self.paper) = (story, paper) }
+        docs = nil
+    }
     /// Lúc bộ gõ được gắn vào, ô trống trơn; và từ đó trang đã báo gì về chưa.
     private var emptyAtFirst = false, reported = false
     /// Từ lúc gắn, chính người dùng đã gõ dấu "_": từ đó thấy nó trong ô không còn nói lên gì (xoá đi rồi thì trang chậm vẫn báo nó về muộn).
@@ -235,7 +486,11 @@ public struct SwallowedKeysWatch {
     public var mayProbe: Bool { emptyAtFirst && !reported && !probedOnce && !placeholder && !keepsText && !keepsSome && !hasOwnMarks && !xtermHere && !nearXterm && !marked && known && !everything.isEmpty }
     /// … đáng xem lại bộ đệm ngay sau rào không, dù chưa có gì phải sửa: hai chữ gõ thẳng là đủ làm bằng chứng.
     public var mayTurn: Bool { emptyAtFirst && !reported && !probedOnce && !placeholder && !keepsText && !marked && everything.count >= 2 }
-    public mutating func probed() { (probedOnce, justProbed) = (true, true) }
+    /// `until`: câu trả lời tới trong chừng ấy, hay không bao giờ.
+    public mutating func probed(until: Double = -.infinity) { (probedOnce, justProbed, answersUntil) = (true, true, until) }
+    private var answersUntil = -Double.infinity
+    /// Đã hỏi mà còn phải đợi câu trả lời bao lâu nữa; nil: không đợi gì.
+    public func awaits(at now: Double) -> Double? { probedOnce && !placeholder && !keepsText && docs == nil && now < answersUntil ? answersUntil - now : nil }
     /// … hay hỏi ngay sau chữ đầu tiên, vừa khi trang xử lý xong nó, chưa cần bằng chứng nào: phím dấu hay tới liền sau chữ ấy ("d9"), đợi có bằng chứng rồi mới hỏi thì phím ấy phải
     /// đi trước câu trả lời, và con số lóe lên trong tài liệu. Chỉ ở chỗ từng là một tab Docs vừa mở (GTVInput: `DocsPlaces`).
     public var mayAsk: Bool {
@@ -261,6 +516,7 @@ public struct SwallowedKeysWatch {
     /// Bộ gõ vừa thay ký tự trước con trỏ của tài liệu bằng `text`.
     public mutating func gaveInWindow(_ text: String, deleting count: Int = 0) {
         let units = Array(text.utf16)
+        paper.edited(deleting: count, with: text)
         if window, cursor >= count {
             everything.removeSubrange((cursor - count)..<cursor)
             everything.insert(contentsOf: units.map { ($0, false, false) }, at: cursor - count)
@@ -273,7 +529,10 @@ public struct SwallowedKeysWatch {
     }
     /// Bộ gõ vừa làm trang phơi cả đoạn văn ra (`EditWindow`): từ phím này (0, 1) là ký tự đầu của đoạn văn, không còn là ký tự trước con trỏ.
     public mutating func windowOpened() {
+        let held = booksHold
+        booksHold = true
         focusMayHaveMoved()
+        booksHold = held
         // (Từ đây tới lúc trang báo cả đoạn văn, bộ đệm vẫn chỉ có dấu "_" và chữ đoán: còn coi là lúc giấu chữ thì phím dấu kế tiếp sửa đúng chữ ĐẦU của đoạn — "tôi đang" ra "đôi dang".)
         (window, pile, emptyAtFirst) = (false, [], false)
         showsPlace = false
@@ -299,6 +558,15 @@ public struct SwallowedKeysWatch {
     /// — mũi tên, click trong chính terminal. Không ô thường nào có một đoạn như vậy: ở ô giữ chữ còn có các chữ thường đã gõ.
     private var signature: [UInt16] = []
     private var tailShown: [UInt16] = []
+    /// Đoạn ấy kết thúc ở đâu trong ô.
+    private var tailEnd = 0
+    /// Ngay trước mốc của ô xterm.js không còn là chữ đã thấy ở đó: ô đã bị xoá trắng và có chữ mới, dài bằng (hay hơn) mốc cũ. ("Trời", ⏎, trang đưa con trỏ sang một ô thường, "na2" dồn một cục:
+    /// con trỏ lại đúng là 3, trông như ô vừa trống — ký tự xoá từng vào ô ấy.)
+    private func headChanged(_ read: (Int, Int) -> String?) -> Bool {
+        let seen = tailShown.count - (tailEnd - xterm.base), n = min(seen, xterm.base)
+        guard n > 0, seen <= tailShown.count else { return false }
+        return read(xterm.base - n, n).map { Array($0.utf16) } != Array(tailShown[(seen - n)..<seen])
+    }
     /// Con trỏ của ô lúc đó.
     private var oldEnd = 0
     /// Ở lần xem gần nhất: trước con trỏ có ký tự xoá bộ gõ đã đưa mà ô chưa cho thấy nó giữ chữ — ô nhập ẩn của một xterm.js đã gõ từ trước.
@@ -348,7 +616,18 @@ public struct SwallowedKeysWatch {
         // terminal chậm từng thừa một ký tự.)
         if justProbed, let barrier, barrier.key == keys, barrier.sure || !sure { return }
         barrier = (keys, now, sure)
+        if sure { if let quiet, quiet.key == keys { self.quiet = (keys, quiet.from, now) } else { quiet = (keys, now, now) } }
     }
+    /// Các câu trả lời đủ (`sure`) của trang từ phím cuối, không có gì được gửi thêm: câu đầu và câu cuối lúc nào.
+    private var quiet: (key: Int, from: Double, to: Double)?
+    /// Trang đã trả lời hai lần cách nhau ít nhất hai nhịp vẽ: có gì muốn báo về phím cuối thì nó đã báo. (Một câu trả lời thì chưa: việc báo chỉ đi ở nhịp vẽ kế tiếp.)
+    private static let quietFor = 0.035
+    private var saidAll: Bool { quiet.map { $0.key == keys && $0.to - $0.from >= Self.quietFor } ?? false }
+    /// Chỉ còn phải biết trang đã xử lý hết chưa: trong ô là "_" cùng chính chuỗi vừa đưa, mà trang thì đã phơi đoạn văn ra (`paperBase`); hay phím dấu đã đi nguyên văn để chờ thấy chữ
+    /// (`noticeText`). Hỏi trang thêm một câu.
+    public var docsSilent: Bool { paper.known && !saidAll && (almostText || (isDocs || awaitsPlace) && paper.mirrored && !paper.ofLine && paper.base == nil) }
+    /// Biết chữ đã gõ nằm ở đâu trong ô, mà trong đó còn phím thô.
+    public func docsOwes(_ options: EngineOptions) -> Bool { docsEvident && docsLike && paper.base != nil && !story.erases && story.outcome(options: options).map { $0.text != paper.text } ?? false }
     private var justProbed = false
     /// Trang vừa trả lời thêm cho đủ, chưa có phím nào từ rào ấy.
     public mutating func settledSurely() { if barrier?.key == keys { barrier?.sure = true } }
@@ -367,13 +646,15 @@ public struct SwallowedKeysWatch {
     private var marked = false
     private var epoch = 0
     private mutating func forgetEverything() { (everything, cursor, marked, epoch) = ([], 0, false, epoch + 1) }
-    private mutating func noteEverything(_ units: [UInt16], byKey: Bool) {
+    /// `byLetter`: chữ bộ gõ đưa thay cho đúng một phím chữ thường ("ư" cho phím w): trình duyệt gửi nó như chữ của phím ấy, mà terminal đã in và chặn phím ngay ở keydown — nó cũng không bao giờ
+    /// nằm lại trong ô nhập ẩn của một terminal. ("w tuw " ở tab Docs vừa mở: không chữ gõ thẳng nào đứng trước chuỗi kiểu terminal.)
+    private mutating func noteEverything(_ units: [UInt16], byKey: Bool, byLetter: Bool = false) {
         if units.contains(0x7f) {
             marked = true
             for i in everything.indices where everything[i].typed { everything[i].tells = true }
         }
         if units.contains(Self.place) { placeTyped = true }
-        everything.insert(contentsOf: units.map { ($0, byKey && ((0x61...0x7a).contains($0) || (0x30...0x39).contains($0)), false) }, at: cursor)
+        everything.insert(contentsOf: units.map { ($0, byLetter || byKey && ((0x61...0x7a).contains($0) || (0x30...0x39).contains($0)), false) }, at: cursor)
         cursor += units.count
         if everything.count > 200 { forgetEverything() }
     }
@@ -413,7 +694,7 @@ public struct SwallowedKeysWatch {
         let revealed = marked && !keepsText && !notWindow && emptyAtFirst && epoch == 0 && !unsaid && rest == 0 && caret > cursor && cursor > 2
         var inWindow = false, start = caret - cursor
         let settled = barrier.map({ $0.key == keys && now - $0.at >= Self.barrierMargin }) == true
-        if settled, holdsPlace(caret: caret, read: read) {
+        if settled, saidAll, holdsPlace(caret: caret, read: read) {
             // Đoạn văn đang có đúng một chữ trước chuỗi ấy: con trỏ của nó tình cờ là con số trình duyệt vừa được báo, nên trang phơi chữ ra mà trình duyệt không báo gì thêm. (Nhiều
             // hay ít hơn một chữ thì con số đã khác, và cả đoạn văn đã được báo.) Trong ô của trang giờ là chữ ấy rồi tới chuỗi ấy, từ đầu ô.
             start = 0
@@ -446,15 +727,21 @@ public struct SwallowedKeysWatch {
             (marked, window, pile) = (false, true, [])
             return (dirty, clean, 0, true)
         }
+        keepsTextNow(now)
+        mustClean = false
+        return (dirty, clean, max(start, 0), false)
+    }
+    /// Ô giữ chữ, chắc chắn: mọi bằng chứng ngược lại trước đó là giả.
+    private mutating func keepsTextNow(_ now: Double) {
         forgetEverything()
         emptyAtFirst = false
         keepsText = true
         keptAt = now
+        window = false
         (intact, swallowed, sure, plausible, pageReported) = (false, false, false, false, false)
         (rangesPrint, keepsSome, xtermHere, nearXterm, hasOwnMarks, showsPlace, showsPlainText) = (false, false, false, false, false, false, false)
         xterm = XtermField()
         (previous, pending, last, older, prior, stained) = (nil, [], nil, nil, [], nil)
-        return (dirty, clean, max(start, 0), false)
     }
     /// Trước con trỏ (ở cuối ô) có đúng bao nhiêu đơn vị ĐẦU của sổ, gồm ít nhất một chuỗi kiểu terminal — và, chưa có bằng chứng nào khác, một chữ gõ thẳng đứng trước nó.
     /// (Chữ gõ thẳng ấy phải nằm trong phần khớp: xterm.js giữ chữ hoa, dấu cách và các chuỗi, nên cuối ô của nó có khi trùng đầu sổ — "D9␡␡Đ" — mà nó vẫn là terminal.)
@@ -484,6 +771,12 @@ public struct SwallowedKeysWatch {
     /// Focus có thể đã sang ô khác mà bộ gõ không được gắn lại (phím tắt ⌘, click, chuột dời): những gì đã ghi là của ô trước.
     public mutating func focusMayHaveMoved() {
         forgetEverything()
+        if !booksHold {
+            story.lost()
+            paper.lost()
+            (owesLine, awaitsPlace) = (false, false)
+        }
+        (docs, landedText, mustClean) = (nil, false, false)
         reported = true                 // (`window` thì còn: mỗi lần xem bộ đệm đều phải thấy lại dấu "_" của nó)
         notWindow = false
         chunkKey = 0
@@ -491,6 +784,7 @@ public struct SwallowedKeysWatch {
         keepsText = false
         intact = false
         heldReleased = false
+        provenHere = false
         last = nil
         older = nil
         prior = []
@@ -602,8 +896,11 @@ public struct SwallowedKeysWatch {
             return false
         }
         look(caret: caret, now: now, read: read)
-        return swallowed
+        return swallowed && (!owesLine || provenHere)
     }
+
+    /// Lần xem vừa rồi làm mất bằng chứng đã có (`before`: bộ theo dõi lúc trước nó), hay thấy trang báo chữ về.
+    public func turned(from before: SwallowedKeysWatch) -> Bool { before.intact && !intact || pageReported || keepsText && !before.keepsText }
 
     /// Phím dấu đang bị giữ lại, chưa vào ô, mà con trỏ trên màn hình đi thêm đúng một ô bằng chữ trước nó: chính trang đã in phím ấy ở keydown. Ô nhập ẩn đi theo con
     /// trỏ của terminal như vậy là của xterm.js. (Từ mở đầu bằng chữ hoa — "Ừ", "Ở" — thì đây là bằng chứng duy nhất: xterm.js giữ chữ hoa trong ô như một ô thường.)
@@ -631,7 +928,9 @@ public struct SwallowedKeysWatch {
     public mutating func insertedBetweenKeys(_ text: String) {
         let units = Array(text.utf16)
         guard !units.isEmpty else { return }
+        quiet = nil
         noteEverything(units, byKey: false)
+        paper.inserted(text, inKey: false)
         guessing = true
         pending.append(units)
         recent = Array((recent + [units]).suffix(4))
@@ -649,6 +948,8 @@ public struct SwallowedKeysWatch {
     /// Bộ gõ vừa gửi `text` thay `length` đơn vị ở `location` (tính từ đầu ô), trong hay ngoài lúc xử lý phím.
     public mutating func replaced(at location: Int, length: Int, with text: String) {
         let units = Array(text.utf16)
+        paper.replaced(at: location, length: length, with: text)
+        (lineRanged, quiet) = (true, nil)
         // (Google Docs lúc còn giấu chữ: trong ô chỉ có một dấu "_", nên thay (0, 1) là thay ký tự ngay trước con trỏ của tài liệu, vùng khác thì trang bỏ.)
         if location == 0, length == 1, cursor > 0 {
             everything.replaceSubrange((cursor - 1)..<cursor, with: units.map { (unit: $0, typed: false, tells: false) })
@@ -679,6 +980,7 @@ public struct SwallowedKeysWatch {
 
     /// Phím đang xử lý tới dồn cục (GTVInput: `ClientAdapter.keysCrowd`): các phím sau đang đứng ngay sau nó. xterm.js đọc chuỗi bộ gõ đưa bằng một hẹn giờ mà trình duyệt hoãn tới khung
     /// hình kế tiếp, còn chữ gõ thẳng thì nó gửi đi ngay: sửa bây giờ là chữ sau vượt lên trước ("dẳng", "tuờng" — đo trên trang thật, IME Lab 51531591198).
+    /// (Từ 1.24.0 chỉ còn khi trang đứng hình tới mức không chờ được: `ClientAdapter.letChunkLand`.)
     public var crowded = false
     /// Trang vừa trả lời câu hỏi gần nhất quá chậm (GTVInput đặt trước mỗi lần xem): lần báo tới lúc này có thể là của trước chuỗi vừa đưa.
     public var pageLate = false
@@ -689,7 +991,15 @@ public struct SwallowedKeysWatch {
     /// Ở phím đang xử lý đủ bằng chứng để gõ kiểu terminal.
     public var provenNow: Bool { !crowded && known }
     /// Đã biết ô là terminal, dù lúc này có gửi được chuỗi sửa hay không.
-    public var known: Bool { swallowed || (sure && intact) }
+    /// (Dòng mới gõ dồn cục sau ⏎: bằng chứng mang từ dòng trước sang thì chưa nói lên gì, trang có thể vừa đưa con trỏ sang một ô khác.)
+    public var known: Bool { (swallowed || (sure && intact)) && (!owesLine || provenHere) }
+    /// Dòng ấy sắp được gửi đi: chưa gì trái với việc ô vẫn là terminal của dòng trước thì coi như đúng vậy.
+    public mutating func trustLine() {
+        guard intact, !placeholder, !keepsText, !showsPlainText, !landedText, !pageReported else { return }
+        (swallowed, sure, provenHere, crowded) = (true, true, true, false)
+    }
+    /// Từ ⏎ cuối (hay từ lần cuối con trỏ có thể đã dời) đã có bằng chứng MỚI: chữ gõ sau đó không nằm lại trong ô.
+    private var provenHere = false
 
     /// Lần sửa đầu của từ (phím chưa xử lý, đã xem bộ đệm): true — terminal, sửa bằng ký tự xoá; nil — chưa nói được, phím đi nguyên văn
     /// rồi từ được sửa khi biết; false — ô thường. `typedBefore`: đã có ký tự nào của từ vào ô chưa; `caretUnmoved`: con trỏ trên màn
@@ -718,7 +1028,7 @@ public struct SwallowedKeysWatch {
     /// nói gì, mà hỏi xong thì trình duyệt không còn biết con trỏ ở đâu — các chữ gõ tiếp không làm thành cặp ngược được nữa ("Đúng" sau một cú click vào
     /// terminal ra "D9u11nà").
     public func landable(caretUnmoved: Bool) -> Bool {
-        guard confirmed, barrier?.sure == true, !keepsText, !swallowed, lastAlone, !lastByUs, let last, last.count == 1, last[0] != 0x7f else { return false }
+        guard confirmed, barrier?.sure == true, !keepsText, !swallowed || owesLine && !provenHere, lastAlone, !lastByUs, let last, last.count == 1, last[0] != 0x7f else { return false }
         return placeholder || !XtermField.stays(last[0]) || (caretUnmoved && !hasOwnMarks && !keepsSome && !xtermHere)
     }
 
@@ -745,6 +1055,10 @@ public struct SwallowedKeysWatch {
             guard placeholder || !last.allSatisfy(XtermField.stays) else { return nil }
             keepsText = true
             keptAt = pressedAt
+            landedText = true
+            mustClean = marked
+            // (Bằng chứng mang từ dòng trước sang là của một ô khác.)
+            (intact, swallowed, sure, plausible) = (false, false, false, false)
             return false
         }
         guard caret - next == last.count else { return nil }
@@ -755,6 +1069,7 @@ public struct SwallowedKeysWatch {
         swallowed = true
         plausible = true
         sure = true
+        provenHere = true
         guessesOnly = true
         // Bỏ cả chữ hoa, dấu cách — những thứ xterm.js giữ lại: ô tự xoá trắng (wterm). Loại ấy in cả phím bộ gõ đang giữ, ngay ở keydown.
         if !keepsSome, !xtermHere, last.contains(where: XtermField.stays) { clearsItself = true }
@@ -815,7 +1130,10 @@ public struct SwallowedKeysWatch {
         stained = nil
         hasOwnMarks = false
         var sameField = false, shrunk = false
-        if !hadPrevious, keys == 0 { emptyAtFirst = absolute == 0 && absoluteRead(0, 1) == nil }
+        if !hadPrevious, keys == 0 {
+            emptyAtFirst = absolute == 0 && absoluteRead(0, 1) == nil
+            if emptyAtFirst { story.begin(); paper.begin() }
+        }
         if lookAtWindow(caret: absolute, read: absoluteRead) { return }
         if let absolute {
             if !signature.isEmpty {
@@ -829,14 +1147,18 @@ public struct SwallowedKeysWatch {
                 xterm.base = max(0, absolute - 8)
                 xterm.replaced()
             }
-            if absolute < xterm.base { xterm.base = 0 }         // ⏎ vừa xoá trắng ô (hay focus đã sang ô khác)
+            if absolute < xterm.base || (xterm.clearing && headChanged(absoluteRead)) { xterm.base = 0 }         // ⏎ vừa xoá trắng ô (hay focus đã sang ô khác)
             if sameField { oldEnd = absolute } else { shrunk = absolute < oldEnd }
             if shrunk { oldEnd = 0 }
             rebaseNext = false
             // wterm: ô chỉ có đúng chuỗi vừa đưa, từ đầu ô — những gì trước đó đã bị nó xoá.
+            // (Mốc đứng ngay SAU chính chuỗi ấy, và từ đó không có chuỗi nào như vậy được đưa thêm: nó là thứ đầu tiên vào ô sau ⏎, không có gì trước nó để mà xoá. Xterm.js từng bị coi là wterm ở
+            // đó: "D9e5p" ⏎ "ve62" ra "vêề" — người rà, 01/01/2027. Mà chữ đứng trước mốc đã khác lúc lấy mốc, hay từ lúc ấy một chuỗi y như vậy đã được đưa thêm, thì nó là chuỗi MỚI, chỉ dài đúng
+            // bằng chuỗi cũ: "ệ" rồi "đ" gõ nhanh ở wterm — Helium, cùng ngày.)
             if xterm.base > 0, absolute <= Self.window, let all = absoluteRead(0, absolute).map({ Array($0.utf16) }),
-               chunks.contains(where: { $0.text == all }), absoluteRead(absolute, 1) == nil {
-                if !xterm.clearing, !xterm.unknown { clearsItself = true }
+               absolute > xterm.base || pending.contains(all) || xterm.took(all) || headChanged(absoluteRead), chunks.contains(where: { $0.text == all }), absoluteRead(absolute, 1) == nil {
+                // (… kể cả khi trước đó đã tưởng nó là xterm.js.)
+                if !xterm.clearing, !xterm.unknown { (clearsItself, keepsSome, xtermHere, nearXterm) = (true, false, false, false) }
                 xterm.base = 0
             }
         }
@@ -855,6 +1177,27 @@ public struct SwallowedKeysWatch {
             // (Con trỏ ở xa đầu ô: ô giữ chữ. Đang có vùng chọn / không biết con trỏ thì chưa nói được gì.)
             showsPlainText = absolute.map { $0 - start > Self.window } ?? false
             return
+        }
+        // Từ đầu ô tới con trỏ là đúng những gì đã gửi, và trang đã báo ít nhất một chữ thường gõ thẳng trong đó (chỉ thứ đưa vào cuối cùng mới có thể là chữ đoán; dấu cách, chữ hoa, chuỗi của bộ gõ thì terminal
+        // cũng giữ): trước chữ vừa gõ không có gì khác.
+        if start == 0, paper.mirrored, paper.base == nil, !paper.ofLine, caret <= paper.units.count, before.elementsEqual(paper.units[..<caret]),
+           paper.lettered(upTo: caret - (paper.inserts.last?.utf16.count ?? 1)) { paper.opensField = true }
+        // (Không tốn câu hỏi nào ở ô khác: dấu "_" đứng đầu, hay ô đã cho thấy nó giữ chữ.)
+        if docsEvident || start == 0 && before.first == Self.place {
+            lookForDocs(caret: absolute, read: absoluteRead)
+            if docs == .shown {
+                // Ô giữ chữ, và trong đó có đúng mọi thứ đã đưa vào: còn gì sai thì GTVInput sửa ngay sau lần xem này (`docsSettled`).
+                noticePlace(absolute, absoluteRead)
+                keepsTextNow(now)
+                showsPlainText = true
+                return
+            }
+            if docs == .hidden, !window {
+                // (GTVInput xem lại tài liệu ngay sau lần này. Mọi kết luận khác về ô đều thừa.)
+                noticePlace(absolute, absoluteRead)
+                plausible = true
+                return
+            }
         }
         xterm.starts(with: before)
         let expected = previous.flatMap { Self.expected($0, pending, caret: caret) }
@@ -888,9 +1231,16 @@ public struct SwallowedKeysWatch {
         // Docs: trang vừa báo lại đúng "_" (có thể kèm chữ gõ sau đó mà trình duyệt đoán — nó chèn chữ đoán ở TRƯỚC dấu ấy: đo ở Helium, IME Lab 51937157916), hay báo chữ
         // vừa thay trước khi đặt lại "_".
         let guessed = Array(pending.reversed().joined())
+        /// … cũng vậy, sau nhiều phím gõ ở chế độ tiếng Anh: trước con trỏ chỉ có chữ cuối, các chữ trước nó chồng ngược phía sau.
+        func piled() -> Bool {
+            guard pending.count > 1, let final = pending.last else { return false }
+            let rest = Array(pending.dropLast().reversed().joined()), after = read(caret, rest.count).map { Array($0.utf16) } ?? [], next = read(caret + rest.count, 1)
+            guard after == rest else { return false }
+            return (before.first == Self.place && Array(before.dropFirst()) == final && next == nil) || (before == final && next == "_" && read(caret + rest.count, 2) == nil)
+        }
         // (Chuỗi kiểu terminal vừa vào sau dấu ấy: trang sắp phơi cả đoạn văn ra, mọi chỗ sẽ khác — `kept` xem tiếp.)
         let bare = start == 0 && !unbroken && !(mayKeep && before.contains(0x7f)) && (atEnd && before.first == Self.place && (caret == 1 || Array(before.dropFirst()) == guessed)
-            || (!guessed.isEmpty && before == guessed && read(caret, 1) == "_" && read(caret, 2) == nil))
+            || (!guessed.isEmpty && before == guessed && read(caret, 1) == "_" && read(caret, 2) == nil) || piled())
         let rests = placeholder && !unbroken && (bare || (atEnd && (before == Self.erased + guessed || (!windowText.isEmpty && before == windowText + guessed))))
         if !hadPrevious {
             showsPlace = (bare && caret == 1 && lastCarried != [Self.place]) || (stacked != nil && carriedPlace)
@@ -909,14 +1259,17 @@ public struct SwallowedKeysWatch {
         let echo = atEnd && (chunks.contains { $0.text == before } || (heldReleased && lastByUs && last.map { $0 == before } ?? false))
         let echoed = echo && intact && before.contains(0x7f)
         if echo, confirmed, before.contains(0x7f) { notWindow = true }
-        if sinceEnter, atEnd, start == 0, !before.isEmpty { xterm.trustFirst(before) }
+        // (Dòng mới gõ dồn cục sau ⏎ ở một ô đã chắc là terminal, và giờ trang xử lý xong mọi phím: ô chỉ có những thứ xterm.js để lại, thiếu chữ đã gõ. Thiếu vì một lần xoá trắng nữa mà không ai hay thì
+        // không phải chuyện có thật.)
+        let lacking = owesLine && confirmed && !echo && !keepsText && !before.isEmpty && read(caret, 1) == nil && xterm.lacks(before)
+        if lacking { xterm.trust() } else if sinceEnter, atEnd, start == 0, !before.isEmpty { xterm.trustFirst(before) }
         if !xterm.unknown { sinceEnter = false }
         // xterm.js (xem trên): chữ trang báo đúng là những thứ nó giữ lại. `proof`: một ô giữ chữ thì phải có chữ khác.
         // (Vừa nhận lại đúng ô ấy sau ⌘V: không biết trong ô có gì — nhưng xterm.js đã xoá trắng nó lúc dán mà trình duyệt không được báo, nên
         // lần báo kế tiếp chỉ có những thứ nằm lại từ lúc đó.)
         let stays = atEnd && !echo && !keepsText ? xterm.state(before, emptied: shrunk && intact) : nil
         // (Phím dấu bị giữ lại rồi được đưa vào ô — `heldReleased` —, "u" + "72": ô chỉ có đúng nó, thiếu chữ gõ thẳng trước nó, cũng vậy. Terminal loại nào thì chưa nói.)
-        let proof = stays?.lacksLetters ?? (echo && heldReleased && releasedLooksOdd && !keepsText && !before.contains(0x7f) && xterm.plainLacks(before))
+        let proof = lacking || stays?.lacksLetters ?? (echo && heldReleased && releasedLooksOdd && !keepsText && !before.contains(0x7f) && xterm.plainLacks(before))
         // Đã có bằng chứng, chỉ không tính được xterm.js phải có gì (gõ ngay sau ⏎): trong ô toàn dấu cách, chữ hoa và chữ của các chuỗi bộ gõ đưa, có ký tự xoá.
         // Chưa có gì trái với nó cả ("Ba2", rồi "A5" ở terminal của VS Code từng ra "Bà A5").
         // (Phần tính từ mốc có khi chỉ là một dấu cách: "ẹp ", gõ nhầm, ⌫, từ kế tiếp, dấu cách. Các chuỗi ấy đứng ngay trước mốc.)
@@ -930,7 +1283,13 @@ public struct SwallowedKeysWatch {
         // Ô ấy vừa bị ⏎ xoá trắng (có thể kèm ký tự gõ sau đó mà trình duyệt đoán).
         let typedOnly = before.isEmpty || (pending.count == 1 && before == pending[0])
         let cleared = atEnd && !echo && stays == nil && !ours && xterm.clearing && intact && typedOnly
-        if !unbroken { xterm.clearing = false }
+        // (Trang chậm: nó vừa đọc tới chuỗi cuối đưa TRƯỚC ⏎ — từ đó chưa có gì nằm lại được trong ô được đưa thêm. Lần xoá trắng còn chưa tới.)
+        if !unbroken, !(xterm.clearing && xterm.kept.isEmpty && !before.isEmpty && (echo || ours)), !(atEnd && xterm.wasBeforeEnter(before)) { xterm.clearing = false }
+        // Dòng mới gõ dồn cục sau ⏎, trang còn đang tới giữa nó: trong ô chỉ có đúng những thứ xterm.js để lại của khúc ấy ("git st", ô mới có " "). Chưa trái gì với việc nó vẫn là terminal ấy; coi là ô
+        // thường thì phím dấu bị giữ lại, mà terminal đã in nó ở keydown rồi ("Ho66m").
+        // (… hay trang còn chưa tới cả ⏎: nó vừa báo về một khúc của dòng TRƯỚC.)
+        let late = atEnd && !echo && !before.isEmpty && xterm.wasBeforeEnter(before)
+        let midLine = late || owesLine && atEnd && !echo && !before.isEmpty && (xterm.held(before) || xterm.kept.starts(with: before))
         // Lần thay có vùng vừa rồi tới một ô nhập không giữ chữ: trang báo ô rỗng (có thể kèm ký tự gõ sau đó mà trình duyệt đoán).
         let emptied = !unbroken && !echo && rangesAwaited > 0 && typedOnly && read(caret, 1) == nil
         // (Trong ô chỉ có đúng dấu cách / chữ hoa vừa gõ: xterm.js giữ lại chúng, mà lần thay có vùng thì nó không nhận — chưa nói được chữ thay có được in không.
@@ -1003,12 +1362,14 @@ public struct SwallowedKeysWatch {
             last = ((emptied || cleared) && !before.isEmpty) || stands ? last : nil
             older = nil
             // (`stays`: cả ô thường lẫn xterm.js đều có thể đang có đúng chữ đó — chưa nói lên gì.)
-            pageReported = hadPrevious && !echo && !emptied && !cleared && stays == nil && !ours && !rests
+            pageReported = hadPrevious && !echo && !emptied && !cleared && stays == nil && !ours && !rests && !midLine
             // (Chuỗi có ký tự xoá vừa đưa mà trang chưa đọc tới — rào sau nó chưa xong —, và trước con trỏ chỉ có những thứ xterm.js giữ lại: lần báo này là của lúc
             // TRƯỚC chuỗi ấy, VS Code vừa mở còn đang nghẽn. Tưởng ô giữ chữ thì từ đầu tiên ra "đa5i": IME Lab 52038314418.)
             showsPlainText = pageReported && !before.contains(0x7f) && !(pageLate && chunkUnread && now - chunkAt < Self.unreadFor && before.allSatisfy(XtermField.stays))
         }
         if inOrder { showsPlainText = true }
+        // (Dòng mới gõ dồn cục sau ⏎ ở một terminal, mà trang vừa báo về chữ thường: nó đã đưa con trỏ sang một ô giữ chữ.)
+        if owesLine, showsPlainText, !before.allSatisfy(XtermField.stays) { landedText = true }
         if !unbroken {
             guessing = !pending.isEmpty
             erases = 0
@@ -1043,14 +1404,21 @@ public struct SwallowedKeysWatch {
         let typedOne = pending.count == 1 && pending[0].count == 1 && lastAlone && !lastByUs
         let refused = confirmed && placeholder && typedOne && caret == 1 && (!unbroken || (before == pending[0] && before[0] != Self.place && read(1, 1) == "_"))
         if let stacked { known += stacked }
-        intact = !keepsText && ((intact && (unbroken || echoed || emptied || cleared || stays != nil || ours || rests)) || refused || pair || proof || sameField || stacked != nil)
+        intact = !keepsText && ((intact && (unbroken || echoed || emptied || cleared || stays != nil || ours || rests || midLine)) || refused || pair || proof || sameField || stacked != nil)
         swallowed = pair || refused || (confirmed && intact)
         sure = intact && (sure || swallowed)
+        provenHere = intact && (provenHere || pair || refused || proof || echoed && chunkKey > 0 && !chunkUnread)
+        if owesLine, paper.ofLine, intact, start == 0, before.count > 1, before == paper.units, !before.allSatisfy(XtermField.stays) {
+            // Dòng mới gõ dồn cục sau ⏎ ở một terminal, mà trong ô có đúng mọi chữ của nó, đúng thứ tự: một ô giữ chữ cũng y như vậy. (Ở terminal thì chỉ khi các chữ trình duyệt đoán, chồng ngược
+            // lên nhau, tình cờ đọc xuôi cũng thế: "cac". Phím kế tiếp là rõ.)
+            (intact, swallowed, sure) = (false, false, false)
+        }
         if hadPrevious, !unbroken, before.first != Self.place, !echo { reported = true }
         guessesOnly = !keepsText && unbroken && (guessesOnly || pair)
         misleads = guessesOnly && (everything.isEmpty || Self.lastWord(before[...]) != Self.lastWord(everything[..<cursor].map(\.unit)[...]))
         let tail = min(start + caret, Self.tail)
         tailShown = tail <= caret ? Array(before.suffix(tail)) : absoluteRead(start + caret - tail, tail).map { Array($0.utf16) } ?? []
+        tailEnd = start + caret
         hasOwnMarks = !keepsText && tailShown.contains(0x7f)
         // (Gõ nhầm chữ đầu, ⌫, gõ lại "a1": không coi đây là ô còn chưa biết thì không có rào nào sau chữ ấy, và phím dấu đi kiểu ô thường.)
         let unerased = erased && unbroken && !before.isEmpty
@@ -1085,7 +1453,9 @@ public struct SwallowedKeysWatch {
         var holds = false
         if pair, !keepsSome, let last, start + caret > last.count, start + caret <= Self.window,
            let all = absoluteRead(0, start + caret - last.count).map({ Array($0.utf16) }) {
-            holds = !chunks.contains { $0.text == all }
+            // (Vừa được gắn lại thì không còn nhớ chuỗi nào đã đưa: cả ô chỉ là một chuỗi kiểu ấy thì wterm cũng để lại đúng như vậy trong bộ đệm. Tưởng là xterm.js thì từ đó phím dồn cục nằm nguyên con số — gõ ở wterm, một
+            // ứng dụng khác chen ra trước rồi quay về: Helium thật, 02/01/2027.)
+            holds = !chunks.contains { $0.text == all } && !Self.oneEdit(all)
         }
         if !unbroken, atEnd, !echo { xterm.reported(before) }
         if stays != nil || ours || cleared || sameField || holds, intact {
@@ -1112,6 +1482,12 @@ public struct SwallowedKeysWatch {
         }
     }
 
+    /// Đúng một chuỗi kiểu terminal: ký tự xoá (trước nó có thể có một ký tự mồi), rồi chữ mới — không có dấu cách nào.
+    private static func oneEdit(_ text: [UInt16]) -> Bool {
+        let rest = text.first == 0x7f ? text[...] : text.dropFirst(), word = rest.drop { $0 == 0x7f }
+        return rest.first == 0x7f && !word.isEmpty && !word.contains(0x7f) && !word.contains(0x20)
+    }
+
     /// Phím vừa xử lý xong. `inserted`: chuỗi nó đưa vào ô theo cách Chromium có đoán (ký tự của phím đi thẳng, chuỗi bộ gõ
     /// chèn không kèm vùng thay); nil: không gì. `transparent`: phím không chèn gì theo cách đó mà là một lần thay chữ CÓ
     /// vùng thay của chính bộ gõ (đường ô web) — nó không ngắt cặp (xem trên). `keepsFocus`: phím không đưa gì vào ô nhưng
@@ -1124,14 +1500,29 @@ public struct SwallowedKeysWatch {
     /// cùng phím bộ gõ đã thay chữ (⌫ giữa từ làm dấu thanh đổi chỗ). `arrow`: phím là ← hay → — bằng chứng còn đó, nhưng xterm.js có thể tự xoá trắng ô (mất
     /// focus rồi được focus lại) trước phím kế tiếp mà trình duyệt không báo: lần xem sau phải thấy lại đúng đoạn cuối của ô thì mới lấy mốc mới từ đó.
     public mutating func keyEnded(inserted: String?, parts: [String]? = nil, keepsFocus: Bool = false, transparent: Bool = false, enter: Bool = false,
-                                  unseen: Bool = false, passed: Bool = true, arrow: Bool = false, leftwards: Bool = false, byCapital: Bool = false) {
+                                  unseen: Bool = false, passed: Bool = true, arrow: Bool = false, leftwards: Bool = false, byCapital: Bool = false, typed: String? = nil,
+                                  newLine: Bool = false, capsLock: Bool = false) {
         keys += 1
+        let booksHold = self.booksHold
+        defer { (self.booksHold, gathered) = (false, false) }
+        if unseen && !booksHold || enter || arrow || (typed == nil && !keepsFocus) {
+            (self.booksHold, owesLine, story, paper) = (false, false, KeyStory(), DocsPaper())
+            // (⏎ ở một terminal: dòng mới trống trơn — hay con trỏ đã sang một ô khác của trang.)
+            if newLine { story.begin(); paper.begin(ofLine: true); lineRanged = false }
+        } else {
+            // (Phím ⌫ bộ gõ làm thay trang, hay giữ lại, thì với người gõ vẫn là một lần ⌫.)
+            if let typed { story.typed(typed, capsLock: capsLock) } else { story.backspaced() }
+            if let inserted, !inserted.isEmpty { if inserted.utf16.count == 1 { paper.typed(inserted) } else { paper.inserted(inserted, inKey: true) } }
+            if typed == nil, passed { paper.backspaced() }
+            if gathered { paper.sentInKey() }
+        }
         if arrow, intact, keepsSome, tailShown.contains(0x7f) { signature = tailShown }
         plausible = false
         swallowed = false
         erased = keepsFocus && !enter && passed && !unseen
         erases = erased ? erases + 1 : 0
         if enter {
+            provenHere = false
             chunkKey = 0
             keepsText = false
             sure = false
@@ -1139,7 +1530,7 @@ public struct SwallowedKeysWatch {
         }
         let text = inserted.flatMap { $0.isEmpty ? nil : Array($0.utf16) }
         if unseen || enter || (text == nil && !keepsFocus && !transparent) { forgetEverything() }
-        if let text { noteEverything(text, byKey: text.count == 1 && passed) }
+        if let text { noteEverything(text, byKey: text.count == 1 && passed, byLetter: text.count == 1 && typed.map { $0.utf16.count == 1 && (0x61...0x7a).contains($0.utf16.first!) } ?? false) }
         if erased { eraseEverything() }
         if arrow, !unseen { moveEverything(left: leftwards) }
         // (Con trỏ đã dời giữa hai lần chèn — mũi tên, click, ⌫, phím không rõ: ở ô thường chữ gõ trước đứng SAU chữ gõ sau là chuyện thường, không phải chữ đoán
@@ -1191,7 +1582,7 @@ public struct SwallowedKeysWatch {
 }
 
 /// Các chuỗi dài hơn một đơn vị bộ gõ đưa gần đây, và dòng lệnh nếu ô là terminal: đủ để dọn một ô hoá ra GIỮ chữ mà đã nhận chuỗi kiểu
-/// terminal (ký tự mồi + ký tự xoá + chữ mới) như chữ thường.
+/// terminal (ký tự xoá + chữ mới, có khi trước đó là ký tự mồi) như chữ thường.
 struct GivenChunks {
     /// `deletes`: những ký tự mà các ký tự xoá của chuỗi nhắm tới (theo thứ tự xoá, không tính ký tự mồi).
     typealias Chunk = (text: [UInt16], deletes: [UInt16])
@@ -1204,23 +1595,36 @@ struct GivenChunks {
         for (i, unit) in inserted.enumerated() {
             if unit != 0x7f {
                 line.append(unit)
-            } else if let gone = line.popLast(), i > 1 {        // (ký tự xoá đầu tiên là của ký tự mồi)
+            } else if let gone = line.popLast(), i > 1 || inserted[0] == 0x7f {        // (có ký tự mồi thì ký tự xoá đầu tiên là của nó)
                 deletes.append(gone)
             }
         }
         if line.count > 128 { line.removeFirst(line.count - 128) }
         guard inserted.count > 1 else { return }
         chunks.append((inserted, deletes))
-        if chunks.count > 4 { chunks.removeFirst() }
+        // (Đủ cho đoạn cuối ô mà `SwallowedKeysWatch.allOurs` đối chiếu: chuỗi ngắn nhất chỉ hai đơn vị.)
+        if chunks.count > 12 { chunks.removeFirst() }
     }
     mutating func backspaced() { _ = line.popLast() }
     mutating func lineEnded() { line = [] }
+    var lineText: String { String(decoding: line, as: UTF16.self) }
+    /// Mọi đơn vị của các chuỗi ấy.
+    var sent: [UInt16] { chunks.flatMap(\.text) }
 
-    /// `text` chỉ gồm các chuỗi có ký tự xoá bộ gõ đã đưa (nguyên vẹn hay còn một phần), dấu cách và chữ hoa. `marked`: phải có ký tự xoá.
+    /// `text` chỉ gồm các chuỗi có ký tự xoá bộ gõ đã đưa (chuỗi đầu có khi chỉ còn phần cuối; chuỗi cuối có khi mới vào được phần đầu: Gecko đưa từng ký tự một), dấu cách và chữ hoa. `marked`: phải có ký tự xoá.
+    /// (Phải ghép được bằng từng CHUỖI. Tới 1.23.0 thì so từng ký tự: chữ "o" trình duyệt đoán ở cuối ô cũng được coi là của bộ gõ chỉ vì một chuỗi cũ có chữ "o" — "chào", →, từ kế tiếp nằm nguyên con số, IME Lab 53109990411.)
     func isAll(_ text: [UInt16], marked: Bool = true) -> Bool {
         guard !marked || text.contains(0x7f) else { return false }
-        let ours = Set(chunks.flatMap { $0.text.contains(0x7f) ? $0.text : [] })
-        return text.allSatisfy { ours.contains($0) || XtermField.stays($0) }
+        let ours = chunks.map(\.text).filter { $0.contains(0x7f) }
+        var upTo = [true]
+        for end in 1...max(1, text.count) where end <= text.count {
+            upTo.append((XtermField.stays(text[end - 1]) && upTo[end - 1]) || ours.contains { chunk in
+                chunk.count <= end ? upTo[end - chunk.count] && text[(end - chunk.count)..<end].elementsEqual(chunk) : chunk.suffix(end).elementsEqual(text[..<end])
+            })
+        }
+        return upTo[text.count] || (1...max(1, text.count)).contains { n in n <= text.count && upTo[text.count - n] && ours.contains { $0.starts(with: text[(text.count - n)...]) } }
+            // (Gecko báo chữ trước, con trỏ sau: con trỏ còn đứng giữa một chuỗi đã bị cắt đầu, "␡|Á".)
+            || ours.contains { chunk in text.count < chunk.count && (0...(chunk.count - text.count)).contains { chunk[$0..<($0 + text.count)].elementsEqual(text) } }
     }
 
     /// `text` sau khi dọn: mỗi chuỗi kiểu terminal còn nằm trong đó được thay bằng phần chữ mới của nó, và chữ nó định xoá thì xoá thật — chỉ
@@ -1343,6 +1747,10 @@ struct XtermField {
     mutating func reported(_ before: [UInt16]) { shown = Text(now: before, recent: [before]) }
 
     mutating func replaced() { unknown = true }
+    /// Từ mốc tới giờ `chunk` đã được đưa vào.
+    func took(_ chunk: [UInt16]) -> Bool {
+        kept.count >= chunk.count && (0...(kept.count - chunk.count)).contains { kept[$0..<($0 + chunk.count)].elementsEqual(chunk) }
+    }
     /// Ô rỗng từ lần cuối biết chắc, và chưa gì được đưa vào từ đó.
     var untouched: Bool { base == 0 && !unknown && kept.isEmpty && whole.isEmpty }
     /// Thay `length` đơn vị ở `location` (tính từ đầu ô, theo chữ của một ô giữ chữ) bằng `units`; vùng nằm ngoài chữ đang có thì trình duyệt
@@ -1407,8 +1815,12 @@ struct XtermField {
         if let old = fresh?.now { fresh?.now = Array(old.dropLast()) }
         if !kept.isEmpty { remember() }
     }
+    /// Ô (nếu là của xterm.js) đang có gì lúc ⏎ được gõ: trang chậm thì sau đó nó còn báo về từng khúc của dòng ấy.
+    private var beforeEnter: [UInt16] = []
+    func wasBeforeEnter(_ text: [UInt16]) -> Bool { clearing && !text.isEmpty && beforeEnter.starts(with: text) }
     mutating func entered() {
         clearing = !kept.isEmpty || base > 0
+        beforeEnter = unknown ? [] : kept
         forget()
         looked = false                  // (⏎ ở một ô nhiều dòng chỉ thêm một dòng mới: chữ trước nó còn nguyên)
     }
@@ -1429,8 +1841,12 @@ struct XtermField {
     mutating func holdsOnly(_ chunk: [UInt16]) -> Bool {
         let known = kept.count >= chunk.count && Array(kept.suffix(chunk.count)) == chunk
         let lost = known && kept.count > chunk.count && base == 0 && !unknown && !clearing
+        // (Trang chậm: nó mới đọc tới chuỗi này, thứ đưa sau nó còn đang tới.)
+        let coming = !known && !unknown && kept.starts(with: chunk) ? Array(kept.dropFirst(chunk.count)) : []
         forget()
-        if known { inserted(chunk, composed: true) }
+        // (Chuỗi mang luôn ⏎ của dòng trước: trang không thấy phím ⏎ nào, nên xterm.js không xoá trắng ô — chuỗi ấy còn đứng đầu dòng mới.)
+        if known || !coming.isEmpty || chunk.last == 0x0d { inserted(chunk, composed: true) }
+        if !coming.isEmpty { inserted(coming, composed: true) }
         return lost
     }
 
@@ -1479,6 +1895,9 @@ struct XtermField {
             unknown = false
         }
     }
+    /// Trong ô có đúng mọi thứ xterm.js để lại, và chỉ chúng: thiếu chữ đã gõ.
+    func lacks(_ text: [UInt16]) -> Bool { text == kept && text != whole }
+    mutating func trust() { unknown = false }
     /// Trong ô có đúng những thứ nằm lại, lúc này hay ở một trạng thái gần đây (trang chưa kịp báo).
     func held(_ text: [UInt16]) -> Bool { text == kept || past.contains { $0.kept == text } || passing.contains(text) }
     /// Trong ô (chữ `text`, con trỏ ở `caret`, không gì sau nó) có đúng những thứ nằm lại.
@@ -1610,6 +2029,8 @@ public struct PageQueue {
         quick = []
         return true
     }
+    /// Trang còn nợ bấy nhiêu việc, theo những gì đã biết.
+    public var behind: Int { waiting }
 
     /// Lúc phím cuối được gửi, trang đã làm xong mọi phím trước nó.
     private var alone: Bool {
