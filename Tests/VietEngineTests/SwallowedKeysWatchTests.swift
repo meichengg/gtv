@@ -43,6 +43,22 @@ private struct ChromiumCache {
 /// Bộ theo dõi ô nuốt phím, chạy trên mô hình bộ đệm của Chromium: ô nuốt phím (trang không báo gì) và ô thường (trang báo
 /// lại chữ thật sau mỗi phím).
 final class SwallowedKeysWatchTests: XCTestCase {
+    /// Chữ trình duyệt đoán ở cuối ô không phải chữ của bộ gõ, dù một chuỗi cũ có đúng chữ ấy ("áo", rồi "chào", →: từ kế tiếp nằm nguyên con số — IME Lab 53109990411).
+    func testOnlyWholeEditsAreOurs() {
+        var given = GivenChunks()
+        for c in ["\u{7F}ơ", "\u{7F}ớ", "\u{7F}\u{7F}áo", "2\u{7F}\u{7F}à"] { given.note(Array(c.utf16)) }
+        func ours(_ t: String) -> Bool { given.isAll(Array(t.utf16)) }
+        XCTAssertTrue(ours("\u{7F}ơ\u{7F}ớ \u{7F}\u{7F}áo"))
+        XCTAssertTrue(ours("ớ \u{7F}ơ A \u{7F}ớ "), "chuỗi đầu bị cắt")
+        XCTAssertTrue(ours("\u{7F}ơ 2\u{7F}"), "chuỗi cuối mới vào một phần (Gecko)")
+        XCTAssertFalse(ours("\u{7F}ơ\u{7F}ớ \u{7F}ào"))
+        XCTAssertFalse(ours("\u{7F}ơo"))
+        XCTAssertFalse(ours("\u{7F}ơ\u{7F}ớ c"))
+        XCTAssertFalse(ours("ơ ớ "), "không ký tự xoá nào")
+        XCTAssertTrue(given.isAll(Array(" AB ".utf16), marked: false))
+        XCTAssertTrue(given.isAll([], marked: false))
+    }
+
     fileprivate var watch = SwallowedKeysWatch()
     private var cache = ChromiumCache()
     private var now = 50.0
