@@ -317,6 +317,21 @@ func post(_ code: CGKeyCode, _ flags: CGEventFlags, _ text: String?) {
     for (flag, mcode) in held.reversed() { current.remove(flag); postFlags(mcode, current) }
 }
 
+/// Một chữ tới từ bàn phím điện thoại qua Chrome Remote Desktop (remoting/host/input_injector_mac.cc, `InjectTextEvent`): cặp phím CÁCH (mã 49) mang sẵn chữ ấy, không cờ nào, nhấn rồi nhả liền.
+func postText(_ grapheme: String) {
+    check()
+    releaseAll()
+    dropSticky()
+    let u = Array(grapheme.utf16)
+    for down in [true, false] {
+        guard let e = CGEvent(keyboardEventSource: nil, virtualKey: 49, keyDown: down) else { continue }
+        e.flags = []
+        e.keyboardSetUnicodeString(stringLength: u.count, unicodeString: u)
+        if down { logPress(49) }
+        e.post(tap: .cgSessionEventTap)
+    }
+}
+
 func selectInputSource(_ id: String) {
     if id == "abc", let latin = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue() {
         TISSelectInputSource(latin)     // bàn phím Latin của máy (ABC hoặc US)
@@ -456,6 +471,7 @@ while let c = s.first {
         let name = String(s[s.index(after: s.startIndex)..<end])
         s = s[s.index(after: end)...]
         if name.hasPrefix("WAIT") { dropSticky(); pause(useconds_t(Int(name.dropFirst(4)) ?? 0) * 1000); continue }
+        if name.hasPrefix("TEXT:") { for g in name.dropFirst(5) { postText(String(g)); pause(delay) }; continue }
         if name.hasPrefix("HOLD:") { keyHold = useconds_t((Int(name.dropFirst(5)) ?? 6) * 1000); continue }
         if name.hasPrefix("MS:") { delay = useconds_t((Int(name.dropFirst(3)) ?? 50) * 1000); continue }
         if name.hasPrefix("IS:") { selectInputSource(String(name.dropFirst(3))); continue }
