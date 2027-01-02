@@ -656,7 +656,7 @@ private final class ClientAdapter: TextClient {
         currentKey = event.keyCode
         keyRepeats = event.isARepeat
         webKeyErases = event.keyCode == 51 || event.keyCode == 117
-        keyMoves = Self.moves.contains(event.keyCode) && event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift])
+        keyMoves = Self.idleWhenEmpty(event)
     }
     var webKeepsText: Bool { geckoWatching && gecko.keepsSome }
     /// Gecko: lần sửa của phím đang xử lý phải đúng cho cả terminal lẫn ô thường (`TextClient.webFitsBoth`): ô còn trống theo bộ đệm mà chữ gần nhất đã
@@ -843,6 +843,14 @@ private final class ClientAdapter: TextClient {
     private var keyMoves = false
     private(set) var webKeyErases = false
     static let moves: Set<UInt16> = [123, 124, 125, 126, 115, 119, 116, 121]
+    /// Phím không làm gì được trong một ô trống trơn: mũi tên, Home, End…; ⌫, ⌦ (cả khi kèm ⌥, ⌘); ⌘A. (Người ta hay bấm ⌘A ⌫ trước khi gõ, ô có gì hay không cũng vậy. Coi đó là những phím không biết tác dụng thì từ đầu tiên
+    /// phải chờ trang báo, và ở một trang còn đang tải con số nằm lộ ra 0,2 giây — Wikipedia, Gemini ở Zen, 02/01/2027.)
+    static func idleWhenEmpty(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if moves.contains(event.keyCode) { return flags.isEmpty }
+        if event.keyCode == 51 || event.keyCode == 117 { return !flags.contains(.control) }
+        return flags == .command && event.charactersIgnoringModifiers?.lowercased() == "a"
+    }
     /// Trình duyệt này đã gặp terminal kiểu fx.sh có cùng chiều cao dòng với ô đang gõ (`GeckoTerminalPlaces.met`): không đợi gì cả, lần sửa đầu tiên
     /// đã phải đúng.
     var geckoMet = false
@@ -942,15 +950,33 @@ private final class ClientAdapter: TextClient {
         remembered = nil
         given += text
         replacedInKey = true
-        gecko.replacedBothWays(at: location, length: length, marks: marks, with: text)
-        DebugLog.write("ô web Gecko: lần sửa đúng cả hai khả năng, thay \(length) đơn vị ở \(location)")
+        // xterm.js đọc ô nhập một nhịp (setTimeout 0) sau `compositionend`, và nếu lúc ấy một lần soạn khác đã bắt đầu thì nó lấy cả chữ đang soạn. Mỗi việc bộ gõ làm là một tin riêng gửi sang trang, nên hẹn giờ ấy có khi
+        // chạy đúng giữa hai lần soạn liền nhau (bỏ đoạn cũ, rồi đưa con trỏ về cuối): ký tự không bề rộng của lần thứ hai lọt lên dòng lệnh, "Đú‹200B›ng" — Firefox, Zen, LibreWolf, 4 / 150 (IME Lab 53233149616).
+        // Ô đã cho thấy nó giữ chữ thì một lần soạn là đủ: đè lên cả đoạn, chốt bằng đúng chữ phải còn lại. Ô còn trống trơn thì không được: có khi là wterm, nó gửi đi chính chữ của lần chốt.
+        let once = geckoBoxHolds()
+        gecko.replacedBothWays(at: location, length: length, marks: marks, with: text, once: once)
+        DebugLog.write("ô web Gecko: lần sửa đúng cả hai khả năng, thay \(length) đơn vị ở \(location)\(once ? " (một lần soạn)" : "")")
         send { [notFound] in $0.insertText(marks + text, replacementRange: notFound) }
-        erase(location, length + marks.utf16.count)
-        erase(location + text.utf16.count, 0)
+        if once {
+            let all = NSRange(location: location, length: length + marks.utf16.count + text.utf16.count)
+            send { $0.setMarkedText("\u{200B}", selectionRange: NSRange(location: 1, length: 0), replacementRange: all) }
+            send { [notFound] in $0.insertText(text, replacementRange: notFound) }
+        } else {
+            erase(location, length + marks.utf16.count)
+            erase(location + text.utf16.count, 0)
+        }
         // Con trỏ Gecko trả lời từ giờ là chỗ nó tự tính, tới khi trang báo (như sau lần chốt của một lần dò).
         geckoCommitted = nil
         geckoCaretShift = 0
         geckoCaretEmulated = true
+    }
+
+    /// Gecko: trang đã báo có chữ ngay trước con trỏ (không tính ký tự không bề rộng, ký tự xoá của chính bộ gõ). Ô nhập của wterm không bao giờ như vậy: nó chặn phím chữ ngay ở keydown, và xoá trắng ô sau mỗi thứ nó nhận.
+    private func geckoBoxHolds() -> Bool {
+        guard let client else { return false }
+        let at = client.selectedRange().location
+        guard at != NSNotFound, at > 0, let unit = client.attributedSubstring(from: NSRange(location: at - 1, length: 1))?.string.utf16.first else { return false }
+        return unit != 0x200B && unit != 0x7F
     }
 
     /// Gecko, WebKit: ô đang cho thấy đúng những gì ô nhận chữ ẩn của Google Docs, Slides cho thấy.
@@ -3419,7 +3445,7 @@ final class GTVInputController: IMKInputController {
         } else if kind == .lineEnd {
             adapter.gecko.lineEnded()
         } else if typed == nil, given.isEmpty {
-            adapter.gecko.changedOtherwise(moves: plain && moves.contains(event.keyCode))
+            adapter.gecko.changedOtherwise(moves: ClientAdapter.idleWhenEmpty(event))
         }
         // Phím có thể làm rỗng một ô thường: ⌫ / ⌦, ⏎, và mọi phím không ra chữ trừ mũi tên, Home, End, Page Up / Down.
         let emptier = event.keyCode == 51 || event.keyCode == 117 || kind == .lineEnd
@@ -4357,6 +4383,15 @@ final class GTVInputController: IMKInputController {
     /// `SwallowedKeysWatch.window` thì thêm một lần đọc chữ trước con trỏ (xem cách đọc ở `SwallowedKeysWatch`). Click / phím
     /// bộ gõ không thấy, chuột dời chỗ: bỏ những gì đã ghi (như `beginForwardingKey`).
     private func beginSwallowKey(_ event: NSEvent, unseen: Bool) {
+        #if DEBUG
+        if let c = adapter.client {
+            let sel = c.selectedRange(), t0 = ProcessInfo.processInfo.systemUptime
+            func at(_ i: Int) -> String { var r = NSRect.zero; _ = c.attributes(forCharacterIndex: i, lineHeightRectangle: &r); return "\(Int(r.minX)),\(Int(r.minY)),\(Int(r.width))×\(Int(r.height))" }
+            let zero = at(0), here = at(max(0, sel.location == NSNotFound ? 0 : sel.location)), far = at(1_000_000), far2 = at(900_000)
+            let before = sel.location == NSNotFound || sel.location > 1_000_000 ? "?" : c.attributedSubstring(from: NSRange(location: 0, length: min(sel.location + 6, 40)))?.string ?? "nil"
+            DebugLog.write("ĐO2 phím \(event.keyCode) sel=\(sel.location)+\(sel.length) đầu=\(zero) đây=\(here) xa=\(far) xa2=\(far2) \(Int((ProcessInfo.processInfo.systemUptime - t0) * 1_000_000)) µs chữ=\(before.debugDescription)")
+        }
+        #endif
         let pointer = NSEvent.mouseLocation
         let moved = adapter.pointerAtLastKey.map { hypot($0.x - pointer.x, $0.y - pointer.y) > 8 } ?? false
         adapter.pointerAtLastKey = pointer
