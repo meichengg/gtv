@@ -158,6 +158,8 @@ public struct GeckoSwallowWatch {
     public private(set) var latched = false
     /// Chữ cái của lần dò đang nằm trong ô (đang soạn).
     public private(set) var probing = false
+    /// Từ lúc gắn, bộ gõ đã soạn hộ chữ nào vào ô chưa: wterm cũng cho thấy chữ ấy trong ô vài mili giây, nên thấy nó ở đó không nói lên gì.
+    public private(set) var probedHere = false
     /// Chữ cái ấy vừa được chốt, đang đọc lại đầu ô.
     public private(set) var reading = false
     private var emptyAtKey = false
@@ -581,8 +583,9 @@ public struct GeckoSwallowWatch {
         xterm.replaced(at: location, length: length, with: Array(text.utf16))
     }
     /// Bộ gõ vừa gửi một lần sửa đúng cả hai khả năng (`Session.webReplace`).
-    public mutating func replacedBothWays(at location: Int, length: Int, marks: String, with text: String) {
-        xterm.replacedBothWays(at: location, length: length, marks: Array(marks.utf16), with: Array(text.utf16))
+    /// `once`: bằng MỘT lần soạn đè lên cả đoạn vừa chèn rồi chốt bằng `text` (không thì: bỏ phần đứng trước `text`, rồi đưa con trỏ về sau nó).
+    public mutating func replacedBothWays(at location: Int, length: Int, marks: String, with text: String, once: Bool = false) {
+        xterm.replacedBothWays(at: location, length: length, marks: Array(marks.utf16), with: Array(text.utf16), once: once)
         given.note(Array((marks + text).utf16))
         ours.formUnion((marks + text).utf16)
         typed(Array(text.utf16))
@@ -925,7 +928,7 @@ public struct GeckoSwallowWatch {
         } else {
             guard inquiring || asked || suspect || stale || (eager && !calm && now >= eagerQuietUntil) else { return nil }
         }
-        probing = true
+        (probing, probedHere) = (true, true)
         own = ch
         ownAt = now
         sawAlone = false
@@ -952,7 +955,7 @@ public struct GeckoSwallowWatch {
         guard !latched, !probing, !reading, !kept, !lettersSeen, !keepsSome, !maybeXterm, emptyAtKey, missedLast || slowPage, bothAt != nil, !emptiedUnseen, caretAhead == true,
               restTries < Self.restDwell.count else { return nil }
         restTries += 1
-        probing = true
+        (probing, probedHere) = (true, true)
         own = Self.blankOwn
         sentBlank = true
         ownAt = now
