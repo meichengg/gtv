@@ -77,6 +77,11 @@ public protocol TextClient: AnyObject {
     /// Câu trả lời đồng bộ gần nhất (`settle`) chắc chắn đứng sau MỌI phím đã gửi (`PageQueue`): trang tụt lại vài phím thì nó chỉ đứng sau
     /// phím trang đang làm.
     var webSettledAll: Bool { get }
+    /// Ô EditContext mà trang tự ghi lại (`SwallowedKeysWatch.isContext`): trình duyệt đã được báo về phím cuối chưa. Trang xử lý xong mọi phím cũng chưa nói lên điều ấy, nó có thể còn chờ một khung hình: bộ đệm lúc đó là trạng
+    /// thái cũ cộng chữ trình duyệt đoán, dù trông y như thật. Mọi ô khác: true.
+    var webTold: Bool { get }
+    /// … hỏi ngay trong phím đang xử lý. true: đã được báo; false: chưa; nil: không nói được.
+    func webToldNow() -> Bool?
     /// Chromium: … và từ đó chưa có gì được gửi thêm: bộ đệm đúng là những gì trang đang có.
     var webAnsweredAll: Bool { get }
     /// Trình duyệt Chromium: ô này có thể là ô nuốt phím — bộ đệm đang trông như vậy (`SwallowedKeysWatch.plausible`). `typedBefore`
@@ -217,6 +222,8 @@ public extension TextClient {
     var webCrowdedTerminal: Bool { false }
     var webCrowdUnproven: Bool { false }
     var webSettledAll: Bool { true }
+    var webTold: Bool { true }
+    func webToldNow() -> Bool? { nil }
     var webAnsweredAll: Bool { false }
     func webMayEatKeys(typedBefore: Bool) -> Bool { false }
     func webPageSilent() -> Bool { false }
@@ -6169,11 +6176,11 @@ public final class Session {
     private func handleWebKey(_ key: Key, _ client: TextClient, options: EngineOptions, gap: KeyGap) -> Bool {
         let dropped = gap == .interrupted || gap == .bypassed
         engine.codes = webTakesCodes(after: webBefore)
-        // Gecko, phím dời con trỏ trong ô trống chưa gõ gì vào từ lúc được gắn: không đi đâu cả, từ gõ ngay sau nó vẫn là từ đầu của một ô vừa mở. (Mũi tên tính như một phím không biết
+        // Gecko, phím dời con trỏ, ⌫, ⌘A trong ô trống chưa gõ gì vào từ lúc được gắn: không làm gì cả, từ gõ ngay sau nó vẫn là từ đầu của một ô vừa mở. (Mũi tên tính như một phím không biết
         // tác dụng thì ở fx.sh trên máy chậm cả dòng nằm nguyên "ddawngr caaps": IME Lab 51621118430.)
         if !dropped, client.webKeyDoesNothing {
             switch key {
-            case .other: return false
+            case .other, .backspace: return false
             case let .char(ch) where Self.movesCaret(ch): return false
             default: break
             }
@@ -6288,6 +6295,7 @@ public final class Session {
             if !webTypedAsEdit { webNoteTyped(key) }
             webCheckKey(key, client)
             if !movedInside { webMovedHere = false }
+            webToldTries = 0
             // Chuỗi chưa có bằng chứng vị trí: hỏi trang ngay sau phím này, để phím kế tiếp đã biết chắc vị trí.
             if case .char = key, let chain = web, !chain.proven || webDoubt { webSettleSoon(client) }
             if web != nil { webLookAfter(client) }
@@ -7624,6 +7632,12 @@ public final class Session {
             applyWebEdit(old: old, new: new, client)
             return true
         }
+        if webInKey, !waiting, !webGuessFree, web?.proven == false, !client.webTold, client.webToldNow() == true, turn == mark {
+            // EditContext: trình duyệt đã được báo về mọi chữ vừa gõ — bộ đệm là thật, như sau một câu trả lời ở mọi ô khác.
+            webSettle = (webStateCount, client.currentTime() - Self.webSettleRead)
+            webTryAnchor(client)
+        }
+        guard turn == mark else { return true }
         let proven = web?.proven ?? false
         let trusted = web?.trusted ?? false
         enum Way { case edit, move(Int), wait, raw }
@@ -7836,6 +7850,7 @@ public final class Session {
     /// - lệch, chỉ phần gõ SAU lúc con trỏ có thể bị dời (`evidenceFrom`) nằm trước con trỏ thật: người dùng đã click chỗ khác
     ///   giữa chuỗi — chuỗi mới bắt đầu từ phần đó;
     /// - không khớp gì: không có bằng chứng (các đường cũ lo).
+    private var webToldTries = 0
     @discardableResult
     private func webTryAnchor(_ client: TextClient) -> Bool {
         guard let s = webSettle else { return false }
@@ -7846,6 +7861,18 @@ public final class Session {
         guard var chain = web, !chain.proven || webDoubt, s.states == webStateCount,
               client.currentTime() - s.at >= Self.webSettleRead - 0.0005,
               let sel = client.selectedRange(), turn == mark else { return false }
+        if !client.webTold, !chain.proven {
+            // Trang đã xử lý mọi phím mà chưa chắc đã cho trình duyệt biết: bộ đệm có khi vẫn là trạng thái trước ⏎, ⌫… cộng chữ trình duyệt đoán ("hellụ hello": sửa nhầm lên dòng trên). Xem lại sau một khung hình. (Đang giữ
+            // một phím thì `webSettleSoon` tự hỏi tiếp.)
+            guard !webInKey, webPending == nil, webToldTries < 4 else { return false }
+            webToldTries += 1
+            let serial = webSettleSerial
+            client.schedule(after: 0.018) { [weak self, weak client] in
+                guard let self, let client, self.webSettleSerial == serial, self.webPending == nil, let chain = self.web, !chain.proven else { return }
+                self.webSettleSoon(client)
+            }
+            return false
+        }
         let doubted = webDoubt || (webInKey && webHeldInDoubt && webPending != nil)
         if client.webSettledAll, web?.doubted == true { web?.heard = true }
         webDoubt = false
