@@ -288,6 +288,27 @@ jobs:
             defaults read "/Applications/Visual Studio Code.app/Contents/Info.plist" CFBundleShortVersionString || true
           fi
 
+      # Ứng dụng Electron tối giản, kèm xterm.js (`BROWSERS["electron"]` ở run.py) — chỉ khi lab.env có "electron" trong APPS.
+      - name: Install Electron
+        if: env.MODE == 'full'
+        run: |
+          if grep -qE '^APPS=.*electron' tools/lab/lab.env 2>/dev/null; then
+            mkdir -p /tmp/l/el && cd /tmp/l/el && npm init -y >/dev/null
+            npm i --no-audit --no-fund electron@45.8.2 @xterm/xterm@5.5.0 2>&1 | tail -3
+            [ -d node_modules/electron/dist/Electron.app ] || node node_modules/electron/install.js        # (npm mới không tự chạy bước cài của gói)
+            A=/tmp/l/ElectronChat.app; cp -R node_modules/electron/dist/Electron.app "$A"
+            R="$A/Contents/Resources/app"; mkdir -p "$R/node_modules/@xterm"; cp -R node_modules/@xterm/xterm "$R/node_modules/@xterm/"
+            echo '{"name":"gtvlab","version":"1.0.0","main":"main.js"}' > "$R/package.json"
+            cat > "$R/main.js" <<'JS'
+          const {app, BrowserWindow} = require('electron');
+          const url = process.argv.find(a => a.startsWith('http'));
+          app.whenReady().then(() => { const w = new BrowserWindow({x: 40, y: 60, width: 1000, height: 720, title: 'GTV Lab'}); w.loadURL(url); w.show(); app.focus({steal: true}); });
+          app.on('window-all-closed', () => app.quit());
+          JS
+            /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.gtv.lab.electron" -c "Set :CFBundleName GTVElectron" "$A/Contents/Info.plist"
+            codesign --force --deep -s - "$A" 2>&1 | tail -1; ls "$A/Contents/Resources" | head; defaults read "$A/Contents/Info.plist" CFBundleShortVersionString
+          fi
+
       # Firefox / Zen thật (Gecko) — chỉ khi lab.env có "firefox" / "zen" trong APPS.
       - name: Install Firefox / Zen / Helium
         if: env.MODE == 'full'
