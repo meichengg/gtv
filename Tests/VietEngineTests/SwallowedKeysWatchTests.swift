@@ -1890,7 +1890,7 @@ final class WebPageTerminalTests: XCTestCase {
             }
             t.timed(left)
             t.pause(3000)
-            let big: String = before + want.prefix(1).uppercased() + String(want.dropFirst()) + after
+            let big = before + want.prefix(1).uppercased() + want.dropFirst() + after
             // (Trang theo kịp nhịp gõ thì chữ hoa nó vừa viết phải còn nguyên: lần sửa muộn từng viết "Á cụ" lại thành "á cụ" — Helium thật, 02/01/2027.)
             let opens = before.isEmpty || before.hasSuffix(". "), calm = stall == 0 && cost <= 0.008 && ms >= 70
             XCTAssertTrue(capitalizes && opens && calm ? t.field == big : t.field == before + want + after || (capitalizes && t.field == big),

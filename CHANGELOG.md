@@ -21,7 +21,7 @@ Terminal kiểu fx.sh: sang ứng dụng khác rồi quay về vẫn gõ đượ
 - **Gõ vài chữ ở chế độ tiếng Anh rồi về tiếng Việt, ở terminal trong trang và ở Google Docs vừa mở: từ đầu tiên thừa chữ hay kèm ký tự xoá.**
 - **Ứng dụng dùng WebKit và Safari:**
   - Rời terminal rồi quay lại, từ đầu tiên viết hoa ("Đây", "VIỆT") ra dấu ngay. Ở 1.23.0 dấu hiện muộn một chữ, viết hoa cả từ thì nằm nguyên không dấu.
-  - CodeMirror 5 (HackMD, HedgeDoc, W3Schools, phpMyAdmin): ⌫ giữa từ rồi bấm phím dấu vẫn ra dấu ("tuye65t", ⌫ ⌫, 3 từng ra "tuy3"). Ở mỗi trang, GTV nhận ra trình soạn ấy từ đoạn gõ dài ba chữ đầu tiên.
+  - CodeMirror 5 (HackMD, HedgeDoc, W3Schools, phpMyAdmin): ⌫ giữa từ rồi bấm phím dấu vẫn ra dấu ("tuye65t", ⌫ ⌫, 3 từng ra "tuy3").
   - Monaco: từ mở đầu bằng chữ hoa không còn thừa chữ.
   - Trang luyện gõ Monkeytype: dấu vào được, kể cả khi trang chặn lần thay chữ.
 
@@ -31,8 +31,6 @@ Terminal kiểu fx.sh: sang ứng dụng khác rồi quay về vẫn gõ đượ
 - Terminal trong trang, máy đứng hình trên nửa giây đúng lúc gõ những từ đầu tiên sau khi bấm vào nó: các từ ấy có khi nằm nguyên con số, các từ sau thì đúng.
 - Trang đứng hình mà ngay lúc ấy ⏎ vừa đưa con trỏ sang một ô khác, và cả dòng sau kể cả ⏎ đã được gõ xong trước khi nó tỉnh: dấu ⏎ thứ hai có thể thành một dấu xuống dòng trong ô ấy.
 - Google Docs tự viết hoa đầu câu, mà trang đang chậm: thỉnh thoảng chữ hoa ấy mất đi khi dấu vào sau ("đi" thay vì "Đi").
-- Terminal xterm.js mà GTV mới gặp lần đầu ở Firefox, Zen, LibreWolf: từ đầu tiên viết hoa thì có lúc kèm một ký tự không bề rộng ("Đ" rồi ký tự ấy rồi "úng"). Trên máy ảo chậm: 2–3 lần trên 100, 1.23.0 cũng vậy; trên máy thật chưa thấy lần nào. Để bản sau.
-- CodeMirror 5 trong Safari và ứng dụng WebKit: dùng mũi tên lùi về một từ cũ rồi bấm phím dấu thì con số vẫn nằm nguyên.
 - Monkeytype ở Zen, Firefox, LibreWolf: dấu vẫn chưa vào được, dù ghi chú 1.22.0 đã hẹn. Firefox thay chữ bằng hai bước, trang chen vào giữa, và chưa có cách nào không gạch chân mà trang ấy chịu nhận.
 
 ## 1.23.0 — 2027-01-01
