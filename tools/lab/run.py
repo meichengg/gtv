@@ -603,6 +603,18 @@ WEB_EDIT_TESTS = [t for t in APP_TESTS if t[0] in ("vni-words", "vni-fast", "tel
                                                     "vni-typo", "telex-typo", "vni-bs-words", "telex-bs-words",
                                                     "vni-burst", "telex-burst")] \
     + DELETE_RETYPE_TESTS + WEB_PARTIAL_TESTS + WEB_FLASH_TESTS + LAST_TESTS + CARET_TESTS + OVER_TESTS
+# Gõ chậm, ngừng cả giây rồi mới ⌫ hay gõ dấu: ở ứng dụng Claude GTV từng coi khung chat là terminal từ phím ⌫ ấy (nhật ký của người dùng, 01/01/2027).
+BACK_PAUSE_TESTS = [
+    ("back-pause-word", "vni", "go{WAIT900}{BS}{BS}tie61ng ", "tiếng ", 120),
+    ("back-pause-mark", "vni", "ban{WAIT900}{BS}n5 nhe1 ", "bạn nhé ", 120),
+    ("back-pause-last", "vni", "xin chao{WAIT1000}{BS}o2 ", "xin chào ", 120),
+    ("back-pause-slash", "vni", "/go{WAIT900}{BS}{BS}{BS}tie61p tu5c ", "tiếp tục ", 150),
+    ("back-pause-slash2", "vni", "/{WAIT600}g{WAIT1700}o{WAIT900}{BS}{BS}{BS}{WAIT1400}tie61p tu5c ", "tiếp tục ", 150),
+    ("back-slow", "vni", "{MS:700}tiep{BS}p{MS:100}61 tu5c ", "tiếp tục ", 100),
+    ("mark-slow", "vni", "{MS:900}cu5 {MS:100}nhe1 ", "cụ nhé ", 100),
+    ("mark-pause", "vni", "ba{WAIT3300}n{WAIT1500}5 nhe1 ", "bạn nhé ", 120),
+    ("back-pause-telex", "telex", "ban{WAIT900}{BS}nj nhes ", "bạn nhé ", 120),
+]
 # Trình soạn Monaco thật trong trình duyệt (`PAGE_KINDS`): gõ như ô web thường, thêm từ đầu tiên sau khi gắn lại bộ gõ
 # ({COLD}: chỗ này chưa từng được nhớ là terminal; không có {COLD}: nhớ theo `GECKO_PROOF` của lượt) và nhiều dòng.
 # Trình soạn thật khác Slate (`EDITORS`): từ đầu tiên ở ô vừa được focus lại, gõ nhanh hơn trang kịp báo — ở Gecko lần sửa ấy gồm một chuỗi mồi rồi phần dọn nó.
@@ -616,7 +628,7 @@ ED_TESTS = [
     ("ed-first-bs", "vni", "{COLD}d9a3k{BS}8ng ", "đẳng ", 60),
     ("ed-first-burst", "vni", "{COLD}d9a38ng ca61p ", "đẳng cấp ", 12),
     ("ed-first-again", "telex", "{COLD}tieengs vieetj ", "tiếng việt ", 45),
-] + BOLD_TESTS + SLATE_TESTS + OVER_TESTS + [t for t in WEB_EDIT_TESTS if t[0] in ("vni-words", "telex-words", "vni-backspace", "vni-bs-words", "telex-typo", "vni-fast")]
+] + BACK_PAUSE_TESTS + BOLD_TESTS + SLATE_TESTS + OVER_TESTS + [t for t in WEB_EDIT_TESTS if t[0] in ("vni-words", "telex-words", "vni-backspace", "vni-bs-words", "telex-typo", "vni-fast")]
 MONACO_TESTS = WEB_EDIT_TESTS + CARET_LINE_TESTS + [
     ("monaco-first-word", "vni", "{COLD}d9a38ng ca61p ", "đẳng cấp ", 110),
     ("monaco-first-telex", "telex", "{COLD}ddawngr caaps ", "đẳng cấp ", 110),
@@ -783,6 +795,8 @@ BROWSERS = {
     "helium": ("/Applications/Helium.app", "net.imput.helium"),
     # Brave: một bản Chromium của hãng khác, để chắc cách nhận ra ô nuốt phím không dựa vào riêng Chrome / Helium.
     "brave": ("/Applications/Brave Browser.app", "com.brave.Browser"),
+    # Một ứng dụng Electron tối giản (dựng ở bước "Install Electron" của ime-lab.yml) mở đúng các trang này ở KHUNG CHÍNH, có kèm xterm.js như ứng dụng Claude, ZCode, T3 Code: GTV không coi nó là trình duyệt, mà phải tự biết ô nào là terminal.
+    "electron": ("/tmp/l/ElectronChat.app", "com.gtv.lab.electron"),
     # Gecko (Firefox, Zen): trả lời bộ gõ từ một bộ đệm chỉ cập nhật khi trang báo về, không hỏi đồng bộ sang trang được.
     "firefox": ("/Applications/Firefox.app", "org.mozilla.firefox"),
     "zen": ("/Applications/Zen.app", "app.zen-browser.zen"),
@@ -791,7 +805,7 @@ BROWSERS = {
     # WebKit (Safari; cùng lõi với WKWebView của các ứng dụng Tauri như Dorion).
     "safari": ("/Applications/Safari.app", "com.apple.Safari"),
 }
-CHROMIUMS = ("chrome", "helium", "brave")
+CHROMIUMS = ("chrome", "helium", "brave", "electron")
 # "slate": ô soạn thảo Slate thật (thư viện của ô soạn tin Discord — Dorion, Serein web…), nạp từ unpkg.
 # "wterm": terminal trong trang kiểu wterm (trang fx.sh), xem `WTERM_TESTS`.
 # "xterm": terminal xterm.js thật; "xtermfar": máy chủ ở xa, chữ in lại chậm; "xtermtui", "xtermstream": chương trình chiếm cả màn hình.
@@ -803,7 +817,7 @@ CHROMIUMS = ("chrome", "helium", "brave")
 # "monaco": trình soạn Monaco thật (VS Code web, GitHub.dev, LeetCode…), nạp từ unpkg: ô nhận chữ là một textarea ẩn mà
 # trang tự viết lại sau mỗi lần nhập (trên macOS nó giữ TỪ đứng trước con trỏ) — một kiểu ô "trang tự quản" khác hẳn
 # terminal vẽ trong trang; phần theo dõi ô nuốt phím không được làm nó đổi (`MONACO_TESTS`).
-PAGE_KINDS = {"": "", "slow": "?slow=100", "ec": "?ec=1", "ce": "?ce=1", "rich": "?ce=2", "ac": "?ac=1", "slate": "?slate=1",
+PAGE_KINDS = {"": "", "slow": "?slow=100", "ec": "?ec=1", "chat": "?ec=2", "chatslow": "?ec=2&slow=20", "chatstill": "?ec=2&slow=20&still=5000", "chatnext": "?ec=2&slow=20&next=1", "ce": "?ce=1", "rich": "?ce=2", "ac": "?ac=1", "slate": "?slate=1",
               "wterm": "?wterm=1", "fx": None, "ev": "?ev=1", "wtermev": "?wterm=1&ev=1", "adv": "?adv=1",
               "advslow": "?adv=1&slow=60", "upper": "?upper=1", "upperslow": "?upper=1&slow=60",
               "monaco": "?monaco=1", "pass": "?pass=1", "docs": "gdocs.html", "docsev": "gdocs.html?ev=1", "docsslow": "gdocs.html?slow=60", "docsdefer": "gdocs.html?defer=1", "docsfresh": "gdocs.html?fresh=1&ev=1", "docsfreshhang": "gdocs.html?fresh=1&ev=1&hang=260", "docsfreshjam": "gdocs.html?fresh=1&ev=1&jam=330", "docsfreshslow": "gdocs.html?fresh=1&ev=1&slow=60", "docsfreshdefer": "gdocs.html?fresh=1&ev=1&defer=1", "docsfreshlate": "gdocs.html?fresh=1&ev=1&late=1", "docsfreshmid": "gdocs.html?fresh=1&ev=1&giua=1", "docsfreshhoa": "gdocs.html?fresh=1&ev=1&hoa=1", "docsfreshhoaslow": "gdocs.html?fresh=1&ev=1&hoa=1&slow=60", "docshoa": "gdocs.html?ev=1&hoa=1", "docsfreshsan": "gdocs.html?fresh=1&ev=1&san=Nam%20nay%20tr%E1%BB%9Di%20%C4%91%E1%BA%B9p&tai=4", "docsfreshsanslow": "gdocs.html?fresh=1&ev=1&slow=60&san=Nam%20nay%20tr%E1%BB%9Di%20%C4%91%E1%BA%B9p&tai=4",
@@ -813,7 +827,7 @@ PAGE_KINDS = {"": "", "slow": "?slow=100", "ec": "?ec=1", "ce": "?ce=1", "rich":
 # Trình soạn thật khác Slate (`?ed=`), lúc thường và lúc trang bận 60 ms ở mỗi phím (từ đầu tiên được sửa trước khi trang kịp báo chữ nào về).
 # "cke5" (CKEditor 5: Teams, nhiều trang quản trị), "cke4" (CKEditor 4: diễn đàn, trang quản trị cũ), "tiny" (TinyMCE: WordPress, Joomla), "ace" (Ace: bảng điều khiển AWS, trang chấm bài), "cm5" (CodeMirror 5:
 # W3Schools, Jupyter, HedgeDoc), "trix" (Basecamp, HEY), "editorjs" (trình soạn theo khối), "rooster" (Outlook trên web): nạp từ jsDelivr.
-EDITORS = ("lexical", "pm", "quill", "cm", "draft", "cke5", "cke4", "tiny", "ace", "cm5", "trix", "editorjs", "rooster")
+EDITORS = ("lexical", "pm", "tiptap", "quill", "cm", "draft", "cke5", "cke4", "tiny", "ace", "cm5", "trix", "editorjs", "rooster")
 PAGE_KINDS.update({k: f"?ed={k}" for k in EDITORS})
 PAGE_KINDS.update({k + "slow": f"?ed={k}&slow=60" for k in EDITORS})
 PAGE_KINDS["slateslow"] = "?slate=1&slow=60"
@@ -848,6 +862,8 @@ FIREFOX_PREFS = {
 
 def web_tests(kind):
     """Các bài của một kiểu trang (`PAGE_KINDS`) — cả `tools/local/thu.py` cũng dùng."""
+    if kind in ("cm5", "ace"):
+        return ED_TESTS + [t for t in WEB_EDIT_TESTS if t[0] not in {e[0] for e in ED_TESTS}]
     if kind.removesuffix("slow") in EDITORS or kind == "slateslow":
         return ED_TESTS
     if kind.startswith("docs"):
@@ -856,6 +872,8 @@ def web_tests(kind):
         return SHEET_TESTS
     if kind == "typetest":
         return TYPETEST_TESTS
+    if kind in ("chat", "chatslow", "chatstill", "chatnext"):
+        return BACK_PAUSE_TESTS + WEB_EDIT_TESTS
     if kind in ("wtermslow", "xtermslow"):
         return WTERM_SLOW_TESTS + WTERM_TESTS
     return {"": CHROME_TESTS, "slow": CHROME_SLOW_TESTS, "ac": WEB_AC_TESTS, "fx": FX_TESTS, "slate": SLATE_TESTS + WEB_EDIT_TESTS, "wterm": WTERM_TESTS, "wtermev": WTERM_TESTS,
@@ -881,6 +899,9 @@ def open_browser(name, url):
         sh(["sudo", "-n", "xattr", "-dr", "com.apple.quarantine", path])
     if name in CHROMIUMS:
         # (Brave báo sai chỗ của cửa sổ cho trang — chống lấy dấu vân tay: cú click của bài lab trúng menu Apple, IME Lab 51062668266.)
+        if name == "electron":
+            sh(["open", "-na", path, "--args", "--user-data-dir=/tmp/l/electron-profile", url])
+            return
         args = [f"--user-data-dir=/tmp/l/{name}-profile", "--no-first-run", "--no-default-browser-check",
                 "--disable-features=Translate" + (",BraveBlockScreenFingerprinting" if name == "brave" else "")]
         if url == _FxSite.URL:
@@ -2222,7 +2243,69 @@ const mark = () => { const v = value(); if (!TL.length || TL[TL.length - 1][1] !
 const slow = +(q.get('slow') || 0);
 const box = 'width:640px;height:160px;font:18px monospace;border:1px solid #888;white-space:pre-wrap;outline:none';
 let deferReady = false;
-if (q.get('ec')) {
+if (q.get('ec') === '2') {
+  // ?ec=2: ô soạn EditContext kiểu khung chat của ứng dụng Claude (đọc mã của nó 02/01/2027): chữ gõ thẳng tới `beforeinput`, trang chặn lại, sửa mô hình của nó rồi TỰ ghi lại EditContext. Phím được xử lý muộn hơn 16 ms kể
+  // từ lúc bấm (&slow=20) thì việc ghi ấy dời sang requestAnimationFrame. Không có khung hình nào (&still=5000: cửa sổ bị che, màn hình tắt mà vẫn điều khiển từ xa, trang vẽ quá nặng) thì trình duyệt không hề biết ô đã nhận
+  // chữ: nhìn từ bộ gõ nó y hệt một terminal nuốt phím, mà trang vẫn trả lời mọi câu hỏi đồng bộ.
+  const wrap = document.createElement('div'), e = document.createElement('div'), p = document.createElement('p'), bar = document.createElement('div');
+  wrap.style.position = 'relative'; p.style.margin = 0; e.style = box + ';caret-color:transparent;caret-animation:manual'; e.tabIndex = 0; e.contentEditable = 'true'; e.spellcheck = false;
+  bar.style = 'position:absolute;left:0;top:0;width:1px;height:21px;background:currentColor;pointer-events:none;will-change:transform';
+  e.append(p); wrap.append(e, bar); t.replaceWith(wrap);
+  const ec = new EditContext();
+  e.editContext = ec;
+  let text = '', a = 0, b = 0, raf = 0;
+  const paint = () => {
+    still ? clearTimeout(raf) : cancelAnimationFrame(raf); raf = 0;
+    if (!text) p.innerHTML = '<br>'; else if (p.textContent !== text) p.textContent = text;
+    const node = text ? p.firstChild : p, at = document.createRange();
+    at.setStart(node, text ? b : 0); at.collapse(true);
+    if (document.activeElement === e) getSelection().setBaseAndExtent(node, text ? a : 0, node, text ? b : 0);
+    const r = at.getClientRects()[0] || p.getBoundingClientRect(), o = wrap.getBoundingClientRect();
+    bar.style.transform = `translate(${r.left - o.left}px, ${r.top - o.top}px)`;
+    if (ec.text !== text) ec.updateText(0, ec.text.length, text);
+    if (ec.selectionStart !== a || ec.selectionEnd !== b) ec.updateSelection(a, b);
+    ec.updateControlBounds(e.getBoundingClientRect()); ec.updateSelectionBounds(new DOMRect(r.left, r.top, 0, r.height || 21));
+    send();
+  };
+  let pressed = 0;              // lúc phím đang xử lý được bấm
+  // &next=1: khung hình chỉ tới cùng phím kế tiếp, trình duyệt luôn được báo chậm đúng một phím (nhật ký của người dùng, 01/01/2027).
+  const next = q.get('next'), still = next ? 5000 : +(q.get('still') || 0), frame = still ? f => setTimeout(f, still) : f => requestAnimationFrame(f);
+  const soon = () => performance.now() - pressed < 16 ? paint() : raf || (raf = frame(paint));
+  const put = s => { const i = Math.min(a, b); text = text.slice(0, i) + s + text.slice(Math.max(a, b)); a = b = i + s.length; };
+  const back = n => { if (a === b) a = Math.max(0, n); const i = Math.min(a, b); text = text.slice(0, i) + text.slice(Math.max(a, b)); a = b = i; };
+  const word = (i, d) => { while (i > 0 && i <= text.length && text[d < 0 ? i - 1 : i] === ' ') i += d; while (i > 0 && i < text.length + (d < 0) && text[d < 0 ? i - 1 : i] !== ' ' && (d < 0 || i < text.length)) i += d; return i; };
+  e.addEventListener('beforeinput', ev => {
+    if (ev.inputType.includes('Composition')) return;
+    ev.preventDefault();
+    if (ev.inputType === 'insertText' && ev.data) put(ev.data); else if (ev.inputType === 'deleteContentBackward') back(a - 1); else return;
+    soon();
+  });
+  ec.addEventListener('textupdate', ev => {
+    text = text.slice(0, ev.updateRangeStart) + ev.text + text.slice(ev.updateRangeEnd);
+    [a, b] = [ev.selectionStart, ev.selectionEnd];
+    soon();
+  });
+  e.addEventListener('keydown', ev => {
+    if (next && raf) paint();
+    pressed = ev.timeStamp;
+    if (slow) { const end = performance.now() + slow; while (performance.now() < end) {} }
+    if (ev.keyCode === 229) { if (raf) paint(); return; }           // (phím của bộ gõ: ghi cho xong phần còn nợ trước đã)
+    if (ev.key === 'Backspace') back(ev.metaKey ? 0 : ev.altKey ? word(a, -1) : a - 1);
+    else if (ev.key === 'Enter') put('\\n');
+    else if (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') {
+      const d = ev.key === 'ArrowLeft' ? -1 : 1, to = ev.metaKey ? (d < 0 ? 0 : text.length) : ev.altKey ? word(b, d) : a !== b && !ev.shiftKey ? (d < 0 ? Math.min(a, b) : Math.max(a, b)) : Math.max(0, Math.min(text.length, b + d));
+      b = to; if (!ev.shiftKey) a = b;
+    } else if (ev.key === 'a' && ev.metaKey) [a, b] = [0, text.length];
+    else return;
+    ev.preventDefault();
+    soon();
+  });
+  window.gtvState = () => ({text, caret: b});
+  value = () => text;
+  clear = () => { text = ''; a = b = 0; paint(); };
+  focus = () => { if (document.activeElement !== e) { e.focus(); paint(); } };
+  insertRaw = s => { put(s); paint(); };
+} else if (q.get('ec')) {
   // ?ec=1: ô dùng EditContext như VS Code (từ 1.101): trang tự giữ chữ + con trỏ, tự xử lý ⌫ / ⌥⌫ / ⌘⌫ / ⏎ ở keydown, rồi
   // đặt lại chữ và vùng chọn của EditContext theo mô hình. Chromium chỉ báo lại cho phía trình duyệt khi vùng chọn đổi:
   // lần thay cùng độ dài của bộ gõ (phím dấu) để bộ đệm giữ chữ cũ.
@@ -2353,6 +2436,14 @@ if (q.get('ec')) {
       read = () => view.state.doc.textBetween(0, view.state.doc.content.size, '\\n');
       wipe = () => view.dispatch(view.state.tr.delete(0, view.state.doc.content.size));
       take = () => { if (!view.hasFocus()) view.focus(); };
+    },
+    // TipTap: ô soạn tin của ứng dụng Claude.
+    tiptap: async () => {
+      const at = 'https://esm.sh/@tiptap/', T = await import(at + 'core@2.11.5'), S = await import(at + 'starter-kit@2.11.5'), P = await import(at + 'extension-placeholder@2.11.5');
+      const ed = new T.Editor({element: host, extensions: [S.default, P.default.configure({placeholder: 'Reply...'})], content: '', onUpdate: () => send()});
+      read = () => ed.getText({blockSeparator: '\\n'});
+      wipe = () => ed.commands.clearContent(true);
+      take = () => { if (!ed.isFocused) ed.commands.focus('end'); };
     },
     quill: async () => {
       await load('https://cdn.jsdelivr.net/npm/quill@2.0.2/dist/quill.js');
@@ -4448,6 +4539,11 @@ def main():
         sh(["defaults", "write", "com.gtv.inputmethod.GTV", "labNoAttachResume", "-bool", "YES"])
     else:
         sh(["defaults", "delete", "com.gtv.inputmethod.GTV", "labNoAttachResume"])
+    # LATE_CHAT=1: coi ứng dụng Electron của lab như ứng dụng Claude (`LateChats`): khung chat ở đó là một EditContext báo chậm một phím, và terminal ở đó phải tự chứng tỏ nó là terminal. Không đặt: như mọi ứng dụng Electron khác.
+    if os.environ.get("LATE_CHAT") == "1":
+        sh(["defaults", "write", "com.gtv.inputmethod.GTV", "labLateChat", "-bool", "true"])
+    else:
+        sh(["defaults", "delete", "com.gtv.inputmethod.GTV", "labLateChat"])
     if os.environ.get("SWALLOW") in ("all", "off"):
         sh(["defaults", "write", "com.gtv.inputmethod.GTV", "labSwallow", "-string", os.environ["SWALLOW"]])
     else:
