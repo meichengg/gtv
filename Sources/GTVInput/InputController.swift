@@ -942,15 +942,33 @@ private final class ClientAdapter: TextClient {
         remembered = nil
         given += text
         replacedInKey = true
-        gecko.replacedBothWays(at: location, length: length, marks: marks, with: text)
-        DebugLog.write("ô web Gecko: lần sửa đúng cả hai khả năng, thay \(length) đơn vị ở \(location)")
+        // xterm.js đọc ô nhập một nhịp (setTimeout 0) sau `compositionend`, và nếu lúc ấy một lần soạn khác đã bắt đầu thì nó lấy cả chữ đang soạn. Mỗi việc bộ gõ làm là một tin riêng gửi sang trang, nên hẹn giờ ấy có khi
+        // chạy đúng giữa hai lần soạn liền nhau (bỏ đoạn cũ, rồi đưa con trỏ về cuối): ký tự không bề rộng của lần thứ hai lọt lên dòng lệnh, "Đú‹200B›ng" — Firefox, Zen, LibreWolf, 4 / 150 (IME Lab 53233149616).
+        // Ô đã cho thấy nó giữ chữ thì một lần soạn là đủ: đè lên cả đoạn, chốt bằng đúng chữ phải còn lại. Ô còn trống trơn thì không được: có khi là wterm, nó gửi đi chính chữ của lần chốt.
+        let once = geckoBoxHolds()
+        gecko.replacedBothWays(at: location, length: length, marks: marks, with: text, once: once)
+        DebugLog.write("ô web Gecko: lần sửa đúng cả hai khả năng, thay \(length) đơn vị ở \(location)\(once ? " (một lần soạn)" : "")")
         send { [notFound] in $0.insertText(marks + text, replacementRange: notFound) }
-        erase(location, length + marks.utf16.count)
-        erase(location + text.utf16.count, 0)
+        if once {
+            let all = NSRange(location: location, length: length + marks.utf16.count + text.utf16.count)
+            send { $0.setMarkedText("\u{200B}", selectionRange: NSRange(location: 1, length: 0), replacementRange: all) }
+            send { [notFound] in $0.insertText(text, replacementRange: notFound) }
+        } else {
+            erase(location, length + marks.utf16.count)
+            erase(location + text.utf16.count, 0)
+        }
         // Con trỏ Gecko trả lời từ giờ là chỗ nó tự tính, tới khi trang báo (như sau lần chốt của một lần dò).
         geckoCommitted = nil
         geckoCaretShift = 0
         geckoCaretEmulated = true
+    }
+
+    /// Gecko: trang đã báo có chữ ngay trước con trỏ (không tính ký tự không bề rộng, ký tự xoá của chính bộ gõ). Ô nhập của wterm không bao giờ như vậy: nó chặn phím chữ ngay ở keydown, và xoá trắng ô sau mỗi thứ nó nhận.
+    private func geckoBoxHolds() -> Bool {
+        guard let client else { return false }
+        let at = client.selectedRange().location
+        guard at != NSNotFound, at > 0, let unit = client.attributedSubstring(from: NSRange(location: at - 1, length: 1))?.string.utf16.first else { return false }
+        return unit != 0x200B && unit != 0x7F
     }
 
     /// Gecko, WebKit: ô đang cho thấy đúng những gì ô nhận chữ ẩn của Google Docs, Slides cho thấy.
