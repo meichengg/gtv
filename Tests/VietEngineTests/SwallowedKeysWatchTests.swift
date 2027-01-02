@@ -114,6 +114,90 @@ final class SwallowedKeysWatchTests: XCTestCase {
         now += 0.08
     }
 
+    /// Ứng dụng Electron có xterm.js mà cũng có ô giữ chữ cao đúng như ô này (`wantsEcho`, `likePlain`): gõ `letters`, trang xử lý xong từng chữ mà không báo gì.
+    private func typeUnheard(_ letters: String, plainSeen: Bool = true, caretFollows: Bool = false) {
+        watch.wantsEcho = true
+        watch.likePlain = plainSeen
+        for c in letters {
+            watch.caretFollows = caretFollows
+            insert(String(c))
+        }
+    }
+    private func lookAgain(after wait: Double) -> Bool {
+        now += wait
+        return watch.recheck(caret: cache.caret, now: now) { cache.read($0, $1) }
+    }
+
+    /// Khung chat của ứng dụng Claude (EditContext) ghi lại chữ muộn: nhìn từ bộ gõ nó im lặng y như một terminal. Không bao giờ được coi là terminal chỉ vì vậy, và lần sửa kiểu ô thường thì nó báo lại ngay.
+    func testALateChatBoxIsNotATerminal() {
+        for letters in ["cu", "ban", "kho", "d9".prefix(1) + "a"] {
+            setUp()
+            typeUnheard(String(letters))
+            _ = begin()
+            XCTAssertFalse(watch.known, String(letters))
+            XCTAssertFalse(watch.provenNow, String(letters))
+            XCTAssertTrue(watch.untried, String(letters))
+            XCTAssertEqual(watch.verdict(typedBefore: true, caretUnmoved: true), false, String(letters))
+            // Lần sửa có vùng: EditContext báo ngay chữ và chỗ con trỏ mới.
+            let n = letters.utf16.count
+            watch.replaced(at: n - 1, length: 1, with: "ụ", now: now)
+            watch.keyEnded(inserted: nil, transparent: true)
+            cache.report(String(letters.dropLast()) + "ụ", caret: n)
+            watch.settled(at: now + 0.006)
+            for wait in [0.01, 0.02, 0.05, 0.4] { XCTAssertFalse(lookAgain(after: wait), "\(letters) sau \(wait)") }
+            XCTAssertFalse(watch.known)
+            XCTAssertFalse(watch.echoed)
+        }
+    }
+
+    /// Terminal ở chính ứng dụng ấy, chương trình tự vẽ con trỏ nên con trỏ thật đứng yên (Claude Code, vim): trang trả lời xong sau một lần sửa có vùng mà không báo gì — đó là bằng chứng. Người rà, 02/01/2027.
+    func testAnEditNobodyReportsProvesATerminal() {
+        typeUnheard("kho")
+        _ = begin()
+        XCTAssertEqual(watch.verdict(typedBefore: true, caretUnmoved: true), false)
+        watch.replaced(at: 2, length: 1, with: "ô", now: now)
+        watch.keyEnded(inserted: nil, transparent: true)
+        XCTAssertFalse(lookAgain(after: 0.004), "trang chưa trả lời")
+        watch.settled(at: now)
+        XCTAssertFalse(lookAgain(after: 0.006), "chưa qua một khung hình")
+        XCTAssertTrue(lookAgain(after: 0.014))
+        XCTAssertTrue(watch.echoed)
+        insert("n")
+        _ = begin()
+        XCTAssertTrue(watch.known, "từ đây là terminal, không phải thử nữa")
+        // Focus có thể đã đổi: lại phải thử.
+        watch.focusMayHaveMoved()
+        XCTAssertFalse(watch.echoed)
+    }
+
+    /// Con trỏ sau lần sửa trùng đúng chỗ trình duyệt đã được báo lần cuối thì EditContext cũng không có gì để báo: không kết luận.
+    func testASilentEditAtTheToldPlaceProvesNothing() {
+        cache.report("ban", caret: 3)
+        cache.anchor = 3
+        watch.wantsEcho = true
+        watch.likePlain = true
+        _ = begin()
+        watch.replaced(at: 1, length: 2, with: "ạn", now: now)
+        watch.keyEnded(inserted: nil, transparent: true)
+        watch.settled(at: now + 0.006)
+        for wait in [0.01, 0.02, 0.4] { XCTAssertFalse(lookAgain(after: wait)) }
+        XCTAssertFalse(watch.echoed)
+    }
+
+    /// Con trỏ dời theo chữ mà trang không báo chữ nào cũng đủ; và ứng dụng chưa từng cho thấy ô giữ chữ nào cao như vậy thì y như trước, không cần chứng tỏ gì thêm.
+    func testAFollowingCaretOrAnUnseenHeight() {
+        typeUnheard("cu", caretFollows: true)
+        watch.caretFollows = true
+        _ = begin()
+        XCTAssertTrue(watch.echoed)
+        XCTAssertTrue(watch.known)
+        setUp()
+        typeUnheard("cu", plainSeen: false)
+        _ = begin()
+        XCTAssertTrue(watch.known)
+        XCTAssertFalse(watch.untried)
+    }
+
     /// Ô thường: bộ gõ thay `length` đơn vị ở `at` bằng `text`, rồi (nếu có) phím được trả cho trang: ⌫ hay ký tự `typed`.
     private func edit(at: Int, length: Int, _ text: String, backspace: Bool = false, typed: String = "") {
         _ = begin()
