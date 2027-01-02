@@ -6169,11 +6169,11 @@ public final class Session {
     private func handleWebKey(_ key: Key, _ client: TextClient, options: EngineOptions, gap: KeyGap) -> Bool {
         let dropped = gap == .interrupted || gap == .bypassed
         engine.codes = webTakesCodes(after: webBefore)
-        // Gecko, phím dời con trỏ trong ô trống chưa gõ gì vào từ lúc được gắn: không đi đâu cả, từ gõ ngay sau nó vẫn là từ đầu của một ô vừa mở. (Mũi tên tính như một phím không biết
+        // Gecko, phím dời con trỏ, ⌫, ⌘A trong ô trống chưa gõ gì vào từ lúc được gắn: không làm gì cả, từ gõ ngay sau nó vẫn là từ đầu của một ô vừa mở. (Mũi tên tính như một phím không biết
         // tác dụng thì ở fx.sh trên máy chậm cả dòng nằm nguyên "ddawngr caaps": IME Lab 51621118430.)
         if !dropped, client.webKeyDoesNothing {
             switch key {
-            case .other: return false
+            case .other, .backspace: return false
             case let .char(ch) where Self.movesCaret(ch): return false
             default: break
             }

@@ -163,6 +163,18 @@ public struct SwallowedKeysWatch {
     public var proven: Bool { intact }
     /// Ô đã cho thấy nó GIỮ chữ (xem trên), từ lần cuối focus có thể đã đổi.
     public private(set) var keepsText = false
+    /// Ô là một EditContext: trình soạn tự vẽ chữ — khung chat của ứng dụng Claude, VS Code, Monaco —, không bao giờ là terminal (xterm.js, wterm đều nhận phím ở một textarea). Hỏi thẳng trình duyệt được
+    /// (`ClientAdapter.isEditContext`), và phải hỏi: có trình soạn chặn chữ gõ thẳng lại, sửa mô hình của nó rồi mới TỰ ghi lại EditContext ở một khung hình sau. Lúc không có khung hình nào — trang vẽ nặng, cửa sổ bị che, màn hình
+    /// tắt mà vẫn điều khiển từ xa — thì trang trả lời mọi câu hỏi mà bộ đệm không hề có chữ vừa gõ: y hệt một terminal nuốt phím. ("cu5" từng ra "cu‹U+E000›‹DEL›ụ" trong khung chat ấy, 02/01/2027.)
+    public private(set) var isContext = false
+    /// Đã hỏi, từ lần cuối focus có thể đã đổi.
+    public private(set) var contextAsked = false
+    public mutating func contextAnswered(_ yes: Bool, at now: Double) {
+        contextAsked = true
+        guard yes else { return }
+        keepsTextNow(now)
+        isContext = true
+    }
     /// Ở lần xem gần nhất: trang vừa báo chữ về, không phải tiếng vọng của chuỗi kiểu terminal (không có ký tự xoá nào).
     public private(set) var showsPlainText = false
     /// Vừa thấy ô giữ chữ (bằng chứng trước đó là giả) và chữ trước con trỏ có ký tự xoá bộ gõ đã đưa. nil: không.
@@ -778,6 +790,7 @@ public struct SwallowedKeysWatch {
             (owesLine, awaitsPlace) = (false, false)
         }
         (docs, landedText, mustClean) = (nil, false, false)
+        (isContext, contextAsked) = (false, false)
         reported = true                 // (`window` thì còn: mỗi lần xem bộ đệm đều phải thấy lại dấu "_" của nó)
         notWindow = false
         chunkKey = 0
@@ -1770,14 +1783,15 @@ struct XtermField {
     }
     /// Gecko, lần sửa đúng cả hai khả năng (`Session.webReplace`): `marks` + `units` vào ở con trỏ, rồi bỏ vùng gồm `length` đơn vị ở `location` và
     /// `marks`; con trỏ đặt lại sau `units`. (Mọi ký tự ấy đều tới bằng keypress: xterm.js in chúng mà không chặn, nên chúng cũng vào ô của nó.)
-    mutating func replacedBothWays(at location: Int, length: Int, marks: [UInt16], with units: [UInt16]) {
+    /// `once`: vùng ấy gồm cả `units`, và chính lần soạn ấy đặt lại `units` ở đó.
+    mutating func replacedBothWays(at location: Int, length: Int, marks: [UInt16], with units: [UInt16], once: Bool = false) {
         for unit in marks + units {                 // trang có thể báo ở bất cứ lúc nào giữa chừng
             kept.append(unit)
             passing.append(kept)
         }
         plain.now += marks + units
         fresh?.now += marks + units
-        replaced(at: location, length: length + marks.count, with: [])
+        if once { replaced(at: location, length: length + marks.count + units.count, with: units) } else { replaced(at: location, length: length + marks.count, with: []) }
         if kept.count > location - base + units.count { unknown = true }        // con trỏ của xterm.js không ở cuối ô
     }
     /// Như trên, ở Chromium: Blink bỏ cả lần thay có vùng vượt quá chữ đang có (textarea rỗng còn một <br> giữ dòng: vùng trong [0, 1] hợp lệ).
