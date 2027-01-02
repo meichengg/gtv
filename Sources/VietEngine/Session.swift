@@ -77,6 +77,9 @@ public protocol TextClient: AnyObject {
     /// Câu trả lời đồng bộ gần nhất (`settle`) chắc chắn đứng sau MỌI phím đã gửi (`PageQueue`): trang tụt lại vài phím thì nó chỉ đứng sau
     /// phím trang đang làm.
     var webSettledAll: Bool { get }
+    /// Ô mà trang tự ghi lại chữ vừa gõ (khung chat của ứng dụng Claude — `SwallowedKeysWatch.wantsEcho`): trang đã xử lý xong chữ ấy từ lâu hơn hai khung hình mà chưa ghi lại gì, nên trình duyệt chưa hề được báo về nó. Bộ đệm lúc
+    /// đó là trạng thái CŨ cộng chữ trình duyệt đoán, dù trông y như thật. Mọi ô khác: false.
+    var webUntold: Bool { get }
     /// Chromium: … và từ đó chưa có gì được gửi thêm: bộ đệm đúng là những gì trang đang có.
     var webAnsweredAll: Bool { get }
     /// Trình duyệt Chromium: ô này có thể là ô nuốt phím — bộ đệm đang trông như vậy (`SwallowedKeysWatch.plausible`). `typedBefore`
@@ -217,6 +220,7 @@ public extension TextClient {
     var webCrowdedTerminal: Bool { false }
     var webCrowdUnproven: Bool { false }
     var webSettledAll: Bool { true }
+    var webUntold: Bool { false }
     var webAnsweredAll: Bool { false }
     func webMayEatKeys(typedBefore: Bool) -> Bool { false }
     func webPageSilent() -> Bool { false }
@@ -1379,6 +1383,8 @@ public final class Session {
         return webTerminal
     }
 
+    /// Ô web: chưa biết chắc chữ đang gõ nằm ở đâu trong ô.
+    public var webAwaitsPlace: Bool { web.map { !$0.proven } ?? true }
     /// Ô vừa cho thấy nó không giữ chữ trong lúc phiên gõ đang coi nó là ô thường (GTVInput: `ForwardingTerminalWatch`): từ kế
     /// tiếp hỏi lại, không dựa vào câu trả lời "ô thường" gần đây nữa.
     public func recheckWebTerminal() { webPlainKeyAt = -.infinity }
@@ -5326,6 +5332,8 @@ public final class Session {
         var caret: Int
         /// Vị trí đầu chuỗi: chữ của chuỗi (`webBefore` + từ đang gõ) nằm từ đây.
         var start: Int
+        /// Vị trí của chuỗi được coi là thật chỉ nhờ một câu trả lời đồng bộ của trang (`webTryAnchor`), chưa lần sửa nào dựa vào nó. (`TextClient.webUntold`.)
+        var onAnswer = false
         /// Chuỗi được dựng từ chữ có sẵn trong ô, đọc ngay sau khi con trỏ được dời (`webAdopt`).
         var adopted = false
         /// Trong chuỗi có chữ có sẵn đứng trước từ đang gõ: giữa chúng có thể là những thứ không đọc ra được (nhắc tên, biểu tượng), không được viết lại (`webFiller`).
@@ -6169,11 +6177,11 @@ public final class Session {
     private func handleWebKey(_ key: Key, _ client: TextClient, options: EngineOptions, gap: KeyGap) -> Bool {
         let dropped = gap == .interrupted || gap == .bypassed
         engine.codes = webTakesCodes(after: webBefore)
-        // Gecko, phím dời con trỏ trong ô trống chưa gõ gì vào từ lúc được gắn: không đi đâu cả, từ gõ ngay sau nó vẫn là từ đầu của một ô vừa mở. (Mũi tên tính như một phím không biết
+        // Gecko, phím dời con trỏ, ⌫, ⌘A trong ô trống chưa gõ gì vào từ lúc được gắn: không làm gì cả, từ gõ ngay sau nó vẫn là từ đầu của một ô vừa mở. (Mũi tên tính như một phím không biết
         // tác dụng thì ở fx.sh trên máy chậm cả dòng nằm nguyên "ddawngr caaps": IME Lab 51621118430.)
         if !dropped, client.webKeyDoesNothing {
             switch key {
-            case .other: return false
+            case .other, .backspace: return false
             case let .char(ch) where Self.movesCaret(ch): return false
             default: break
             }
@@ -7624,6 +7632,17 @@ public final class Session {
             applyWebEdit(old: old, new: new, client)
             return true
         }
+        if webInKey, !waiting, web?.onAnswer == true {
+            // Vị trí của chuỗi chỉ dựa vào một câu trả lời của trang, mà tới giờ trang vẫn chưa ghi lại chữ vừa gõ: chỗ ấy đọc từ trạng thái trước ⏎, ⌘⌫, cú click… ("hellụ hello": dấu rơi lên dòng trên).
+            let untold = client.webUntold
+            guard turn == mark else { return true }
+            web?.onAnswer = false
+            if untold {
+                log?("ô web: trang chưa ghi lại chữ vừa gõ — chưa biết chắc chuỗi nằm ở đâu")
+                web?.proven = false
+                web?.trusted = false
+            }
+        }
         let proven = web?.proven ?? false
         let trusted = web?.trusted ?? false
         enum Way { case edit, move(Int), wait, raw }
@@ -7846,6 +7865,7 @@ public final class Session {
         guard var chain = web, !chain.proven || webDoubt, s.states == webStateCount,
               client.currentTime() - s.at >= Self.webSettleRead - 0.0005,
               let sel = client.selectedRange(), turn == mark else { return false }
+        if !chain.proven, client.webUntold || turn != mark { return false }
         let doubted = webDoubt || (webInKey && webHeldInDoubt && webPending != nil)
         if client.webSettledAll, web?.doubted == true { web?.heard = true }
         webDoubt = false
@@ -7980,6 +8000,7 @@ public final class Session {
         }
         if doubted, chain.proven, delta == 0 { return webPending != nil }          // (chuỗi vẫn ở chỗ của nó: chỉ là trang chậm)
         (chain.recased, chain.capitals) = (web?.recased ?? false, web?.capitals ?? false)           // (vừa thấy ở các phép so trên)
+        if !chain.proven, !chain.trusted { chain.onAnswer = true }
         chain.proven = true
         chain.trusted = true
         chain.clean = true
