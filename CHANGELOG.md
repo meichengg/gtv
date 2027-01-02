@@ -4,6 +4,27 @@ Mỗi phiên bản là một mục `## <phiên bản> — <ngày>`. Nội dung c
 note trên trang GitHub Releases (workflow `Release`). Phiên bản phải khớp `MARKETING_VERSION` trong
 `project.yml`.
 
+## 1.25.0 — 2027-01-02
+
+**Tóm tắt.** Khung chat của ứng dụng Claude trên Mac: gửi tin xong gõ tiếp là ra dấu ngay từ chữ đầu, nghỉ tay rồi xoá và gõ lại cũng đúng, không còn ký tự lạ. CodePen, W3Schools, HackMD: ⌫ rồi gõ tiếp vẫn ra dấu, kể cả ở lần ⌫ đầu tiên. Terminal trong Firefox, Zen, LibreWolf: từ đầu viết hoa không còn kèm ký tự vô hình.
+
+### Sửa lỗi
+- **Khung chat của ứng dụng Claude: từ đầu tiên của tin kế tiếp hiện "d9" một lúc rồi mới thành "đ"; Telex thì ra hẳn "ddẳng". Nghỉ tay rồi ⌫ hay bấm phím dấu, có lúc ra chữ thô hoặc kèm hai ký tự lạ** ("cu5" ra "cu", hai ô vuông, rồi "ụ"). Ứng dụng ấy tự ghi lại chữ vừa gõ và báo cho bộ gõ chậm đúng một phím,
+  nên GTV tưởng khung chat là một terminal. Nay GTV đòi bằng chứng khác hẳn trước khi coi một ô ở đó là terminal, và hiểu đúng chỗ của chữ khi ô báo chậm. Trên 1.500 tin mô phỏng báo chậm như vậy, 1.24.0 sai 190, nay 3; ở 9.000 phiên cố tình làm khó, ký tự lạ từng lọt vào gần 2.900 phiên, nay 2.
+- **Trình soạn CodeMirror 5 (CodePen, W3Schools, HackMD, HedgeDoc, phpMyAdmin) trong Chrome, Helium, Brave, Edge: ⌫ lần đầu rồi bấm phím dấu thì con số nằm nguyên** ("tuye65t", ⌫ ⌫, 3 ra "tuy3"). Nay đúng từ lần ⌫ đầu tiên.
+- **Cũng ở đó, máy chậm thì ⌫ có lúc làm từ bị viết thêm lần nữa** ("tie61njến"). Lần sửa GTV gửi ngay sau một phím có khi tới trình duyệt lúc nó còn chưa xong phím ấy. Nay GTV chờ thêm hai phần nghìn giây. Ô nào của trang web trong Chrome và ứng dụng Electron cũng được lợi.
+- **Terminal xterm.js mở lần đầu ở Firefox, Zen, LibreWolf: từ đầu tiên viết hoa kèm một ký tự không bề rộng** ("Đ", ký tự ấy, rồi "úng"), có khi cả chữ "x".
+- **Zen, Firefox, LibreWolf: bấm ⌘A, ⌫ hay phím mũi tên trong một ô còn trống rồi gõ ngay, lúc trang còn đang tải, thì con số nằm lộ ra chừng 0,2 giây** (thấy ở ô tìm của Wikipedia và khung chat Gemini).
+- Đổi Telex ↔ VNI khi từ đang gõ dở: từ kế tiếp vẫn gõ theo kiểu cũ.
+
+### Cần biết
+- Ứng dụng Claude: terminal nằm trong chính ứng dụng ấy, mà chương trình ở đó tự vẽ con trỏ (Claude Code, vim): lần đầu gõ vào, con số của từ đầu tiên hiện chừng một phần bảy giây rồi mới thành dấu. Từ đó trở đi thì ra ngay.
+- CodeMirror 5, mọi trình duyệt: dùng mũi tên lùi về một từ cũ rồi bấm phím dấu thì con số nằm nguyên. Trang không cho bộ gõ thấy chữ cũ, cũng không nhận lệnh xoá nào ở đó. Ở Firefox, Zen, LibreWolf thì cả lần ⌫ đầu tiên sau khi bấm vào trang cũng vậy.
+- Xterm.js tự nó có lúc bỏ sót một lần bỏ dấu ("hom nay"), như đã nói ở 1.24.0: 0 trên 1.412 lần ở nhịp gõ 70 mili giây một phím.
+- Terminal trong trang, máy đứng hình trên nửa giây đúng lúc gõ những từ đầu tiên sau khi bấm vào nó: các từ ấy có khi nằm nguyên con số, các từ sau thì đúng.
+- Google Docs tự viết hoa đầu câu, mà trang đang chậm: thỉnh thoảng chữ hoa ấy mất đi khi dấu vào sau ("đi" thay vì "Đi").
+- Monkeytype ở Zen, Firefox, LibreWolf: dấu vẫn chưa vào được. Đang làm cho bản sau.
+
 ## 1.24.0 — 2027-01-02
 
 **Tóm tắt.** Terminal trong Chrome, Helium, Brave, Edge và VS Code: con số của phím dấu không còn lóe lên trước khi thành dấu, và máy khựng giữa lúc gõ thì vẫn ra dấu ngay. Google Docs: gõ vào tài liệu đã có sẵn chữ lúc trang còn đang tải thì không lần sửa nào đụng tới chữ cũ nữa.
