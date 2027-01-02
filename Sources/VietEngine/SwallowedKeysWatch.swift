@@ -1770,14 +1770,15 @@ struct XtermField {
     }
     /// Gecko, lần sửa đúng cả hai khả năng (`Session.webReplace`): `marks` + `units` vào ở con trỏ, rồi bỏ vùng gồm `length` đơn vị ở `location` và
     /// `marks`; con trỏ đặt lại sau `units`. (Mọi ký tự ấy đều tới bằng keypress: xterm.js in chúng mà không chặn, nên chúng cũng vào ô của nó.)
-    mutating func replacedBothWays(at location: Int, length: Int, marks: [UInt16], with units: [UInt16]) {
+    /// `once`: vùng ấy gồm cả `units`, và chính lần soạn ấy đặt lại `units` ở đó.
+    mutating func replacedBothWays(at location: Int, length: Int, marks: [UInt16], with units: [UInt16], once: Bool = false) {
         for unit in marks + units {                 // trang có thể báo ở bất cứ lúc nào giữa chừng
             kept.append(unit)
             passing.append(kept)
         }
         plain.now += marks + units
         fresh?.now += marks + units
-        replaced(at: location, length: length + marks.count, with: [])
+        if once { replaced(at: location, length: length + marks.count + units.count, with: units) } else { replaced(at: location, length: length + marks.count, with: []) }
         if kept.count > location - base + units.count { unknown = true }        // con trỏ của xterm.js không ở cuối ô
     }
     /// Như trên, ở Chromium: Blink bỏ cả lần thay có vùng vượt quá chữ đang có (textarea rỗng còn một <br> giữ dòng: vùng trong [0, 1] hợp lệ).

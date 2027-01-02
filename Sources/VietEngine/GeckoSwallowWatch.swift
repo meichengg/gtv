@@ -581,8 +581,9 @@ public struct GeckoSwallowWatch {
         xterm.replaced(at: location, length: length, with: Array(text.utf16))
     }
     /// Bộ gõ vừa gửi một lần sửa đúng cả hai khả năng (`Session.webReplace`).
-    public mutating func replacedBothWays(at location: Int, length: Int, marks: String, with text: String) {
-        xterm.replacedBothWays(at: location, length: length, marks: Array(marks.utf16), with: Array(text.utf16))
+    /// `once`: bằng MỘT lần soạn đè lên cả đoạn vừa chèn rồi chốt bằng `text` (không thì: bỏ phần đứng trước `text`, rồi đưa con trỏ về sau nó).
+    public mutating func replacedBothWays(at location: Int, length: Int, marks: String, with text: String, once: Bool = false) {
+        xterm.replacedBothWays(at: location, length: length, marks: Array(marks.utf16), with: Array(text.utf16), once: once)
         given.note(Array((marks + text).utf16))
         ours.formUnion((marks + text).utf16)
         typed(Array(text.utf16))
