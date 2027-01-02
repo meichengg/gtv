@@ -142,6 +142,8 @@ KNOWN_LIMITS = [
     *[(t + "wtermslow*", "wterm-last-tone", "chữ của bài ngay trước (wterm-cold-enter-fast) còn nằm trên dòng — 3/6 và 2/6") for t in ("zen", "librewolf", "firefox")],
     # Từ ĐẦU TIÊN ở một terminal xterm.js chưa từng gặp, 45–55 ms một phím: hai lần sửa liền nhau mà xterm.js chỉ đọc kịp một, thừa hay thiếu một chữ. Máy thật (macOS 27, Zen, 30/12/2026), cùng giờ, mỗi bản 40 lần: 1.21.0 trượt 3, bản này trượt 1.
     *[(t + "xterm*", "wterm-cold-fast", "Gecko, từ đầu tiên ở một terminal xterm.js chưa từng gặp, gõ nhanh: xterm.js có lần đọc sót một lần sửa — có từ trước") for t in ("zen", "librewolf", "firefox")],
+    # 02/01/2027, máy ảo, 120 lần mỗi bản (k48-fxc, k48-fxx): 1.23.0 2 lần, 1.24.0 4 lần.
+    *[(t + "xterm*", "wterm-cold-capital*", "Gecko, từ đầu tiên viết hoa ở một terminal xterm.js chưa từng gặp: 2–3 % số lần còn một ký tự không bề rộng của lần gõ cửa — có từ trước") for t in ("zen", "librewolf", "firefox")],
     ("librewolfxterm*", "wterm-cold-telex-w-first", "LibreWolf che mã phím của bộ gõ: xterm.js, dòng bắt đầu bằng w kiểu Telex trông như ô thường"),
     # macOS 27 đổi sang bàn phím U.S. khi ô mật khẩu của Safari được focus. GTV tự chọn lại mình được sau đó, nhưng Safari không gắn bộ gõ vào ô đang gõ cho tới khi ô ấy mất focus rồi có lại
     # (IME Lab 51956276074: không có activateServer nào). Chỉ bộ gõ nằm trong /Library/Input Methods mới được ở lại suốt (đo 2026-12-22: 1.15.4 cũng vậy).
