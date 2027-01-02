@@ -4357,6 +4357,14 @@ final class GTVInputController: IMKInputController {
     /// `SwallowedKeysWatch.window` thì thêm một lần đọc chữ trước con trỏ (xem cách đọc ở `SwallowedKeysWatch`). Click / phím
     /// bộ gõ không thấy, chuột dời chỗ: bỏ những gì đã ghi (như `beginForwardingKey`).
     private func beginSwallowKey(_ event: NSEvent, unseen: Bool) {
+        #if DEBUG
+        if browser, let c = adapter.client {
+            var line = NSRect.zero; _ = c.attributes(forCharacterIndex: 0, lineHeightRectangle: &line)
+            let s = c.selectedRange(); var m: ObjCBool = false
+            func at(_ dx: CGFloat) -> Int { let i = c.characterIndex(for: NSPoint(x: line.midX + dx, y: line.midY), tracking: kIMKNearestBoundaryMode, inMarkedRange: &m); return i == NSNotFound ? -1 : i }
+            DebugLog.write("ĐO phím \(event.keyCode) sel=\(s.location)+\(s.length) x=\(Int(line.minX)) y=\(Int(line.minY)) h=\(Int(line.height)) trái=\(at(-3)) trái8=\(at(-8)) giữa=\(at(0)) phải=\(at(4))")
+        }
+        #endif
         let pointer = NSEvent.mouseLocation
         let moved = adapter.pointerAtLastKey.map { hypot($0.x - pointer.x, $0.y - pointer.y) > 8 } ?? false
         adapter.pointerAtLastKey = pointer
