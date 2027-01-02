@@ -290,6 +290,20 @@ final class ChromiumTab: TextClient {
         guess(t)
         if inKey { plain += t; parts.append(t) } else { queue?.sentBetweenKeys(at: now); if watching { watch.insertedBetweenKeys(t) }; post { [unowned self] in put(t) } }
     }
+    /// The browser can tell a hidden box lying under the text the page draws (`ClientAdapter.webAskCover`): two answers, at two carets, the second one with at least three letters in the box. nil: not asked here.
+    var covers: Bool?
+    private var coverFirst: Int?, coverKnown: Bool?
+    private(set) var coverAsks = 0
+    var webCoverOpen: Bool { covers != nil && coverKnown == nil }
+    var webIsCovered: Bool { covers != nil && coverKnown == true }
+    func webAskCover(caret: Int) {
+        if inKey { XCTFail("asked inside a key") }
+        guard webCoverOpen, caret >= 2 else { return }
+        coverAsks += 1
+        guard covers == true else { coverKnown = false; return }
+        if let first = coverFirst, caret >= 3, caret > first { coverKnown = true } else if coverFirst == nil { coverFirst = caret }
+    }
+    func coverForgotten() { (coverFirst, coverKnown) = (nil, nil) }
     /// Set in a key and committed right after it: the page sees keydown 229, never the ⌫ itself.
     func hidesBackspace() -> Bool { inKey }
     func replaceHidingKey(location: Int, length: Int, with t: String) {
