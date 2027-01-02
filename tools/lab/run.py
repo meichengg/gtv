@@ -616,6 +616,13 @@ ED_TESTS = [
     ("ed-first-bs", "vni", "{COLD}d9a3k{BS}8ng ", "đẳng ", 60),
     ("ed-first-burst", "vni", "{COLD}d9a38ng ca61p ", "đẳng cấp ", 12),
     ("ed-first-again", "telex", "{COLD}tieengs vieetj ", "tiếng việt ", 45),
+    # Gõ chậm, ngừng cả giây rồi mới ⌫: ở ứng dụng Claude GTV từng coi khung chat là terminal từ phím ⌫ ấy (nhật ký của người dùng, 01/01/2027, 1.23.0).
+    ("back-pause-word", "vni", "go{WAIT900}{BS}{BS}tie61ng ", "tiếng ", 120),
+    ("back-pause-mark", "vni", "ban{WAIT900}{BS}n5 nhe1 ", "bạn nhé ", 120),
+    ("back-pause-last", "vni", "xin chao{WAIT1000}{BS}o2 ", "xin chào ", 120),
+    ("back-pause-slash", "vni", "/go{WAIT900}{BS}{BS}{BS}tie61p tu5c ", "tiếp tục ", 150),
+    ("back-slow", "vni", "{MS:700}tiep{BS}p{MS:100}61 tu5c ", "tiếp tục ", 100),
+    ("back-pause-telex", "telex", "ban{WAIT900}{BS}nj nhes ", "bạn nhé ", 120),
 ] + BOLD_TESTS + SLATE_TESTS + OVER_TESTS + [t for t in WEB_EDIT_TESTS if t[0] in ("vni-words", "telex-words", "vni-backspace", "vni-bs-words", "telex-typo", "vni-fast")]
 MONACO_TESTS = WEB_EDIT_TESTS + CARET_LINE_TESTS + [
     ("monaco-first-word", "vni", "{COLD}d9a38ng ca61p ", "đẳng cấp ", 110),
@@ -783,6 +790,8 @@ BROWSERS = {
     "helium": ("/Applications/Helium.app", "net.imput.helium"),
     # Brave: một bản Chromium của hãng khác, để chắc cách nhận ra ô nuốt phím không dựa vào riêng Chrome / Helium.
     "brave": ("/Applications/Brave Browser.app", "com.brave.Browser"),
+    # Một ứng dụng Electron tối giản (dựng ở bước "Install Electron" của ime-lab.yml) mở đúng các trang này ở KHUNG CHÍNH, có kèm xterm.js như ứng dụng Claude, ZCode, T3 Code: GTV không coi nó là trình duyệt, mà phải tự biết ô nào là terminal.
+    "electron": ("/tmp/l/ElectronChat.app", "com.gtv.lab.electron"),
     # Gecko (Firefox, Zen): trả lời bộ gõ từ một bộ đệm chỉ cập nhật khi trang báo về, không hỏi đồng bộ sang trang được.
     "firefox": ("/Applications/Firefox.app", "org.mozilla.firefox"),
     "zen": ("/Applications/Zen.app", "app.zen-browser.zen"),
@@ -791,7 +800,7 @@ BROWSERS = {
     # WebKit (Safari; cùng lõi với WKWebView của các ứng dụng Tauri như Dorion).
     "safari": ("/Applications/Safari.app", "com.apple.Safari"),
 }
-CHROMIUMS = ("chrome", "helium", "brave")
+CHROMIUMS = ("chrome", "helium", "brave", "electron")
 # "slate": ô soạn thảo Slate thật (thư viện của ô soạn tin Discord — Dorion, Serein web…), nạp từ unpkg.
 # "wterm": terminal trong trang kiểu wterm (trang fx.sh), xem `WTERM_TESTS`.
 # "xterm": terminal xterm.js thật; "xtermfar": máy chủ ở xa, chữ in lại chậm; "xtermtui", "xtermstream": chương trình chiếm cả màn hình.
@@ -813,7 +822,7 @@ PAGE_KINDS = {"": "", "slow": "?slow=100", "ec": "?ec=1", "ce": "?ce=1", "rich":
 # Trình soạn thật khác Slate (`?ed=`), lúc thường và lúc trang bận 60 ms ở mỗi phím (từ đầu tiên được sửa trước khi trang kịp báo chữ nào về).
 # "cke5" (CKEditor 5: Teams, nhiều trang quản trị), "cke4" (CKEditor 4: diễn đàn, trang quản trị cũ), "tiny" (TinyMCE: WordPress, Joomla), "ace" (Ace: bảng điều khiển AWS, trang chấm bài), "cm5" (CodeMirror 5:
 # W3Schools, Jupyter, HedgeDoc), "trix" (Basecamp, HEY), "editorjs" (trình soạn theo khối), "rooster" (Outlook trên web): nạp từ jsDelivr.
-EDITORS = ("lexical", "pm", "quill", "cm", "draft", "cke5", "cke4", "tiny", "ace", "cm5", "trix", "editorjs", "rooster")
+EDITORS = ("lexical", "pm", "tiptap", "quill", "cm", "draft", "cke5", "cke4", "tiny", "ace", "cm5", "trix", "editorjs", "rooster")
 PAGE_KINDS.update({k: f"?ed={k}" for k in EDITORS})
 PAGE_KINDS.update({k + "slow": f"?ed={k}&slow=60" for k in EDITORS})
 PAGE_KINDS["slateslow"] = "?slate=1&slow=60"
@@ -881,6 +890,9 @@ def open_browser(name, url):
         sh(["sudo", "-n", "xattr", "-dr", "com.apple.quarantine", path])
     if name in CHROMIUMS:
         # (Brave báo sai chỗ của cửa sổ cho trang — chống lấy dấu vân tay: cú click của bài lab trúng menu Apple, IME Lab 51062668266.)
+        if name == "electron":
+            sh(["open", "-na", path, "--args", "--user-data-dir=/tmp/l/electron-profile", url])
+            return
         args = [f"--user-data-dir=/tmp/l/{name}-profile", "--no-first-run", "--no-default-browser-check",
                 "--disable-features=Translate" + (",BraveBlockScreenFingerprinting" if name == "brave" else "")]
         if url == _FxSite.URL:
@@ -2353,6 +2365,14 @@ if (q.get('ec')) {
       read = () => view.state.doc.textBetween(0, view.state.doc.content.size, '\\n');
       wipe = () => view.dispatch(view.state.tr.delete(0, view.state.doc.content.size));
       take = () => { if (!view.hasFocus()) view.focus(); };
+    },
+    // TipTap: ô soạn tin của ứng dụng Claude.
+    tiptap: async () => {
+      const at = 'https://esm.sh/@tiptap/', T = await import(at + 'core@2.11.5'), S = await import(at + 'starter-kit@2.11.5'), P = await import(at + 'extension-placeholder@2.11.5');
+      const ed = new T.Editor({element: host, extensions: [S.default, P.default.configure({placeholder: 'Reply...'})], content: '', onUpdate: () => send()});
+      read = () => ed.getText({blockSeparator: '\\n'});
+      wipe = () => ed.commands.clearContent(true);
+      take = () => { if (!ed.isFocused) ed.commands.focus('end'); };
     },
     quill: async () => {
       await load('https://cdn.jsdelivr.net/npm/quill@2.0.2/dist/quill.js');
