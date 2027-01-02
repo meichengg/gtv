@@ -1103,7 +1103,9 @@ final class GeckoPage: TextClient {
     var webLikelyTerminal: Bool { bothWays && watching && watch.likely }
     func replaceBothWays(location: Int, length: Int, marks: String, with t: String) {
         if deaf { lost += t; return }
-        watch.replacedBothWays(at: location, length: length, marks: marks, with: t)
+        // (Như `ClientAdapter.geckoBoxHolds`: trang đã báo có chữ trước con trỏ thì soạn một lần đè lên cả đoạn — ở ô thường kết quả y như hai lần.)
+        let sel = widgetSelection(), once = sel.location > 0 && (reported(sel.location - 1, 1).map { !$0.isEmpty && $0 != "\u{200B}" && $0 != "\u{7F}" } ?? false)
+        watch.replacedBothWays(at: location, length: length, marks: marks, with: t, once: once)
         rangedInKey = true
         sendsInKey += 1
         keydownDone = true
@@ -3153,6 +3155,25 @@ final class GeckoXtermTests: XCTestCase {
                 press({ watch.received("n", composed: false) }, "Cân")
                 press({ watch.replaced(at: 1, length: 2, with: "ần") }, "Cần")
                 for c in " xe keo" { press({ watch.received(String(c), composed: false) }, states.last! + String(c)) }
+            }
+        }
+    }
+
+    /// Lần sửa đúng cả hai khả năng bằng MỘT lần soạn (ô đã cho thấy nó giữ chữ hoa): vùng soạn gồm cả chữ phải còn lại, nên ở xterm.js chữ ấy nằm lại trong ô nhập, dù phím trước đó có vào ô hay không.
+    func testOneCompositionLeavesTheTextInXtermsBox() {
+        for once in [false, true] {
+            for (c, mark, full) in [("D", "Đ", "Đú"), ("U", "Ư", "Ưú")] {
+                var box = VietEngine.XtermField()
+                box.inserted(Array(c.utf16))                                     // "D": xterm.js để nó lại
+                XCTAssertEqual(String(decoding: box.kept, as: UTF16.self), c)
+                box.replacedBothWays(at: 0, length: 1, marks: Array("x\u{7f}\u{7f}".utf16), with: Array(mark.utf16), once: once)
+                XCTAssertEqual(String(decoding: box.kept, as: UTF16.self), mark)
+                box.inserted(Array("u".utf16))                                   // chữ thường: không vào ô của nó
+                XCTAssertEqual(String(decoding: box.kept, as: UTF16.self), mark)
+                box.replacedBothWays(at: 1, length: 1, marks: Array("x\u{7f}\u{7f}".utf16), with: Array("ú".utf16), once: once)
+                // (Hai lần soạn: vùng bị bỏ tính theo một ô giữ chữ, nên "ú" cũng đi theo.)
+                XCTAssertEqual(String(decoding: box.kept, as: UTF16.self), once ? full : mark)
+                XCTAssertFalse(box.unknown)
             }
         }
     }
