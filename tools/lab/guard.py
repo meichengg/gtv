@@ -106,6 +106,14 @@ GUARDS = [
      [("*frame*", "flash-*"), ("vscode*", "flash-*"), ("helium*", "flash-*"), ("chrome*", "flash-*")], 60),
     ("Khung chat trong VS Code (và Zalo): gửi tin bằng nút bấm rồi mở đầu tin sau bằng con số, số ấy mất hẳn (tự tìm ra 2026-12-28)",
      [("vscodeui*", "send-*"), ("vscodeui*", "click-end*")], 20),
+    ("Khung chat của ứng dụng Claude: nghỉ tay một lúc rồi ⌫ hay gõ dấu thì ra chữ thô, chữ lộn chỗ, ký tự lạ (nhật ký của người dùng 2027-01-01)",
+     [("electronchat*", "back-*"), ("electronchat*", "mark-*"), ("electronchat*", "vni-*"), ("electronchat*", "last-*"), ("electronchat*", "flash-*")], 110),
+    ("Ứng dụng Electron có xterm.js: terminal của nó vẫn gõ kiểu terminal, khung chat thì không bao giờ (2027-01-02)",
+     [("electronxterm*", "wterm-*")], 120),
+    ("Firefox, Zen, LibreWolf, xterm.js mới gặp: ký tự vô hình kèm theo từ đầu viết hoa, \"Đ‹200B›úng\" (tự tìm ra 2027-01-02)",
+     [("firefoxxterm*", "wterm-cold-capital*"), ("zenxterm*", "wterm-cold-capital*"), ("librewolfxterm*", "wterm-cold-capital*")], 140),
+    ("CodeMirror 5 (CodePen, W3Schools, HackMD): ⌫ đầu tiên rồi bấm phím dấu; Monaco thì ⌫ vẫn là của trang (gõ thật 2027-01-02)",
+     [("*cm5*", "ed-first-bs"), ("*monaco*", "vni-backspace"), ("*monaco*", "vni-typo"), ("*monaco*", "vni-bs-words"), ("*monaco*", "last-*")], 12),
     ("Ứng dụng GTK, SDL 3, Tk, Emacs: gõ thẳng, không gạch chân (2026-12-26)",
      [("gtk*", "*"), ("sdl3*", "*"), ("tk*", "*"), ("emacs*", "*")], 130),
 ]
@@ -142,8 +150,6 @@ KNOWN_LIMITS = [
     *[(t + "wtermslow*", "wterm-last-tone", "chữ của bài ngay trước (wterm-cold-enter-fast) còn nằm trên dòng — 3/6 và 2/6") for t in ("zen", "librewolf", "firefox")],
     # Từ ĐẦU TIÊN ở một terminal xterm.js chưa từng gặp, 45–55 ms một phím: hai lần sửa liền nhau mà xterm.js chỉ đọc kịp một, thừa hay thiếu một chữ. Máy thật (macOS 27, Zen, 30/12/2026), cùng giờ, mỗi bản 40 lần: 1.21.0 trượt 3, bản này trượt 1.
     *[(t + "xterm*", "wterm-cold-fast", "Gecko, từ đầu tiên ở một terminal xterm.js chưa từng gặp, gõ nhanh: xterm.js có lần đọc sót một lần sửa — có từ trước") for t in ("zen", "librewolf", "firefox")],
-    # 02/01/2027, máy ảo, 120 lần mỗi bản (k48-fxc, k48-fxx): 1.23.0 2 lần, 1.24.0 4 lần.
-    *[(t + "xterm*", "wterm-cold-capital*", "Gecko, từ đầu tiên viết hoa ở một terminal xterm.js chưa từng gặp: 2–3 % số lần còn một ký tự không bề rộng của lần gõ cửa — có từ trước") for t in ("zen", "librewolf", "firefox")],
     ("librewolfxterm*", "wterm-cold-telex-w-first", "LibreWolf che mã phím của bộ gõ: xterm.js, dòng bắt đầu bằng w kiểu Telex trông như ô thường"),
     # macOS 27 đổi sang bàn phím U.S. khi ô mật khẩu của Safari được focus. GTV tự chọn lại mình được sau đó, nhưng Safari không gắn bộ gõ vào ô đang gõ cho tới khi ô ấy mất focus rồi có lại
     # (IME Lab 51956276074: không có activateServer nào). Chỉ bộ gõ nằm trong /Library/Input Methods mới được ở lại suốt (đo 2026-12-22: 1.15.4 cũng vậy).
@@ -157,7 +163,7 @@ KNOWN_LIMITS = [
     ("swingattach*", "last-cmdbs-again", "Ô chữ của Java Swing không có ⌘⌫: chữ cũ còn nguyên, từ mới vẫn đúng dấu"),
     # Trang tự xử lý ⌫ ở keydown rồi làm trống ô nhập ẩn của nó: chữ gõ trước ⌫ không còn với tới được. Bộ gõ nhận ra loại trang ấy ở lần ⌫ đầu tiên, và từ đó tự làm ⌫; mỗi bài thử lại bắt đầu từ chỗ chưa biết.
     # Con số nằm nguyên thì tha, thừa hay thiếu chữ cái thì không (`LETTERS_KEPT`): tới 1.21.0 là "d9a3đả8ng", "hoàòa", "đảng ẳ".
-    *[("*cm5*", n, "CodeMirror 5: lần ⌫ đầu tiên sau khi bấm vào trang, phần còn lại của từ ấy nằm nguyên con số (không thừa, không thiếu chữ nào)") for n in ("ed-first-bs", "*-typo", "*-bs-words")],
+    *[(t + "cm5*", "ed-first-bs", "Gecko, CodeMirror 5: lần ⌫ đầu tiên sau khi bấm vào trang, phần còn lại của từ ấy nằm nguyên con số (không thừa, không thiếu chữ nào); Gecko không cho bộ gõ biết ô ấy khác ô thường ở đâu") for t in ("zen", "librewolf", "firefox")],
     # Gecko thay chữ bằng hai việc (chọn vùng, rồi chèn): trang chặn việc sau thì vùng ấy còn bôi đen và chữ kế tiếp đè mất. Chưa bản nào có cách nào ở đó; 10fastfingers thật ở Zen thì đúng 30/30 (30/12/2026).
     *[(t + "typetest*", "typetest-*", "Gecko, trang luyện gõ chặn lần thay chữ ở từ cuối dòng — có từ trước") for t in ("zen", "librewolf", "firefox")],
     # Chromium: trang chặn lần thay chữ ở từ cuối dòng, GTV đặt lại nó sau vài chục mili giây; máy ảo đang bận thì có khi phím kế tiếp tới trước. 30/12/2026: 17/18 lượt trên máy ảo, 18/18 trên máy thật; 1.21.0 mất chữ
