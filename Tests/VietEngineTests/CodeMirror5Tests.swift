@@ -28,6 +28,42 @@ final class CodeMirror5Tests: XCTestCase {
         print("CodeMirror 5: \(runs) lượt")
     }
 
+    /// Chưa từng thấy trang ra sao sau ⌫, mà ô là ô khuất của một trình soạn tự vẽ chữ: từ ⌫ ĐẦU TIÊN đã đúng (CodePen, W3Schools, HackMD, gõ thật 02/01/2027: "tuye65t" ⌫ ⌫ 3 ra "tuy3").
+    func testTheVeryFirstBackspace() {
+        var runs = 0, asks = 0
+        for step in [150.0, 110, 80] { for cost in [0.001, 0.004, 0.012] {
+            for (m, all) in [(InputMethod.vni, ["tuye65t⌫⌫3 d9o61i ", "d9a3k⌫8ng ca61p ", "ban⌫n5 nhe1 ", "cu5t⌫⌫a3 ", "xin chaof⌫2 ba5n ", "tie61ng⌫⌫n Vie65t ", "cha2o⌫1 ba5n ", "lo71n ⌫⌫⌫a2 ", "nghie6ng⌫⌫⌫e6 d9i ", "hoa2n⌫ d9u7o75c ",
+                                                "Vie65t Nam⌫⌫⌫⌫ na2o ", "tha61y⌫⌫⌫⌫⌫d9i ho5c", "xin⌫⌫⌫cha2o"]),
+                             (.telex, ["chaof⌫s banj ", "ddawngr⌫⌫ ddepj ", "tieengs⌫⌫n Vieejt ", "lowns ⌫⌫⌫af ", "hoaf⌫⌫ oong "])] {
+                for keys in all {
+                    let want = play(m, keys, step: step, cost: cost, own: false).texts[0]
+                    var f = NewMessageAfterARestTests.field(); f.document = []; f.breaks = 1
+                    let p = NewMessageAfterARestTests.play(m, [f], "", guesses: true, step: step, end: 0, cost: cost)
+                    p.covers = true
+                    for c in keys { p.press(c, ms: step) }
+                    p.wait(900)
+                    runs += 1; asks = max(asks, p.coverAsks)
+                    XCTAssertEqual(p.texts[0], want, "\(keys) mỗi \(step) ms, trang bận \(cost) — \(p.seen.map(\.text).suffix(8))")
+                }
+            }
+        } }
+        print("CodeMirror 5, ⌫ đầu tiên: \(runs) lượt, hỏi nhiều nhất \(asks) câu")
+        XCTAssertTrue(asks <= 4, "\(asks)")
+    }
+
+    /// Ô thường chỉ tốn một câu hỏi cho mỗi lần focus có thể đã đổi, và ⌫ ở đó vẫn là việc của trang.
+    func testAnOrdinaryBoxIsAskedOnce() {
+        for step in [150.0, 80] { for keys in ["tuye65t⌫⌫3 d9o61i ", "xin cha2o⌫1 ba5n "] {
+            let p = NewMessageAfterARestTests.play(.vni, [NewMessageAfterARestTests.field()], "", guesses: true, step: step, end: 0, cost: 0.001)
+            p.covers = false
+            for c in keys { p.press(c, ms: step) }
+            p.wait(900)
+            XCTAssertEqual(p.coverAsks, 1, keys)
+            XCTAssertEqual(p.erasedByUs, 0, keys)
+            XCTAssertEqual(p.texts[0], play(.vni, keys, step: step, cost: 0.001, own: false).texts[0])
+        } }
+    }
+
     /// Cũng vậy ở Zen, Firefox, LibreWolf.
     func testBackspaceOnceKnownInGecko() {
         func run(_ m: InputMethod, _ keys: String, _ step: Double, _ lag: Double, own: Bool) -> GeckoPage {
